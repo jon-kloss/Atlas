@@ -1,6 +1,6 @@
 //! Command-line options of the shell.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::input::message::TransportId;
 use crate::layout::LayoutSetting;
@@ -102,6 +102,10 @@ pub struct Options {
     /// `--editor <id>`: the editor "Open in editor" starts (#146).
     /// `ATLAS_EDITOR` sets it too; the flag wins. Validated at parse time.
     pub editor: Option<String>,
+    /// `--scip <file>`: a SCIP index for the folder (#457), checked to be a
+    /// readable file and made absolute at parse time. Needs the folder; it
+    /// is remembered for that repository in the cache folder.
+    pub scip: Option<PathBuf>,
 }
 
 /// How the map presents during `--bench input` (#50). `Vsync` is the
@@ -201,6 +205,7 @@ impl Default for Options {
             no_catch_up: false,
             repo: None,
             editor: None,
+            scip: None,
         }
     }
 }
@@ -212,7 +217,7 @@ usage: atlas-app [<folder>] [--overlay-check] [--layering child|content]
                  [--debug-opaque-page]
                  [--self-test-capture]
                  [--transport invoke|post-message|websocket] [--buildings N]
-                 [--no-surface-thread] [--editor <id>]
+                 [--no-surface-thread] [--editor <id>] [--scip <file>]
        atlas-app --bench input --host-label <label> [--out <dir>]
                  [--real-secs N] [--synthetic N] [--buildings N] [--layering ...]
                  [--input-present-mode vsync|no-vsync] [--no-surface-thread]
@@ -251,6 +256,11 @@ usage: atlas-app [<folder>] [--overlay-check] [--layering child|content]
   --editor <id>           the editor \"Open in editor\" starts (default vscode;
                           ATLAS_EDITOR sets it too, the flag wins; an unknown
                           id exits 2 and lists the ids)
+  --scip <file>           a SCIP index of the folder: the files it covers get
+                          exact connections; remembered for the folder in the
+                          cache folder, never in the folder (needs <folder>;
+                          a file that cannot be read exits 2; the index is only
+                          read, no indexer runs)
   --debug-opaque-page     make the page opaque so the self-test fails (testing)
   --self-test-capture     on macOS, capture the window for the self-test even
                           without screen-recording permission (may prompt;
@@ -339,6 +349,14 @@ impl Options {
                 );
             }
             options.repo = Some(path);
+        }
+        // The SCIP index goes to the folder's first live index (#457),
+        // which remembers it. A folder that cannot be read is reported by
+        // the open itself.
+        if let (Some(scip), Some(folder)) = (&options.scip, &options.repo)
+            && let Ok(root) = crate::repo::validate_root(folder)
+        {
+            crate::repo::scip::request(Some(root), Some(scip.clone()));
         }
         Ok(options)
     }
@@ -456,6 +474,14 @@ impl Options {
                 _ if arg.starts_with("--theme=") => {
                     options.theme = Some(crate::theme::parse_theme(&arg["--theme=".len()..])?);
                 }
+                "--scip" => {
+                    let v = value(&mut args, arg)?;
+                    options.scip = Some(crate::repo::scip::check_file(Path::new(&v))?);
+                }
+                _ if arg.starts_with("--scip=") => {
+                    let v = &arg["--scip=".len()..];
+                    options.scip = Some(crate::repo::scip::check_file(Path::new(v))?);
+                }
                 "--editor" => {
                     let v = value(&mut args, arg)?;
                     options.editor = Some(crate::editor::check_id(&v)?);
@@ -491,6 +517,11 @@ impl Options {
 /// Refuses a folder with the flags that draw something else.
 fn check_repo(options: &Options) -> Result<(), String> {
     if options.repo.is_none() {
+        if options.scip.is_some() {
+            return Err(
+                "--scip needs the folder it indexes: atlas-app <folder> --scip <file>".into(),
+            );
+        }
         return Ok(());
     }
     if options.bench.is_some() {
@@ -1094,6 +1125,27 @@ mod tests {
     #[test]
     fn macos_process_serial_number_is_ignored() {
         assert_eq!(parse(&["-psn_0_12345"]).unwrap(), Options::default());
+    }
+
+    #[test]
+    fn scip_takes_a_readable_file_and_needs_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("index.scip");
+        std::fs::write(&f, b"x").unwrap();
+        let fs = f.to_str().unwrap();
+        let o = parse(&["some/folder", "--scip", fs]).unwrap();
+        assert_eq!(o.scip, Some(f.canonicalize().unwrap()));
+        let o = parse(&[&format!("--scip={fs}"), "some/folder"]).unwrap();
+        assert_eq!(o.scip, Some(f.canonicalize().unwrap()));
+        let e = parse(&["--scip", fs]).unwrap_err();
+        assert!(e.contains("needs the folder"), "{e}");
+        let missing = dir.path().join("none.scip");
+        let e = parse(&["some/folder", "--scip", missing.to_str().unwrap()]).unwrap_err();
+        assert!(e.contains("cannot read the SCIP index"), "{e}");
+        let e = parse(&["some/folder", "--scip", dir.path().to_str().unwrap()]).unwrap_err();
+        assert!(e.contains("not a file"), "{e}");
+        assert!(parse(&["some/folder", "--scip"]).is_err());
+        assert!(USAGE.contains("--scip <file>"));
     }
 
     #[test]

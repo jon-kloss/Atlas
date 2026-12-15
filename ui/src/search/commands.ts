@@ -10,7 +10,7 @@
 //   unused: QUESTIONS 50) as a source;
 // - "Use a SCIP index" (#457) adds its command as a source.
 
-import type { LensInfo, MapMode, Theme } from "../api/bindings.ts";
+import type { LensInfo, MapMode, ScipStatus, Theme } from "../api/bindings.ts";
 import type { ToolId } from "../state/store.ts";
 import { search as text, tools as toolText } from "../strings.ts";
 
@@ -25,6 +25,14 @@ export interface CommandContext {
   fitAll(): Promise<void>;
   /** Opens a tool's panel beside the rail. */
   openTool(tool: ToolId): void;
+  /** What is typed in the box, for commands that take an argument (#457). */
+  query?: string;
+  /** Puts text in the box (a command that wants an argument). */
+  setQuery?(query: string): void;
+  /** The SCIP index in use, if any (#457). */
+  scip?: ScipStatus | null;
+  /** Uses a SCIP index file, or forgets it with `null` (#457). */
+  useScipIndex?(path: string | null): Promise<void>;
 }
 
 export interface Command {
@@ -34,6 +42,8 @@ export interface Command {
   name: string;
   /** Other words that find it ("dark" finds the Night theme). */
   keywords?: readonly string[];
+  /** Runs with the box left open: it puts text in the box (#457). */
+  keepOpen?: boolean;
   run(ctx: CommandContext): Promise<void> | void;
 }
 
@@ -79,13 +89,60 @@ const toolCommands: CommandSource = () => [
   },
 ];
 
+/**
+ * The path a query names for a SCIP index (#457): `scip <path>`, or a path
+ * that ends in `.scip`; `null` otherwise.
+ */
+export function scipPath(query: string | undefined): string | null {
+  const q = (query ?? "").trim();
+  if (/^scip\s+\S/i.test(q)) return q.replace(/^scip\s+/i, "").trim();
+  if (/\.scip$/i.test(q)) return q;
+  return null;
+}
+
+/**
+ * A SCIP index (#457, SDD 18.3): with a path typed, use it; without, put
+ * `scip ` in the box so the path can follow; with one in use, stop using it.
+ */
+export const scipCommands: CommandSource = (ctx) => {
+  if (ctx.useScipIndex == null) return [];
+  const keywords = ["scip", "exact", "index", "connections", "lsif"];
+  const path = scipPath(ctx.query);
+  const out: Command[] = [];
+  if (path != null) {
+    out.push({
+      id: "scip-use",
+      name: text.cmd.scipUse(path),
+      keywords: [...keywords, path.toLowerCase(), (ctx.query ?? "").trim().toLowerCase()],
+      run: (c) => c.useScipIndex?.(path),
+    });
+  } else {
+    out.push({
+      id: "scip-ask",
+      name: text.cmd.scipAsk,
+      keywords,
+      keepOpen: true,
+      run: (c) => c.setQuery?.("scip "),
+    });
+  }
+  if (ctx.scip != null) {
+    out.push({
+      id: "scip-forget",
+      name: text.cmd.scipForget(ctx.scip.file),
+      keywords,
+      run: (c) => c.useScipIndex?.(null),
+    });
+  }
+  return out;
+};
+
 /** Every source of commands. Later stories add their line here. */
 export const SOURCES: CommandSource[] = [
   mapCommands,
   lensCommands,
   themeCommands,
   toolCommands,
-  // SCIP index (#457): scipCommands,
+  scipCommands,
 ];
 
 export function allCommands(ctx: CommandContext, sources: readonly CommandSource[] = SOURCES): Command[] {

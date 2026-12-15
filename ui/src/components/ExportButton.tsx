@@ -25,11 +25,16 @@ export function ExportButton({ table, note }: { table: () => ExportTable; note?:
     };
   }, []);
 
+  const buttons = useRef<Record<ExportFormat, HTMLButtonElement | null>>({ csv: null, json: null });
+
   const run = (format: ExportFormat) => {
+    if (status.kind === "saving") return;
+    const back = () => buttons.current[format]?.focus();
     setStatus({ kind: "saving" });
     api.exportList(table(), format).then(
       (outcome) => {
         if (!alive.current) return;
+        back();
         setStatus(
           outcome
             ? { kind: "saved", message: text.exporting.saved(number.format(outcome.rows), outcome.rows, outcome.path) }
@@ -38,6 +43,7 @@ export function ExportButton({ table, note }: { table: () => ExportTable; note?:
       },
       (e: unknown) => {
         if (!alive.current) return;
+        back();
         setStatus({ kind: "error", message: e instanceof ApiFailure ? e.error.message : text.exporting.failed });
       },
     );
@@ -47,16 +53,20 @@ export function ExportButton({ table, note }: { table: () => ExportTable; note?:
   return (
     <div className="export" role="group" aria-label={text.exporting.group}>
       <div className="export-buttons">
-        <button type="button" className="export-button" disabled={busy} onClick={() => run("csv")}>
+        <button type="button" className="export-button" ref={(el) => {
+            buttons.current.csv = el;
+          }} aria-disabled={busy} onClick={() => run("csv")}>
           {text.exporting.csv}
         </button>
-        <button type="button" className="export-button" disabled={busy} onClick={() => run("json")}>
+        <button type="button" className="export-button" ref={(el) => {
+            buttons.current.json = el;
+          }} aria-disabled={busy} onClick={() => run("json")}>
           {text.exporting.json}
         </button>
       </div>
       <p className="quiet tool-note">{text.exporting.note}</p>
       {note ? <p className="quiet tool-note" data-testid="export-partial">{note}</p> : null}
-      <p className="quiet tool-note" aria-live="polite" role={status.kind === "error" ? "alert" : undefined} data-testid="export-status">
+      <p className={`quiet tool-note export-status${status.kind === "error" ? " is-error" : ""}`} aria-live="polite" role={status.kind === "error" ? "alert" : undefined} data-testid="export-status">
         {status.kind === "saving" ? text.exporting.saving : status.kind === "saved" || status.kind === "error" ? status.message : ""}
       </p>
     </div>
