@@ -154,7 +154,7 @@ export function createMockSearch(
         const fileNode = nodes().find((n) => n.id === e.file);
         // Lines that exist in the mock's file: 3, the first, the middle and the last in turn (#601).
         const count = fileNode ? mockText(fileNode).split("\n").length - 1 : 1;
-        const at = Math.min(count, [3, 1, Math.ceil(count / 2), count][hits.length % 4]);
+        const at = Math.max(1, Math.min(count, [3, 1, Math.ceil(count / 2), count][hits.length % 4]));
         const line = `// ${e.name}: the mock line for ${e.qualified}`;
         if (words.length === 0 || !words.every((w) => line.toLowerCase().includes(w.replace(/\*$/, "")))) continue;
         hits.push({

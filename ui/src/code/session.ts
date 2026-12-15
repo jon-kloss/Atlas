@@ -343,6 +343,7 @@ export class CodeSession {
     const outer: [Element, number][] = [];
     for (let el = view.scrollDOM.parentElement; el; el = el.parentElement) outer.push([el, el.scrollTop]);
     if (view.state.field(jumpMark) !== pos || view.state.selection.main.head !== pos) {
+      // No `scrollIntoView` effect: its later measure pass scrolls the outer containers again.
       view.dispatch({ selection: { anchor: pos }, effects: setJumpMark.of(pos) });
     }
     const top = view.lineBlockAt(pos).top - Math.round(view.scrollDOM.clientHeight / 3);
@@ -350,7 +351,8 @@ export class CodeSession {
     for (const [el, y] of outer) if (el.scrollTop !== y) el.scrollTop = y;
     const entry = this.shownEntry;
     // The Code tab flushes the scroll after every render: change nothing the second time.
-    if (entry && !(entry.note?.kind === "jumped" && entry.note.line === n)) {
+    // A save failure, a read-only reason or a deleted-on-disk notice stays: it matters more.
+    if (entry && (entry.note == null || (entry.note.kind === "jumped" && entry.note.line !== n))) {
       entry.note = { kind: "jumped", line: n };
       this.set({});
     }

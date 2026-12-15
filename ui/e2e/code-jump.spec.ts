@@ -30,11 +30,9 @@ for (const docked of [false, true]) {
     test(`a jump marks the line and keeps the inspector header (${docked ? "docked" : "overlay"}, ${theme})`, async ({ page, open, shot }) => {
       await page.addInitScript(
         ([d, th]) => {
-          if (d) {
-            (window as unknown as { __ATLAS_SHELL__: unknown }).__ATLAS_SHELL__ = {
-              layout: "docked", region: "inspector", reason: "forced", detail: "x", notice: false, theme: th,
-            };
-          }
+          (window as unknown as { __ATLAS_SHELL__: unknown }).__ATLAS_SHELL__ = {
+            layout: d ? "docked" : "overlay", region: d ? "inspector" : "overlay", reason: "forced", detail: "x", notice: false, theme: th,
+          };
         },
         [docked, theme] as const,
       );
