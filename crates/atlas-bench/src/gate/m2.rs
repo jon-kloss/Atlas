@@ -1033,6 +1033,11 @@ fn open_row(inputs: &Inputs, g: &mut Gate) {
                         parsed.map_or_else(|| "an unknown number of".into(), |p| format!("{p:.0}"))
                     );
                 }
+                if l.report.params.get("links").and_then(Value::as_bool) != Some(true) {
+                    r.status = worst(r.status, Status::NotValid);
+                    r.detail
+                        .push_str("links were off (no `--links`); the row is with links on; ");
+                }
                 let _ = write!(
                     r.detail,
                     "{} files, links {}; first picture {}; headless, so window creation and the frame are not in it (the app has the last word)",

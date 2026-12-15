@@ -29,10 +29,10 @@ struct Cli {
     /// Repository folder to measure (`index`, `layout-replay`, `accuracy`).
     #[arg(long)]
     repo: Option<PathBuf>,
-    /// Worker threads (`index`). 0 (the default) means cores minus one, at least
-    /// one; above 256 is an error.
-    #[arg(long, default_value_t = 0)]
-    threads: usize,
+    /// Worker threads (`index`, `index-links`). Left out, or 0 for `index`, means
+    /// cores minus one, at least one; `index-links` refuses 0; above 256 is an error.
+    #[arg(long)]
+    threads: Option<usize>,
     /// Declare that the file cache was cold for this run (`index`): the first
     /// run since boot or a cache purge. The harness cannot check this.
     #[arg(long)]
@@ -128,10 +128,13 @@ fn parse_frames(v: &str) -> Result<u32, String> {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
+    if cli.threads == Some(0) && cli.suite == "index-links" {
+        bail!("--threads must be at least 1 (as for `atlas index`); leave it out for the default");
+    }
     let mut ctx = Context::new(&cli.host_label)?;
     ctx.options = atlas_bench::Options {
         repo: cli.repo.clone(),
-        threads: cli.threads,
+        threads: cli.threads.unwrap_or(0),
         cold: cli.cold,
         run_id: cli.run_id.clone(),
         out_dir: None,
