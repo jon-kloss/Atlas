@@ -30,9 +30,11 @@ export interface LinksApi {
    * The shortest dependency paths between two nodes (`null` or 0: at most
    * 20): rows grouped by path in `group`, step in `count`. The summary's
    * `direction` says which way they run. Two nodes of one file are linked by
-   * their own edge (grain `symbol`).
+   * their own edge (grain `symbol`). Possible edges only with
+   * `includePossible` (default false). A step row's `confidence` is that of
+   * the edge from the step before; the first row's is the path's weakest link.
    */
-  getPathsBetween(from: NodeId, to: NodeId, maxPaths: number | null): Promise<LinksFrame>;
+  getPathsBetween(from: NodeId, to: NodeId, maxPaths: number | null, includePossible?: boolean): Promise<LinksFrame>;
   /** Cycles, largest first: members by `group`, `count` the place on the drawn loop. */
   listCycles(modules: boolean, includePossible: boolean): Promise<LinksFrame>;
   /** Unused files then symbols (provisional; the summary's `note` says why). */
@@ -47,7 +49,7 @@ export function linksVia(get: () => Promise<LinksApi>): LinksApi {
     getConnections: async (node) => (await get()).getConnections(node),
     getEdgeSites: async (src, dst, kind) => (await get()).getEdgeSites(src, dst, kind),
     getBlastRadius: async (node, depth, includePossible) => (await get()).getBlastRadius(node, depth, includePossible),
-    getPathsBetween: async (from, to, maxPaths) => (await get()).getPathsBetween(from, to, maxPaths),
+    getPathsBetween: async (from, to, maxPaths, includePossible) => (await get()).getPathsBetween(from, to, maxPaths, includePossible),
     listCycles: async (modules, includePossible) => (await get()).listCycles(modules, includePossible),
     listUnused: async (includePossible) => (await get()).listUnused(includePossible),
     listHubs: async (includePossible) => (await get()).listHubs(includePossible),

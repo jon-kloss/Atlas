@@ -198,3 +198,10 @@
 .code-compare-host .cm-mergeView {
   min-height: 100%;
 }
+
+/* The note line is always one line tall, so "Saved." and the other notes do
+   not push the editor down when they appear (#488). */
+.code-note {
+  min-height: 1.4em;
+  line-height: 1.4;
+}
