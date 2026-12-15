@@ -45,19 +45,21 @@ export const statusStrings = {
   scip: {
     reading: (file: string) => `SCIP: reading ${file}`,
     importing: (file: string) => `SCIP: using ${file}`,
-    used: (used: string, documents: string, stale: string, n: number) =>
-      `SCIP: ${used} of ${documents} ${n === 1 ? "document" : "documents"} used, ${stale} stale`,
+    used: (used: string, documents: string, n: number) =>
+      `SCIP: ${used} of ${documents} ${n === 1 ? "document" : "documents"} used`,
+    /** Said in plain words: documents that were not used, and why. */
+    stale: (count: string) => `${count} skipped because the file changed after the index was made`,
+    empty: (count: string) => `${count} read but gave no exact connection`,
     replaced: (files: string, n: number) =>
       `${files} ${n === 1 ? "file" : "files"} changed since, found by static analysis`,
     refused: (reason: string) => `SCIP not used: ${reason}`,
+    /** The name of the line for a screen reader and the keyboard. */
+    label: "SCIP index status",
     dropped: "SCIP: replaced after a large change; read again at the next open",
-    /** The hover text: where the numbers come from. */
-    title: (file: string) =>
-      `${file}: exact connections from a SCIP index for the files it covers; stale documents keep the connections found by static analysis.`,
   },
   /**
-   * Its introduction at first contact (decision 0039), shown by story 30's
-   * mechanism; nothing shows it yet.
+   * Its introduction at first contact (decision 0039), shown by the
+   * introductions in ui/src/intro (#368).
    */
   scipIntro:
     "Connections come from static analysis. Point Atlas at a SCIP index of this repository and the files it covers get exact connections; the status area says how many documents were used.",
@@ -323,6 +325,8 @@ export const codeStrings = {
   saving: "Saving…",
   editHelp: "Ctrl+S or Cmd+S saves. Ctrl+F or Cmd+F finds and replaces. Esc then Tab leaves the editor.",
   saved: "Saved.",
+  /** The line a search hit or a connection asked for, read out when it is marked (#601). */
+  jumpedTo: (line: number): string => `Line ${line}.`,
   reloaded: "The file changed on disk and was reloaded.",
   deletedOnDisk: "The file was deleted on disk. Save writes it again.",
   saveFailed: "Could not save the file.",
@@ -405,7 +409,7 @@ export const legend = {
 
 /**
  * Introductions of the graph lenses (decision 0039, three levels), kept
- * here until the shared introduction mechanism (M2 story 30) shows them.
+ * here; ui/src/intro (#368) shows them.
  * Level 1: found in the Lenses panel next to Structure and Size. Level 2:
  * choosing one is a click; the legend explains colour and height. Level 3:
  * the question each answers about this repository.
@@ -614,7 +618,8 @@ export const tools = {
   staticAnalysis: "Found by static analysis, so some real dependants may be missing.",
   withPossible: "Possible connections included.",
   withoutPossible: "Possible connections left out.",
-  onMap: "On the map, direct dependants are brightest and each deeper layer is dimmer.",
+  onMap:
+    "On the map, the selection is lit too, and the legend counts what is lit. Direct dependants are brightest and each deeper layer is dimmer.",
   perDepth: "By depth",
   depthRow: (d: number): string => (d === 1 ? "Direct" : `Depth ${d}`),
   perDistrict: "By district",

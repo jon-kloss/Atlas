@@ -256,6 +256,8 @@ function noteText(note: FileNote): string {
       return t.deletedOnDisk;
     case "saveFailed":
       return t.saveFailed;
+    case "jumped":
+      return t.jumpedTo(note.line);
     case "refused":
       return t.refused[note.reason];
   }

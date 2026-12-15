@@ -74,3 +74,15 @@ test("accessible names name the full text and the level", () => {
   assert.equal(segmentName(seg), "Zoom to module src/api");
   assert.equal(rungName("files"), "Jump to Files level");
 });
+
+test("a unit named like the repository is not repeated after the badge (#489)", () => {
+  const loc = {
+    level: "symbols" as const,
+    unit: node("unit", "ripgrep"),
+    file: node("file", "main.rs", "src/main.rs"),
+    symbol: null,
+  };
+  assert.deepEqual(segments(loc, "ripgrep").map((x) => x.kind), ["file"]);
+  assert.deepEqual(segments({ level: "modules", unit: loc.unit }, "ripgrep").map((x) => x.kind), ["unit"]);
+  assert.deepEqual(segments(loc, "other").map((x) => x.kind), ["unit", "file"]);
+});

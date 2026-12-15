@@ -12,6 +12,7 @@ import { useEffect, useLayoutEffect } from "react";
 import { ApiProbe } from "./ApiProbe";
 import { CodeGuard } from "./code/CodeGuard";
 import { InputSurface } from "./input/InputSurface";
+import { IntroHost } from "./intro/IntroHost";
 import { OpenInEditorKey } from "./editor/OpenInEditorKey";
 import { Docked } from "./regions/docked/Docked";
 import { Layout } from "./regions/Layout";
@@ -59,6 +60,8 @@ export function App() {
       <Layout />
       {/* Mounted beside the regions, so a collapsed inspector still answers (#144). */}
       <CodeGuard />
+      {/* One introduction at a time, the first time a feature is reached (#368). */}
+      <IntroHost />
       {/* A plain browser with ?mock=...: show that the mock backend answers. */}
       {!inShell() && new URLSearchParams(window.location.search).has("mock") && <ApiProbe />}
     </>

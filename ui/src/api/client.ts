@@ -29,6 +29,7 @@ import type { FileFrame, NodeListFrame, RectsFrame, SpansFrame } from "./frame.t
 import type { ApiBackend, DockedSizeRequest } from "./backend.ts";
 import { linksVia, type LinksApi } from "./links.ts";
 import { briefingVia, type BriefingApi } from "./briefing.ts";
+import { introsVia, type IntrosApi } from "./intros.ts";
 import { chooseBackend } from "./choose.ts";
 import { createEnvelopeFilter } from "./subscription.ts";
 import { inShell } from "../shell.ts";
@@ -113,7 +114,7 @@ export type {
 export type { FileFrame, NodeListFrame, NodeRow, RectsFrame, SpansFrame } from "./frame.ts";
 export { ApiFailure } from "./backend.ts";
 
-export interface Api extends LinksApi, BriefingApi {
+export interface Api extends LinksApi, BriefingApi, IntrosApi {
   getSnapshot(): Promise<Snapshot>;
   /**
    * Resolves with the snapshot, then calls `onEnvelope` for each later event,
@@ -269,6 +270,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
   return {
     ...linksVia(async () => backend),
     ...briefingVia(async () => backend),
+    ...introsVia(async () => backend),
     async getSnapshot() {
       return (await backend).getSnapshot();
     },
@@ -342,6 +344,7 @@ function backend(): Promise<ApiBackend> {
 export const api: Api = createApi({
   ...linksVia(backend),
   ...briefingVia(backend),
+  ...introsVia(backend),
   getSnapshot: async () => (await backend()).getSnapshot(),
   subscribe: async (cb) => (await backend()).subscribe(cb),
   select: async (id) => (await backend()).select(id),

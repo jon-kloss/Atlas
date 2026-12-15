@@ -517,7 +517,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
     // The box closes where it is: the camera stays, the set stays lit.
     void close(false)
       .then(() => {
-        noteLit(k.label);
+        noteLit(k.label, k.light);
         return api.setHighlight(k.label, k.light.nodes, k.light.tiers);
       })
       .then(() => {

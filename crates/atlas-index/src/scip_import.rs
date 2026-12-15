@@ -36,8 +36,13 @@ pub struct ScipSummary {
     pub tool_version: String,
     /// Documents in the index.
     pub documents: u64,
-    /// Documents whose edges replaced the resolver's.
+    /// Documents checked against their file whose edges replaced the
+    /// resolver's, and that gave at least one exact edge.
     pub used: u64,
+    /// Documents checked and fresh that gave no exact edge (nothing in them
+    /// the index could tie to a symbol of the store): the file's edges are
+    /// the index's, so empty.
+    pub empty: u64,
     /// Documents skipped because the file on disk is not what the index
     /// was made from.
     pub stale: u64,
@@ -223,7 +228,11 @@ pub fn plan(
     });
     let mut by_file: Vec<Option<ScipFile>> = (0..files.len()).map(|_| None).collect();
     for (fi, f) in done {
-        s.used += 1;
+        if f.edges.edges.is_empty() {
+            s.empty += 1;
+        } else {
+            s.used += 1;
+        }
         s.not_stored += f.not_stored;
         for e in &f.edges.edges {
             let k = match e.kind {
