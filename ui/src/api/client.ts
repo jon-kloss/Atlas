@@ -62,6 +62,8 @@ export type {
   FileKind,
   FileMeta,
   FileOverview,
+  FocusLinks,
+  FocusLit,
   Highlight,
   IndexError,
   IndexState,
@@ -184,6 +186,12 @@ export interface Api extends LinksApi {
   clearHighlight(): Promise<void>;
   getHighlightMarks(): Promise<RectsFrame>;
   /**
+   * The focus (#536): selecting anything lights what it uses and what uses
+   * it. Whether Possible connections count too (off by default, SDD 6.2);
+   * the change arrives as `focusLinksChanged`.
+   */
+  setFocusPossible(include: boolean): Promise<void>;
+  /**
    * File commands (#142) for the code panel. `openFile` also asks Rust to
    * watch the file: a change on disk not made by Atlas arrives as
    * `fileChangedOnDisk` until `closeFile`. `saveFile` writes nothing and
@@ -295,6 +303,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     getMinimap: async () => (await backend).getMinimap(),
     setHighlight: async (label, nodes, tiers) => (await backend).setHighlight(label, nodes, tiers),
     clearHighlight: async () => (await backend).clearHighlight(),
+    setFocusPossible: async (include) => (await backend).setFocusPossible(include),
     getHighlightMarks: async () => (await backend).getHighlightMarks(),
     readFile: async (node) => (await backend).readFile(node),
     openFile: async (node) => (await backend).openFile(node),
@@ -358,6 +367,7 @@ export const api: Api = createApi({
   getMinimap: async () => (await backend()).getMinimap(),
   setHighlight: async (label, nodes, tiers) => (await backend()).setHighlight(label, nodes, tiers),
   clearHighlight: async () => (await backend()).clearHighlight(),
+  setFocusPossible: async (include) => (await backend()).setFocusPossible(include),
   getHighlightMarks: async () => (await backend()).getHighlightMarks(),
   readFile: async (node) => (await backend()).readFile(node),
   openFile: async (node) => (await backend()).openFile(node),

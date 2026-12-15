@@ -13,6 +13,7 @@ import type {
   ChangedFiles,
   DiskChange,
   DropState,
+  FocusLinks,
   Highlight,
   IndexState,
   LensId,
@@ -60,6 +61,7 @@ const pick = {
   changedFiles: field("changedFiles"),
   layoutGeneration: field("layoutGeneration"),
   highlight: field("highlight"),
+  focusLinks: field("focusLinks"),
   liveUpdates: field("liveUpdates"),
   links: field("links"),
   history: field("history"),
@@ -109,6 +111,8 @@ export const useChangedFiles = (store: AtlasStore = atlasStore): ChangedFiles =>
 /** What is lit on the map (#348): the legend's first line and the minimap marks; null when nothing is. */
 export const useHighlight = (store: AtlasStore = atlasStore): Highlight | null =>
   useStore(store, pick.highlight) ?? null;
+/** The focus (#536): what the selection lights, and the Possible toggle. */
+export const useFocusLinks = (store: AtlasStore = atlasStore): FocusLinks => useStore(store, pick.focusLinks);
 /** Moves when plots are added, removed or moved: the minimap fetches again. */
 export const useLayoutGeneration = (store: AtlasStore = atlasStore): number =>
   useStore(store, pick.layoutGeneration);

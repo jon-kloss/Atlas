@@ -63,11 +63,15 @@ test("Blast radius answers for the selection, by depth, lit on the map", async (
   await panel.getByRole("button", { name: "Fly to src/main.rs" }).click();
   await expect.poll(() => call<string>(page, "return (await api.getSnapshot()).selection.id;")).toBe(ids[2]);
 
-  // Closing the panel puts the plain lens back.
+  // Closing the panel ends the tool's set; the focus on the selection (#536)
+  // is lit again, and the plain lens comes back once it is cleared.
   await tools.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByLabel("Tool panel")).toHaveCount(0);
   await expect(line).toHaveText("");
+  await expect(legend(page).getByTestId("legend-focus")).toBeVisible();
+  await call(page, "await api.clearSelection();");
+  await expect(legend(page).getByTestId("legend-focus")).toHaveCount(0);
   expect(await call(page, "return (await api.getSnapshot()).highlight;")).toBeNull();
 });
 

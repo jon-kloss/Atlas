@@ -86,6 +86,11 @@ export const commands = {
 	 */
 	clearHighlight: (options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("clear_highlight", undefined, options)),
 	/**
+	 * Whether the focus (#536) lights and draws Possible connections too
+	 * (off by default, SDD 6.2). The change arrives as `focusLinksChanged`.
+	 */
+	setFocusPossible: (include: boolean, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_focus_possible", { include }, options)),
+	/**
 	 * Flies to a node (`target.level` to arrive at a given zoom level).
 	 * Resolves once the flight started; the camera's moves arrive as
 	 * `cameraChanged` and `locationChanged` events. Fails with `notFound` for
@@ -292,7 +297,9 @@ export type ApiEvent =
  */
 { type: "closeRequested"; closeRequest: number } | 
 /**  What is lit on the map changed (#348). */
-{ type: "highlightChanged"; highlight?: Highlight | null };
+{ type: "highlightChanged"; highlight?: Highlight | null } | 
+/**  The focus lit something else, or the Possible toggle moved (#536). */
+{ type: "focusLinksChanged"; focusLinks: FocusLinks };
 
 /**  A note about how much Atlas could read of a file (SDD 17.3, 21). */
 export type Badge = 
@@ -553,6 +560,46 @@ export type FileOverview = {
 	/**  At most [`INLINE_SYMBOLS`] rows. */
 	symbols: SymbolRow[],
 	symbolsTotal: number,
+};
+
+/**
+ *  The focus (#536, SDD 6.5): selecting anything lights what it uses and
+ *  what uses it, with exact ribbons to them, and dims the rest.
+ */
+export type FocusLinks = {
+	/**
+	 *  Possible connections are lit and drawn too (off by default, SDD
+	 *  6.2); `set_focus_possible` turns it on and off.
+	 */
+	includePossible: boolean,
+	/**
+	 *  What the focus lights now; `None` when nothing is selected, the
+	 *  connections are not found yet, or another set (search, a tool) was
+	 *  lit after the selection.
+	 */
+	lit?: FocusLit | null,
+};
+
+/**  What one focus lights (#536). Counts are files at file grain. */
+export type FocusLit = {
+	/**  The node in focus (the selection). */
+	node: NodeId,
+	/**  Files the focus uses (edges out of it). */
+	uses: number,
+	/**  Files that use the focus (edges into it). */
+	usedBy: number,
+	/**  Ribbons drawn, at most 150. */
+	ribbons: number,
+	/**
+	 *  Over 150: weaker connections were grouped by the far end's
+	 *  container.
+	 */
+	grouped: boolean,
+	/**
+	 *  The connections are a symbol's own, read from the index; `false`
+	 *  while a symbol's file stands in for it, and for every other node.
+	 */
+	symbol: boolean,
 };
 
 /**  What Atlas found when it looked for Git history. */
@@ -1245,6 +1292,11 @@ export type Snapshot = {
 	 *  and everything else dims. `None` when nothing is.
 	 */
 	highlight?: Highlight | null,
+	/**
+	 *  The focus (#536, SDD 6.5): a selection lights its connections and
+	 *  dims the rest, and the Possible toggle that goes with it.
+	 */
+	focusLinks: FocusLinks,
 };
 
 /**  Metadata of a `Spans` frame. */

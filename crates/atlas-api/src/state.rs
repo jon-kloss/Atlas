@@ -72,6 +72,43 @@ pub struct Snapshot {
     /// What is lit on the map (#348): a set of files keeps its lens colour
     /// and everything else dims. `None` when nothing is.
     pub highlight: Option<Highlight>,
+    /// The focus (#536, SDD 6.5): a selection lights its connections and
+    /// dims the rest, and the Possible toggle that goes with it.
+    pub focus_links: FocusLinks,
+}
+
+/// The focus (#536, SDD 6.5): selecting anything lights what it uses and
+/// what uses it, with exact ribbons to them, and dims the rest.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FocusLinks {
+    /// Possible connections are lit and drawn too (off by default, SDD
+    /// 6.2); `set_focus_possible` turns it on and off.
+    pub include_possible: bool,
+    /// What the focus lights now; `None` when nothing is selected, the
+    /// connections are not found yet, or another set (search, a tool) was
+    /// lit after the selection.
+    pub lit: Option<FocusLit>,
+}
+
+/// What one focus lights (#536). Counts are files at file grain.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FocusLit {
+    /// The node in focus (the selection).
+    pub node: NodeId,
+    /// Files the focus uses (edges out of it).
+    pub uses: u32,
+    /// Files that use the focus (edges into it).
+    pub used_by: u32,
+    /// Ribbons drawn, at most 150.
+    pub ribbons: u32,
+    /// Over 150: weaker connections were grouped by the far end's
+    /// container.
+    pub grouped: bool,
+    /// The connections are a symbol's own, read from the index; `false`
+    /// while a symbol's file stands in for it, and for every other node.
+    pub symbol: bool,
 }
 
 /// The most nodes one `set_highlight` may name (#348): more than the
@@ -308,6 +345,7 @@ impl Snapshot {
             ApiEvent::UnsavedChanged { unsaved } => self.unsaved = unsaved.clone(),
             ApiEvent::CloseRequested { close_request } => self.close_request = *close_request,
             ApiEvent::HighlightChanged { highlight } => self.highlight = highlight.clone(),
+            ApiEvent::FocusLinksChanged { focus_links } => self.focus_links = focus_links.clone(),
         }
     }
 }
@@ -536,7 +574,8 @@ mod tests {
                 "drop": {"hover": false, "notice": null, "noticeCount": 0},
                 "unsaved": [],
                 "closeRequest": 0,
-                "highlight": null
+                "highlight": null,
+                "focusLinks": {"includePossible": false, "lit": null}
             })
         );
         assert_eq!(
@@ -764,6 +803,12 @@ mod tests {
                     not_on_map: 0,
                     generation: 1,
                 }),
+            },
+            ApiEvent::FocusLinksChanged {
+                focus_links: FocusLinks {
+                    include_possible: true,
+                    lit: None,
+                },
             },
         ];
         let base = serde_json::to_value(Snapshot::default()).unwrap();

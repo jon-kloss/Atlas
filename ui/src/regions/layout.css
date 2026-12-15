@@ -264,6 +264,24 @@
   overflow-wrap: anywhere;
 }
 
+/* The focus line (#536): its text, then the Possible toggle. */
+.legend .legend-focus-text {
+  margin: 0;
+}
+
+.legend-focus-possible {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.legend-focus-possible:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .legend-clear {
   flex: none;
   font: inherit;

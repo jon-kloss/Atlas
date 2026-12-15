@@ -104,6 +104,10 @@ impl SessionState {
         /// What is lit on the map (#348).
         set_highlight, highlight: Option<atlas_api::Highlight>, HighlightChanged
     );
+    setter!(
+        /// The focus and its Possible toggle (#536).
+        set_focus_links, focus_links: atlas_api::FocusLinks, FocusLinksChanged
+    );
 
     /// The frame rate to show (#136); `None` hides it.
     pub fn set_frame_rate(&mut self, fps: Option<f32>) -> Option<ApiEvent> {

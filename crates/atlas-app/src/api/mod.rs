@@ -57,6 +57,7 @@ pub const API_COMMANDS: &[&str] = &[
     "forget_recent",
     "rebuild_index",
     "clear_highlight",
+    "set_focus_possible",
     "fly_to",
     "jump_to_level",
     "go_up",
@@ -101,6 +102,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             forget_recent::<R>,
             rebuild_index::<R>,
             clear_highlight::<R>,
+            set_focus_possible::<R>,
             fly_to::<R>,
             jump_to_level::<R>,
             go_up::<R>,
@@ -253,6 +255,9 @@ impl Backend for AppBackend {
     }
     fn clear_highlight(&self) -> Result<(), ApiError> {
         self.session.call(SessionCommand::SetHighlight(None))
+    }
+    fn set_focus_possible(&self, include: bool) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::SetFocusPossible(include))
     }
     fn fly_to(&self, target: NavTarget) -> Result<(), ApiError> {
         self.nav(NavCommand::FlyTo(target))
@@ -473,6 +478,16 @@ pub async fn rebuild_index<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiError
 #[tauri::command]
 pub async fn clear_highlight<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiError> {
     on_backend(&app, |b| b.clear_highlight()).await
+}
+
+/// Whether the focus (#536) lights and draws Possible connections too
+/// (off by default, SDD 6.2). The change arrives as `focusLinksChanged`.
+#[tauri::command]
+pub async fn set_focus_possible<R: Runtime>(
+    app: AppHandle<R>,
+    include: bool,
+) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.set_focus_possible(include)).await
 }
 
 /// Flies to a node (`target.level` to arrive at a given zoom level).

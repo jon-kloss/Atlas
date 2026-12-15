@@ -25,6 +25,16 @@ impl<'a> Tree<'a> {
             ContainerLevel::Region => self.city.regions[i].rect,
             ContainerLevel::District => self.city.districts[i].rect,
             ContainerLevel::Module => self.city.modules[i].rect,
+            ContainerLevel::Building => {
+                let b = &self.city.buildings[i];
+                let side = atlas_layout::Bucket(b.bucket).side();
+                Rect {
+                    col: b.col,
+                    row: b.row,
+                    w: side,
+                    h: side,
+                }
+            }
         }
     }
 
@@ -42,6 +52,11 @@ impl<'a> Tree<'a> {
                 self.city.modules.get(i)?.parent,
                 ContainerLevel::District,
                 self.city.districts.len(),
+            ),
+            ContainerLevel::Building => (
+                self.city.buildings.get(i)?.module,
+                ContainerLevel::Module,
+                self.city.modules.len(),
             ),
         };
         (p != NONE && (p as usize) < len).then(|| ContainerRef::new(level, p))
@@ -77,8 +92,8 @@ impl<'a> Tree<'a> {
     }
 
     /// `c` and its ancestors, nearest first.
-    fn chain(&self, c: ContainerRef) -> ([ContainerRef; 3], usize) {
-        let mut out = [c; 3];
+    fn chain(&self, c: ContainerRef) -> ([ContainerRef; 4], usize) {
+        let mut out = [c; 4];
         let mut n = 1;
         let mut x = c;
         while let Some(p) = self.parent(x) {
@@ -102,11 +117,14 @@ impl<'a> Tree<'a> {
         let down = (0..nb).find(|&i| ca[..na].contains(&cb[i])).unwrap_or(nb);
         let mut controls = [[0.0; 2]; MAX_CONTROLS];
         let mut n = 0;
-        for &c in &ca[..up] {
+        // A building has no exit of its own: its ribbon leaves from its
+        // centre straight for its module's exit (#536).
+        let has_exit = |c: &&ContainerRef| c.level() != ContainerLevel::Building;
+        for &c in ca[..up].iter().filter(has_exit) {
             controls[n] = exit(self.city, c);
             n += 1;
         }
-        for &c in cb[..down].iter().rev() {
+        for &c in cb[..down].iter().rev().filter(has_exit) {
             controls[n] = exit(self.city, c);
             n += 1;
         }

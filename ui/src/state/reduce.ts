@@ -77,6 +77,8 @@ export function applyChange(s: Snapshot, e: ApiEvent): Snapshot {
       return { ...s, closeRequest: e.closeRequest };
     case "highlightChanged":
       return { ...s, highlight: e.highlight ?? null };
+    case "focusLinksChanged":
+      return { ...s, focusLinks: e.focusLinks };
     default:
       // An event this page does not know yet (a newer shell): ignored, so
       // an old page keeps working.
@@ -129,4 +131,5 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   drop: { hover: false, notice: null, noticeCount: 0 },
   unsaved: [],
   closeRequest: 0,
+  focusLinks: { includePossible: false, lit: null },
 };

@@ -4,11 +4,13 @@
 // The lens words come from Rust as it words them. While a set is lit
 // (#348) a first line says what is lit and what is dimmed.
 
+import type { ReactNode } from "react";
 import { api, type Highlight, type LensInfo, type LensScale } from "../../api/client";
 import { categoryColour } from "../../theme";
-import { useHighlight, useLens } from "../../state/selectors";
+import { useFocusLinks, useHighlight, useLens, useSelection } from "../../state/selectors";
 import * as text from "../../strings";
 import { useLensInfos } from "../lensInfo";
+import { FocusLine } from "./FocusLine";
 import { ShapeKey } from "./ShapeKey";
 
 /** Category chips shown before "and N more". */
@@ -112,15 +114,20 @@ export function LegendView({
   active,
   highlight = null,
   onClearHighlight = clearHighlight,
+  focus = null,
 }: {
   lens: LensInfo | undefined;
   active: string;
   highlight?: Highlight | null;
   onClearHighlight?: () => void;
+  /** A focus lit (#536) takes the first line's place. */
+  focus?: ReactNode;
 }) {
   return (
     <div className="legend" aria-label={text.legend.label} role="group">
-      <HighlightLine highlight={highlight} onClear={onClearHighlight} />
+      {/* A focus lit (#536) says what it lights itself; the set's live region stays, empty. */}
+      <HighlightLine highlight={focus ? null : highlight} onClear={onClearHighlight} />
+      {focus}
       {lens ? (
         <>
           <p className="legend-title">
@@ -146,6 +153,9 @@ export function LegendView({
 export function Legend() {
   const active = useLens();
   const highlight = useHighlight();
+  const focusLinks = useFocusLinks();
+  const selection = useSelection();
   const { lenses } = useLensInfos();
-  return <LegendView lens={lenses.find((l) => l.id === active)} active={active} highlight={highlight} />;
+  const focus = focusLinks.lit ? <FocusLine focus={focusLinks} selection={selection} /> : null;
+  return <LegendView lens={lenses.find((l) => l.id === active)} active={active} highlight={highlight} focus={focus} />;
 }
