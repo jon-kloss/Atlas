@@ -39,6 +39,9 @@ numbered_enum! {
         Hub = 104,
         /// 1 when nothing reaches the node, else absent.
         Unused = 105,
+        /// Distinct test files with a dependency path to this file (SDD 9,
+        /// Tests lens); the file itself is not counted. 0 means untested.
+        TestsReaching = 106,
         /// Time of the newest commit that touched the file, Unix seconds.
         LastCommitTime = 120,
         CommitCount = 121,
@@ -77,6 +80,7 @@ mod tests {
             (MetricKey::CycleSize, 103),
             (MetricKey::Hub, 104),
             (MetricKey::Unused, 105),
+            (MetricKey::TestsReaching, 106),
             (MetricKey::LastCommitTime, 120),
             (MetricKey::CommitCount, 121),
             (MetricKey::AuthorCount, 122),
@@ -90,7 +94,7 @@ mod tests {
         }
         assert_eq!(MetricKey::from_value(0), None);
         assert_eq!(MetricKey::from_value(10), None);
-        assert_eq!(MetricKey::from_value(106), None);
+        assert_eq!(MetricKey::from_value(107), None);
         assert_eq!(MetricKey::from_value(125), None);
         assert_eq!(
             MetricKey::from_value(MetricKey::FIRST_LENS_VALUE),

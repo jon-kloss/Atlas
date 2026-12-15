@@ -216,6 +216,62 @@ fn siteless_edges_are_replaced_by_kind() {
     assert!(e.iter().all(|e| e.kind != EdgeKind::ChangesWith));
 }
 
+/// Story #458: edges deleted by key, with the sites of the file that owns
+/// the source; other edges and sites stay; unknown keys are skipped.
+#[test]
+fn edges_are_deleted_by_key() {
+    let mut s = store();
+    // Symbols 0xA001 and 0xA002 belong to file A, 0xB001 and 0xB002 to B.
+    let mut rows = Vec::new();
+    for (id, file) in [(0xA001, A), (0xA002, A), (0xB001, B), (0xB002, B)] {
+        let mut r = s.node(NodeId(id)).unwrap().unwrap();
+        r.file = Some(file);
+        rows.push(r);
+    }
+    s.write(|tx| tx.upsert_nodes(&rows)).unwrap();
+    let (a_edges, a_sites) = fill(&mut s);
+    let tests = edge(0xA000, 0xB000, EdgeKind::Tests);
+    let cw = edge(0xA000, 0xB000, EdgeKind::ChangesWith);
+    s.write(|tx| tx.upsert_edges(&[tests, cw])).unwrap();
+    let (e0, t0) = tables(&s);
+    assert_eq!((e0.len(), t0.len()), (5, 4));
+
+    let a1 = a_edges[0];
+    s.write(|tx| {
+        tx.delete_edges(&[
+            (a1.src, a1.dst, a1.kind),
+            (tests.src, tests.dst, tests.kind),
+            // Not stored: the same ends with another kind, and an unknown
+            // node.
+            (a1.src, a1.dst, EdgeKind::Reads),
+            (NodeId(0xF00D), a1.dst, a1.kind),
+        ])
+    })
+    .unwrap();
+    let (e, t) = tables(&s);
+    let want_e: Vec<EdgeRow> = e0
+        .iter()
+        .filter(|x| **x != a1 && **x != tests)
+        .copied()
+        .collect();
+    assert_eq!(e, want_e);
+    assert!(e.contains(&cw), "another kind on the same ends stays");
+    let want_t: Vec<SiteRow> = t0
+        .iter()
+        .filter(|x| (x.src, x.dst, x.kind) != (a1.src, a1.dst, a1.kind))
+        .copied()
+        .collect();
+    assert_eq!(t, want_t);
+    assert_eq!(t.len(), 2, "a2's site and b1's site");
+    assert!(t.contains(&a_sites[2]));
+
+    // Nothing left to delete: a no-op.
+    s.write(|tx| tx.delete_edges(&[(a1.src, a1.dst, a1.kind)]))
+        .unwrap();
+    assert_eq!(tables(&s), (e, t));
+    s.write(|tx| tx.delete_edges(&[])).unwrap();
+}
+
 #[test]
 fn name_index_replace_and_lookup() {
     let mut s = store();
