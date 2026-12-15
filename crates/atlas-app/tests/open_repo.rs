@@ -383,7 +383,9 @@ fn a_save_that_adds_an_import_adds_a_highway() {
             RepoUpdate::Index(s) => assert_ne!(s.phase, IndexPhase::Error, "{:?}", s.error),
             RepoUpdate::Ready { .. } => *ready = true,
             RepoUpdate::Live(l) => *live |= l.on,
-            RepoUpdate::Links(l) => *links_ready = l.phase == atlas_api::LinksPhase::Ready,
+            RepoUpdate::Links(l) => {
+                *links_ready = l.phase == atlas_api::LinksPhase::Ready && l.measures_current;
+            }
             RepoUpdate::Ribbons(r) => {
                 early |= !*ready;
                 *shown = Some(r);
@@ -405,7 +407,9 @@ fn a_save_that_adds_an_import_adds_a_highway() {
     }
     let before = shown.as_ref().unwrap().ribbons.len();
     assert_eq!(shown.as_ref().unwrap().grain, Some(Grain::Module));
-    // net/client.rs now imports from the store module.
+    // net/client.rs now imports from the store module. Quiet again only
+    // once the save's connections are measured.
+    links_ready = false;
     std::fs::write(
         &client,
         "use crate::store::db::open;\n\npub fn get() -> u32 {\n    open() + 2\n}\n",
@@ -416,6 +420,23 @@ fn a_save_that_adds_an_import_adds_a_highway() {
         assert!(
             Instant::now() < end,
             "no new highway: {before} before, {shown:?}"
+        );
+        step(
+            &mut repo,
+            &mut shown,
+            &mut ready,
+            &mut live,
+            &mut links_ready,
+        );
+    }
+    // Close once the live index is quiet (links found and measured), as the
+    // connections test does: a close in the middle of an update may take
+    // longer than the limit on a slow runner.
+    let end = Instant::now() + Duration::from_secs(60);
+    while !links_ready {
+        assert!(
+            Instant::now() < end,
+            "the save's connections were not measured"
         );
         step(
             &mut repo,
