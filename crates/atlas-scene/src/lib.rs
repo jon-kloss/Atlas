@@ -86,10 +86,10 @@ pub use labels::{
 };
 pub use lens::{
     ChunkLens, ClassColour, ClassDef, ColourDef, ColourSource, DEFS, DIM_SATURATION,
-    DIM_TOWARD_GROUND, HIGHLIGHT_TIERS, Hues, Legend, LegendClass, LegendScale, LensDef,
-    LensError, LensId, LensPlan, LensSet, LensValues, MAX_CLASSES, Reuse, TIER_DIM, ThemeRamps,
-    TopLens, build_lens_set, dim_colour, height_for, legend, p99, rebuild_lens_set,
-    rebuild_lens_set_lit, rebuild_lens_set_tiered, tier_colour,
+    DIM_TOWARD_GROUND, HIGHLIGHT_TIERS, Hues, Legend, LegendClass, LegendScale, LensDef, LensError,
+    LensId, LensPlan, LensSet, LensValues, MAX_CLASSES, Reuse, TIER_DIM, ThemeRamps, TopLens,
+    build_lens_set, dim_colour, height_for, legend, p99, rebuild_lens_set, rebuild_lens_set_lit,
+    rebuild_lens_set_tiered, tier_colour,
 };
 pub use paged::Paged;
 pub use pick::{PickKind, PickNodes};
