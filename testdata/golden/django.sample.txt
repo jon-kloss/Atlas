@@ -2,11 +2,11 @@ atlas-golden-sample 1
 node a8b002c406991991 File/Doc path=".github/workflows/data/apt-packages.txt" name="apt-packages.txt" parent=29436238528388c6 file=- lines=0-0 lang=Other flags=- hash=603e75e04023665d64f38429da73fe74a2edc716a6905d00cfed956762fdb679
   metrics Loc=2 Bytes=25 TotalLines=2 FirstCommitTime=1784300649 SymbolCount=0 Reach=0 TestsReaching=0
 node 697865599d46fe4d File/Source path="django/conf/locale/bn/__init__.py" name="__init__.py" parent=80e2c67cc159cac9 file=- lines=0-0 lang=Python flags=- hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
-  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 TestsReaching=0
+  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 TestsReaching=0
 node 8b43abb3a2a24f75 File/Source path="django/conf/locale/cy/LC_MESSAGES/django.po" name="django.po" parent=164959a175bf48bd file=- lines=0-0 lang=Other flags=STRUCTURE_ONLY hash=2cef79ef6541754aacda8d852c3b16165275b3a5dbe9e96db699aea225356ed2
   metrics Loc=944 Bytes=25758 TotalLines=1278 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node 71d8856b8510a2c6 File/Source path="django/conf/locale/en_IE/formats.py" name="formats.py" parent=c9b5fd7e769249fd file=- lines=0-0 lang=Python flags=- hash=087fc0e1a699d5dcb05b5c17b10cedfb5bae16e1466b7ed40c458257f1008372
-  metrics Loc=30 Bytes=1484 TotalLines=37 FirstCommitTime=1705522552 SymbolCount=13 FileComplexity=0 Reach=0 TestsReaching=0
+  metrics Loc=30 Bytes=1484 TotalLines=37 FirstCommitTime=1705522552 SymbolCount=13 FileComplexity=0 ExportedCount=13 Reach=0 TestsReaching=0
 node d16118fdaf61078b Symbol/Constant path="django/conf/locale/en_IE/formats.py" name="DATE_FORMAT" parent=71d8856b8510a2c6 file=71d8856b8510a2c6 lines=5-5 lang=Python flags=EXPORTED hash=-
 node 0d4293a9aae569b0 Symbol/Constant path="django/conf/locale/en_IE/formats.py" name="TIME_FORMAT" parent=71d8856b8510a2c6 file=71d8856b8510a2c6 lines=6-6 lang=Python flags=EXPORTED hash=-
 node 9bd11400d25622b4 Symbol/Constant path="django/conf/locale/en_IE/formats.py" name="DATETIME_FORMAT" parent=71d8856b8510a2c6 file=71d8856b8510a2c6 lines=7-7 lang=Python flags=EXPORTED hash=-
@@ -35,7 +35,7 @@ node a2fda3facbcea7fa File/Asset path="django/conf/locale/tk/LC_MESSAGES/django.
 node 26ab416c9dbdccdd File/Source path="django/conf/locale/uz/LC_MESSAGES/django.po" name="django.po" parent=811dc233117b4981 file=- lines=0-0 lang=Other flags=STRUCTURE_ONLY hash=a540413bee5f15eef4f7cd83ac0ae88f5e5e0bfb8d5e525c546c7c9a151d9c6c
   metrics Loc=976 Bytes=29725 TotalLines=1322 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node 033954c40d976163 File/Source path="django/contrib/admin/decorators.py" name="decorators.py" parent=538867d1b89f9b73 file=- lines=0-0 lang=Python flags=- hash=c4bc73c8a5f8508adb2880f0e85f17de0837503b7fded671ccd120cfb1f0e304
-  metrics Loc=103 Bytes=3930 TotalLines=128 FirstCommitTime=1705522552 SymbolCount=6 FileComplexity=23 Reach=37 FanIn=17 FanOut=3 CycleSize=15 TestsReaching=94
+  metrics Loc=103 Bytes=3930 TotalLines=128 FirstCommitTime=1705522552 SymbolCount=6 FileComplexity=23 ExportedCount=3 MaxComplexity=7 Reach=37 FanIn=17 FanOut=3 CycleSize=15 TestsReaching=94
 node ef59c5e60ba17a14 Symbol/Function path="django/contrib/admin/decorators.py" name="action" parent=033954c40d976163 file=033954c40d976163 lines=4-48 lang=Python flags=EXPORTED hash=-
   metrics Complexity=2
 node e1a3c4b927ac9880 Symbol/Function path="django/contrib/admin/decorators.py" name="action.decorator" parent=ef59c5e60ba17a14 file=033954c40d976163 lines=31-43 lang=Python flags=- hash=-
@@ -71,7 +71,7 @@ node 33053506a7017e22 File/Source path="django/contrib/admin/locale/vi/LC_MESSAG
 node 83e78b707848ccbb File/Asset path="django/contrib/admin/static/admin/img/search.svg" name="search.svg" parent=145088f9846e4b2b file=- lines=0-0 lang=Other flags=- hash=f9de7ae4d1fcda16f23dcfaa9c301f0fe336d8bc91981873996089f70d51cbf9
   metrics Loc=9 Bytes=607 TotalLines=9 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node 1be37e9908e01ab3 File/Source path="django/contrib/admin/static/admin/js/admin/RelatedObjectLookups.js" name="RelatedObjectLookups.js" parent=607e4d6638cb7914 file=- lines=0-0 lang=JavaScript flags=- hash=38538329de05d4b24104949f02078701ace315425f34936e0cede03b2432647e
-  metrics Loc=293 Bytes=11452 TotalLines=332 FirstCommitTime=1705522552 SymbolCount=13 FileComplexity=47 Reach=1 FanIn=1 FanOut=2 TestsReaching=0
+  metrics Loc=293 Bytes=11452 TotalLines=332 FirstCommitTime=1705522552 SymbolCount=13 FileComplexity=47 ExportedCount=0 MaxComplexity=10 Reach=1 FanIn=1 FanOut=2 TestsReaching=0
 node 83f8e74a77eef0b3 Symbol/Function path="django/contrib/admin/static/admin/js/admin/RelatedObjectLookups.js" name="dismissChildPopups" parent=1be37e9908e01ab3 file=1be37e9908e01ab3 lines=10-17 lang=JavaScript flags=- hash=-
   metrics Complexity=2 Unused=2
 node 80e7ba82dd1a24a7 Symbol/Function path="django/contrib/admin/static/admin/js/admin/RelatedObjectLookups.js" name="setPopupIndex" parent=1be37e9908e01ab3 file=1be37e9908e01ab3 lines=19-26 lang=JavaScript flags=- hash=-
@@ -121,7 +121,7 @@ node 8dc3dfc7569431c5 File/Source path="django/contrib/auth/locale/gl/LC_MESSAGE
 node f32de0470a08fcf6 File/Asset path="django/contrib/auth/locale/it/LC_MESSAGES/django.mo" name="django.mo" parent=0dfc020f3cfb054b file=- lines=0-0 lang=Other flags=- hash=8fd832a2a1dd504e195d574323b262461917a207f360852ea98e807c5e9cd341
   metrics Loc=0 Bytes=7862 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node a4f949a17db9126c File/Data path="django/contrib/auth/migrations/0005_alter_user_last_login_null.py" name="0005_alter_user_last_login_null.py" parent=d4f127de14f3a8a8 file=- lines=0-0 lang=Python flags=- hash=4dc3dcb9a59d94e18cd236d6a85d1b10127f430aa149038e26b37e509029d9e1
-  metrics Loc=14 Bytes=410 TotalLines=17 FirstCommitTime=1705522552 SymbolCount=1 FileComplexity=0 Reach=0 FanOut=6 TestsReaching=0
+  metrics Loc=14 Bytes=410 TotalLines=17 FirstCommitTime=1705522552 SymbolCount=1 FileComplexity=0 ExportedCount=1 Reach=0 FanOut=6 TestsReaching=0
 node 0101c1ba5fe649a5 Symbol/Class path="django/contrib/auth/migrations/0005_alter_user_last_login_null.py" name="Migration" parent=a4f949a17db9126c file=a4f949a17db9126c lines=4-17 lang=Python flags=EXPORTED hash=-
 node b79015b61bfeea7b File/Asset path="django/contrib/contenttypes/locale/he/LC_MESSAGES/django.mo" name="django.mo" parent=32c93e2aeb13df9f file=- lines=0-0 lang=Other flags=- hash=2aa4977623871bd76f668dccb24d1dc6e9bfca637e65ddf7353ab088a61dfc1b
   metrics Loc=0 Bytes=1219 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
@@ -136,7 +136,7 @@ node 84a02141819473f5 File/Source path="django/contrib/flatpages/locale/fi/LC_ME
 node fe2d82f7cb414950 File/Asset path="django/contrib/flatpages/locale/mn/LC_MESSAGES/django.mo" name="django.mo" parent=cb8f70f4966ec1d6 file=- lines=0-0 lang=Other flags=- hash=f657d2d1444a61522cbc68e16c7021eb86afd06a641513a9585d4c5e45c6da30
   metrics Loc=0 Bytes=2776 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node e345d573125b738c File/Source path="django/contrib/gis/db/models/proxy.py" name="proxy.py" parent=9a3a4845fcc5a4ae file=- lines=0-0 lang=Python flags=- hash=471b5adc2fc7252a8315258e407604aa6bbd7a77c5dc3331c150d5487621bdcc
-  metrics Loc=66 Bytes=3394 TotalLines=89 FirstCommitTime=1705522552 SymbolCount=4 FileComplexity=17 Reach=634 FanIn=1 FanOut=1 CycleSize=348 TestsReaching=1489
+  metrics Loc=66 Bytes=3394 TotalLines=89 FirstCommitTime=1705522552 SymbolCount=4 FileComplexity=17 ExportedCount=4 MaxComplexity=8 Reach=634 FanIn=1 FanOut=1 CycleSize=348 TestsReaching=1489
 node f504637cfa687b56 Symbol/Class path="django/contrib/gis/db/models/proxy.py" name="SpatialProxy" parent=e345d573125b738c file=e345d573125b738c lines=12-89 lang=Python flags=EXPORTED hash=-
 node 6f376aa1ba3aef90 Symbol/Method path="django/contrib/gis/db/models/proxy.py" name="SpatialProxy.__init__" parent=f504637cfa687b56 file=e345d573125b738c lines=13-20 lang=Python flags=EXPORTED hash=-
   metrics Complexity=2
@@ -145,7 +145,7 @@ node 41e33296d14cef22 Symbol/Method path="django/contrib/gis/db/models/proxy.py"
 node 7e047cdcab0e9d82 Symbol/Method path="django/contrib/gis/db/models/proxy.py" name="SpatialProxy.__set__" parent=f504637cfa687b56 file=e345d573125b738c lines=55-89 lang=Python flags=EXPORTED hash=-
   metrics Complexity=8
 node 440c45c04a1dc328 File/Source path="django/contrib/gis/gdal/geometries.py" name="geometries.py" parent=4f26f957564caac7 file=- lines=0-0 lang=Python flags=- hash=574df0316b7733f1fe0447572f9ccb1671e98a1a829a037e9cabf99e529adf2e
-  metrics Loc=675 Bytes=29009 TotalLines=880 FirstCommitTime=1705522552 SymbolCount=107 FileComplexity=159 Reach=634 FanIn=9 FanOut=16 CycleSize=348 TestsReaching=1489
+  metrics Loc=675 Bytes=29009 TotalLines=880 FirstCommitTime=1705522552 SymbolCount=107 FileComplexity=159 ExportedCount=95 MaxComplexity=14 Reach=634 FanIn=9 FanOut=16 CycleSize=348 TestsReaching=1489
 node d59b0a1250e56bc4 Symbol/Class path="django/contrib/gis/gdal/geometries.py" name="OGRGeometry" parent=440c45c04a1dc328 file=440c45c04a1dc328 lines=66-592 lang=Python flags=EXPORTED hash=-
 node d89fb4eb7cdd3ace Symbol/Method path="django/contrib/gis/gdal/geometries.py" name="OGRGeometry.__init__" parent=d59b0a1250e56bc4 file=440c45c04a1dc328 lines=72-136 lang=Python flags=EXPORTED hash=-
   metrics Complexity=14
@@ -406,9 +406,9 @@ node 4e2db2d6e6c0613a File/Source path="django/contrib/sites/locale/sk/LC_MESSAG
 node d2dc04571bb326cc File/Asset path="django/contrib/sites/locale/sl/LC_MESSAGES/django.mo" name="django.mo" parent=53e4821c70119f98 file=- lines=0-0 lang=Other flags=- hash=f0ed8ca8bd49345842cc9f94cd9c25228c57ca8bd63c254ba6c2f4d29ad87a33
   metrics Loc=0 Bytes=845 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node 35b32552ba3697af File/Source path="django/core/files/__init__.py" name="__init__.py" parent=fe4d5456f2a428d9 file=- lines=0-0 lang=Python flags=- hash=2e33f26fb6ec42a42b6655fa696e3ae4891e55f4016eead4ca2f940ef7ffe8e0
-  metrics Loc=2 Bytes=60 TotalLines=3 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=634 FanIn=14 FanOut=1 CycleSize=348 TestsReaching=1489
+  metrics Loc=2 Bytes=60 TotalLines=3 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=634 FanIn=14 FanOut=1 CycleSize=348 TestsReaching=1489
 node 636112875e4b1fa6 File/Source path="django/core/mail/__init__.py" name="__init__.py" parent=7d4a586bc28c47db file=- lines=0-0 lang=Python flags=- hash=4e1b49be5784cb93c724e10ca8b9220f33d8f75047607238a7f1d4f0a327035e
-  metrics Loc=329 Bytes=12469 TotalLines=400 FirstCommitTime=1705522552 SymbolCount=7 FileComplexity=50 Reach=634 FanIn=31 FanOut=10 CycleSize=348 TestsReaching=1489
+  metrics Loc=329 Bytes=12469 TotalLines=400 FirstCommitTime=1705522552 SymbolCount=7 FileComplexity=50 ExportedCount=5 MaxComplexity=15 Reach=634 FanIn=31 FanOut=10 CycleSize=348 TestsReaching=1489
 node 689d810c6d1ea1d8 Symbol/Function path="django/core/mail/__init__.py" name="get_connection" parent=636112875e4b1fa6 file=636112875e4b1fa6 lines=72-100 lang=Python flags=EXPORTED hash=-
   metrics Complexity=5
 node d922503574da147b Symbol/Function path="django/core/mail/__init__.py" name="send_mail" parent=636112875e4b1fa6 file=636112875e4b1fa6 lines=103-183 lang=Python flags=EXPORTED hash=-
@@ -424,7 +424,7 @@ node 786ad189e33e5664 Symbol/Function path="django/core/mail/__init__.py" name="
 node 43f89897f8af1914 Symbol/Function path="django/core/mail/__init__.py" name="__getattr__" parent=636112875e4b1fa6 file=636112875e4b1fa6 lines=390-400 lang=Python flags=- hash=-
   metrics Complexity=2
 node ba70ab76f6407590 File/Source path="django/core/management/commands/loaddata.py" name="loaddata.py" parent=2e3b5c24cfe9555e file=- lines=0-0 lang=Python flags=- hash=641ec2e394410c05c03d73cd40a02038cb1c81d9d2a36192b55842d9abb51f6b
-  metrics Loc=363 Bytes=16008 TotalLines=433 FirstCommitTime=1705522552 SymbolCount=19 FileComplexity=82 Reach=0 FanIn=1 FanOut=16 TestsReaching=11
+  metrics Loc=363 Bytes=16008 TotalLines=433 FirstCommitTime=1705522552 SymbolCount=19 FileComplexity=82 ExportedCount=19 MaxComplexity=11 Reach=0 FanIn=1 FanOut=16 TestsReaching=11
 node 366374b3c09a251a Symbol/Constant path="django/core/management/commands/loaddata.py" name="READ_STDIN" parent=ba70ab76f6407590 file=ba70ab76f6407590 lines=41-41 lang=Python flags=EXPORTED hash=-
 node 4556f4f717311bfe Symbol/Class path="django/core/management/commands/loaddata.py" name="Command" parent=ba70ab76f6407590 file=ba70ab76f6407590 lines=44-419 lang=Python flags=EXPORTED hash=-
 node bd2daec29bb6db89 Symbol/Method path="django/core/management/commands/loaddata.py" name="Command.add_arguments" parent=4556f4f717311bfe file=ba70ab76f6407590 lines=51-90 lang=Python flags=EXPORTED hash=-
@@ -461,7 +461,7 @@ node 299e01d067f511c7 Symbol/Method path="django/core/management/commands/loadda
 node 25699be5a87eb007 Symbol/Function path="django/core/management/commands/loaddata.py" name="humanize" parent=ba70ab76f6407590 file=ba70ab76f6407590 lines=432-433 lang=Python flags=EXPORTED hash=-
   metrics Complexity=2
 node ad56ddc9726d255a File/Source path="django/db/backends/base/operations.py" name="operations.py" parent=447c84101ba70003 file=- lines=0-0 lang=Python flags=- hash=97d01bbe1d1412c539e20a5147c4d888ee3d1bf0491155d9b16dba899bc166fd
-  metrics Loc=774 Bytes=34378 TotalLines=910 FirstCommitTime=1705522552 SymbolCount=85 FileComplexity=182 Reach=634 FanIn=30 FanOut=16 CycleSize=348 TestsReaching=1489
+  metrics Loc=774 Bytes=34378 TotalLines=910 FirstCommitTime=1705522552 SymbolCount=85 FileComplexity=182 ExportedCount=83 MaxComplexity=16 Reach=634 FanIn=30 FanOut=16 CycleSize=348 TestsReaching=1489
 node 0093850d168a7712 Symbol/Class path="django/db/backends/base/operations.py" name="BaseDatabaseOperations" parent=ad56ddc9726d255a file=ad56ddc9726d255a lines=21-910 lang=Python flags=EXPORTED hash=-
 node 4b21b6df6ed9b689 Symbol/Method path="django/db/backends/base/operations.py" name="BaseDatabaseOperations.__init__" parent=0093850d168a7712 file=ad56ddc9726d255a lines=64-66 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
@@ -632,14 +632,14 @@ node 74fe50ff4444abb2 Symbol/Method path="django/db/backends/base/operations.py"
 node 4bf3bf28d151c2b7 Symbol/Method path="django/db/backends/base/operations.py" name="BaseDatabaseOperations.compile_json_path" parent=0093850d168a7712 file=ad56ddc9726d255a lines=889-910 lang=Python flags=EXPORTED hash=-
   metrics Complexity=6
 node 6df5d9f6f48a9fe2 File/Source path="django/db/backends/oracle/client.py" name="client.py" parent=4d96104e8bb293f9 file=- lines=0-0 lang=Python flags=- hash=f0efe1bb219821d657179466048522ddb045225cb0b4e62fd35604e66f14c53c
-  metrics Loc=21 Bytes=784 TotalLines=27 FirstCommitTime=1705522552 SymbolCount=3 FileComplexity=3 Reach=634 FanIn=3 FanOut=3 CycleSize=348 TestsReaching=1489
+  metrics Loc=21 Bytes=784 TotalLines=27 FirstCommitTime=1705522552 SymbolCount=3 FileComplexity=3 ExportedCount=3 MaxComplexity=2 Reach=634 FanIn=3 FanOut=3 CycleSize=348 TestsReaching=1489
 node cff4ec1a44218d3f Symbol/Class path="django/db/backends/oracle/client.py" name="DatabaseClient" parent=6df5d9f6f48a9fe2 file=6df5d9f6f48a9fe2 lines=6-27 lang=Python flags=EXPORTED hash=-
 node 2ac17c1ad165685b Symbol/Method path="django/db/backends/oracle/client.py" name="DatabaseClient.connect_string" parent=cff4ec1a44218d3f file=6df5d9f6f48a9fe2 lines=10-18 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
 node fb3b3a965fab68c9 Symbol/Method path="django/db/backends/oracle/client.py" name="DatabaseClient.settings_to_cmd_args_env" parent=cff4ec1a44218d3f file=6df5d9f6f48a9fe2 lines=20-27 lang=Python flags=EXPORTED hash=-
   metrics Complexity=2
 node 7906b8c6ed1cb5ba File/Source path="django/forms/__init__.py" name="__init__.py" parent=1e271a52e908e078 file=- lines=0-0 lang=Python flags=- hash=0e66bc82be80972331ea394305d39473bad9d6a9b445f2e1cc14b400b1509a83
-  metrics Loc=10 Bytes=368 TotalLines=11 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=634 FanIn=124 FanOut=7 CycleSize=348 TestsReaching=1489
+  metrics Loc=10 Bytes=368 TotalLines=11 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=634 FanIn=124 FanOut=7 CycleSize=348 TestsReaching=1489
 node c4125f8b1233fce0 File/Source path="django/forms/jinja2/django/forms/widgets/multiple_hidden.html" name="multiple_hidden.html" parent=47e6f1df4e260a16 file=- lines=0-0 lang=Other flags=STRUCTURE_ONLY hash=d15e4b62aa3ae0e78eeb712c014bc3ff5c9e03ab84bbd8a6d599183946048042
   metrics Loc=1 Bytes=54 TotalLines=1 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node 35f8fe85820c5b79 File/Source path="django/forms/jinja2/django/forms/widgets/multiple_input.html" name="multiple_input.html" parent=47e6f1df4e260a16 file=- lines=0-0 lang=Other flags=STRUCTURE_ONLY hash=9011a3fa59aa306d180966eff21f522828bd426e1c4e923d561acc7231315b59
@@ -651,7 +651,7 @@ node c6474ac50b0caff1 File/Source path="django/forms/templates/django/forms/erro
 node d2b16874b59fc0c0 File/Source path="django/forms/templates/django/forms/widgets/checkbox.html" name="checkbox.html" parent=a16faa1155bda14d file=- lines=0-0 lang=Other flags=STRUCTURE_ONLY hash=951ce021a97264705cc6b5825e64f211911b841d173db10cab82237062433cc7
   metrics Loc=1 Bytes=48 TotalLines=1 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node b9874d64e6e98a5f File/Source path="django/forms/widgets.py" name="widgets.py" parent=1e271a52e908e078 file=- lines=0-0 lang=Python flags=- hash=ddbc7b31494aa46820573f5f564ff0dde4c9f1044e78f045a780dc5f7551fd43
-  metrics Loc=1062 Bytes=42721 TotalLines=1324 FirstCommitTime=1705522552 SymbolCount=148 FileComplexity=285 Reach=634 FanIn=72 FanOut=17 CycleSize=348 TestsReaching=1489
+  metrics Loc=1062 Bytes=42721 TotalLines=1324 FirstCommitTime=1705522552 SymbolCount=148 FileComplexity=285 ExportedCount=130 MaxComplexity=10 Reach=634 FanIn=72 FanOut=17 CycleSize=348 TestsReaching=1489
 node d5fe8285470c5917 Symbol/Constant path="django/forms/widgets.py" name="MEDIA_TYPES" parent=b9874d64e6e98a5f file=b9874d64e6e98a5f lines=59-59 lang=Python flags=- hash=-
   metrics Unused=2
 node 724825a071275662 Symbol/Class path="django/forms/widgets.py" name="MediaOrderConflictWarning" parent=b9874d64e6e98a5f file=b9874d64e6e98a5f lines=62-63 lang=Python flags=- hash=-
@@ -914,12 +914,12 @@ node 0f142b2e42a0ae30 Symbol/Method path="django/forms/widgets.py" name="SelectD
 node 54cc1f6bb060ec06 Symbol/Method path="django/forms/widgets.py" name="SelectDateWidget.value_omitted_from_data" parent=801c7c10edcebd1b file=b9874d64e6e98a5f lines=1320-1324 lang=Python flags=EXPORTED hash=-
   metrics Complexity=2
 node 697146967fde0e62 File/Source path="django/template/loaders/app_directories.py" name="app_directories.py" parent=44049ada9ee9df3d file=- lines=0-0 lang=Python flags=- hash=8e2091a5274f4a3d5508ffe6e2b0b3c14aa856a94e1111fd00476bb99ea15716
-  metrics Loc=9 Bytes=312 TotalLines=13 FirstCommitTime=1705522552 SymbolCount=2 FileComplexity=1 Reach=0 FanOut=2 TestsReaching=0
+  metrics Loc=9 Bytes=312 TotalLines=13 FirstCommitTime=1705522552 SymbolCount=2 FileComplexity=1 ExportedCount=2 MaxComplexity=1 Reach=0 FanOut=2 TestsReaching=0
 node 4330f98d7fd423d8 Symbol/Class path="django/template/loaders/app_directories.py" name="Loader" parent=697146967fde0e62 file=697146967fde0e62 lines=11-13 lang=Python flags=EXPORTED hash=-
 node 71052269ee77244b Symbol/Method path="django/template/loaders/app_directories.py" name="Loader.get_dirs" parent=4330f98d7fd423d8 file=697146967fde0e62 lines=12-13 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
 node eb45d297d001ce69 File/Source path="django/utils/connection.py" name="connection.py" parent=cfd97a0dba86a835 file=- lines=0-0 lang=Python flags=- hash=be7ebe37b52536c6d832c492856ddd80f024217fd57ffd96187c60452267a5fa
-  metrics Loc=61 Bytes=2554 TotalLines=85 FirstCommitTime=1705522552 SymbolCount=19 FileComplexity=23 Reach=634 FanIn=19 FanOut=3 CycleSize=348 TestsReaching=1489
+  metrics Loc=61 Bytes=2554 TotalLines=85 FirstCommitTime=1705522552 SymbolCount=19 FileComplexity=23 ExportedCount=19 MaxComplexity=4 Reach=634 FanIn=19 FanOut=3 CycleSize=348 TestsReaching=1489
 node 1b0cfea482d74e51 Symbol/Class path="django/utils/connection.py" name="ConnectionProxy" parent=eb45d297d001ce69 file=eb45d297d001ce69 lines=7-27 lang=Python flags=EXPORTED hash=-
 node c350c760dd84bc4e Symbol/Method path="django/utils/connection.py" name="ConnectionProxy.__init__" parent=1b0cfea482d74e51 file=eb45d297d001ce69 lines=10-12 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
@@ -956,7 +956,7 @@ node 592ef28dc54dcd73 Symbol/Method path="django/utils/connection.py" name="Base
 node f29fea21608f475f Symbol/Method path="django/utils/connection.py" name="BaseConnectionHandler.close_all" parent=59f5273576d8e86f file=eb45d297d001ce69 lines=83-85 lang=Python flags=EXPORTED hash=-
   metrics Complexity=2
 node b786a81c25eb0384 File/Source path="django/utils/json.py" name="json.py" parent=cfd97a0dba86a835 file=- lines=0-0 lang=Python flags=- hash=5ad0da6e23e18a82c8c1f84a67b19b7af13d21a568ec48efa49a093ba55f4295
-  metrics Loc=17 Bytes=767 TotalLines=19 FirstCommitTime=1752753069 SymbolCount=1 FileComplexity=8 Reach=635 FanIn=3 TestsReaching=1489
+  metrics Loc=17 Bytes=767 TotalLines=19 FirstCommitTime=1752753069 SymbolCount=1 FileComplexity=8 ExportedCount=1 MaxComplexity=8 Reach=635 FanIn=3 TestsReaching=1489
 node a648a02ef6c91de9 Symbol/Function path="django/utils/json.py" name="normalize_json" parent=b786a81c25eb0384 file=b786a81c25eb0384 lines=4-19 lang=Python flags=EXPORTED hash=-
   metrics Complexity=8
 node b6b5a0b7d312cfd4 File/Source path="docs/_theme/djangodocs-epub/epub-cover.html" name="epub-cover.html" parent=3556f4a985841c38 file=- lines=0-0 lang=Other flags=STRUCTURE_ONLY hash=273600f487e761aa4be1bcfd5eac7eed10ec98e2bb4651f9b858eada81524668
@@ -1014,15 +1014,15 @@ node 24bfbaad50f1aecc File/Doc path="docs/releases/6.0.7.txt" name="6.0.7.txt" p
 node ee3ee41a5c2621c9 File/Doc path="docs/topics/install.txt" name="install.txt" parent=ba1ec41b8eef193c file=- lines=0-0 lang=Other flags=- hash=276bbb40554a1b87ae7b900b9dcd457a6ef740d1eace6da7d1db963cb510d084
   metrics Loc=182 Bytes=10260 TotalLines=247 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node 4006b0f827fc5573 File/Test path="js_tests/admin/core.test.js" name="core.test.js" parent=6a8cb8e1156bf26d file=- lines=0-0 lang=JavaScript flags=TEST hash=593f73762258c4f866f763555497748cf09b3ce9df0f3f057c520fad0f442add
-  metrics Loc=149 Bytes=6066 TotalLines=181 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=4 Reach=0 FanOut=1 TestsReaching=0
+  metrics Loc=149 Bytes=6066 TotalLines=181 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=4 ExportedCount=0 Reach=0 FanOut=1 TestsReaching=0
 node b727002fcbe793ac File/Test path="tests/admin_autodiscover/admin.py" name="admin.py" parent=5a7002a87ebf4536 file=- lines=0-0 lang=Python flags=TEST hash=6678a3c7c635e8ecabc8816af587983066cd518db0c28de796ec43189646d0b5
-  metrics Loc=4 Bytes=124 TotalLines=6 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 FanOut=3 TestsReaching=0
+  metrics Loc=4 Bytes=124 TotalLines=6 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 FanOut=3 TestsReaching=0
 node b78dd0c17a2151fd File/Test path="tests/admin_scripts/broken_app/__init__.py" name="__init__.py" parent=255db9c075fd6a47 file=- lines=0-0 lang=Python flags=TEST hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
-  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 TestsReaching=0
+  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 TestsReaching=0
 node dd1a2d15d490566e File/Test path="tests/admin_scripts/complex_app/admin/__init__.py" name="__init__.py" parent=820a9e71995cd442 file=- lines=0-0 lang=Python flags=TEST hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
-  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 TestsReaching=0
+  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 TestsReaching=0
 node 2d6cb5487ed33cdc File/Test path="tests/admin_views/forms.py" name="forms.py" parent=045f12529f980723 file=- lines=0-0 lang=Python flags=TEST hash=f47168a63d88ab4fffbdaa448aa950a10dc8314c2d549771e5f75c6a68335a37
-  metrics Loc=66 Bytes=2709 TotalLines=88 FirstCommitTime=1705522552 SymbolCount=15 FileComplexity=7 Reach=0 FanIn=3 FanOut=9 TestsReaching=10
+  metrics Loc=66 Bytes=2709 TotalLines=88 FirstCommitTime=1705522552 SymbolCount=15 FileComplexity=7 ExportedCount=15 MaxComplexity=3 Reach=0 FanIn=3 FanOut=9 TestsReaching=10
 node 26af96724fb80500 Symbol/Class path="tests/admin_views/forms.py" name="CustomAdminAuthenticationForm" parent=2d6cb5487ed33cdc file=2d6cb5487ed33cdc lines=9-17 lang=Python flags=EXPORTED hash=-
 node 30d33bf60d98992d Symbol/Class path="tests/admin_views/forms.py" name="CustomAdminAuthenticationForm.Media" parent=26af96724fb80500 file=2d6cb5487ed33cdc lines=10-11 lang=Python flags=EXPORTED hash=-
 node 594f002f148752f2 Symbol/Method path="tests/admin_views/forms.py" name="CustomAdminAuthenticationForm.clean_username" parent=26af96724fb80500 file=2d6cb5487ed33cdc lines=13-17 lang=Python flags=EXPORTED hash=-
@@ -1043,20 +1043,20 @@ node e4e2ec1a494677f4 Symbol/Method path="tests/admin_views/forms.py" name="Sect
   metrics Complexity=1
 node 6eb05dc778416809 Symbol/Class path="tests/admin_views/forms.py" name="SectionFormWithDynamicOptgroups.Meta" parent=114d6090f9d353f3 file=2d6cb5487ed33cdc lines=86-88 lang=Python flags=EXPORTED hash=-
 node 5b84701c19c7337f File/Test path="tests/apps/__init__.py" name="__init__.py" parent=a828ccdcd8082911 file=- lines=0-0 lang=Python flags=TEST hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
-  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 TestsReaching=0
+  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 TestsReaching=0
 node c70f131688753bc4 File/Test path="tests/apps/namespace_package_other_base/nsapp/.keep" name=".keep" parent=f9d4ab65d46445df file=- lines=0-0 lang=Other flags=TEST hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
   metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node 3230f043e4617f7a File/Test path="tests/apps/two_configs_app/__init__.py" name="__init__.py" parent=77147ac33a29870a file=- lines=0-0 lang=Python flags=TEST hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
-  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 TestsReaching=0
+  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 TestsReaching=0
 node dcf464f64cf0ae66 File/Test path="tests/auth_tests/templates/registration/password_reset_confirm.html" name="password_reset_confirm.html" parent=ba6651a3a8cd742d file=- lines=0-0 lang=Other flags=TEST hash=404e91a6569064ea84c2f4a455ac3c16ae81f3c2e01d38dea50e1db29479630b
   metrics Loc=6 Bytes=146 TotalLines=7 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node 793a80dc9e6e38ff File/Test path="tests/backends/postgresql/test_features.py" name="test_features.py" parent=8fcb30c154095a9b file=- lines=0-0 lang=Python flags=TEST hash=c4f2ab84c769ec87a4f7434058d77c836975c2b46f4d2b0abd4e02cd038394e6
-  metrics Loc=11 Bytes=453 TotalLines=14 FirstCommitTime=1768482768 SymbolCount=2 FileComplexity=2 Reach=0 FanOut=3 TestsReaching=0
+  metrics Loc=11 Bytes=453 TotalLines=14 FirstCommitTime=1768482768 SymbolCount=2 FileComplexity=2 ExportedCount=2 MaxComplexity=2 Reach=0 FanOut=3 TestsReaching=0
 node 366a665306161e2b Symbol/Class path="tests/backends/postgresql/test_features.py" name="FeaturesTests" parent=793a80dc9e6e38ff file=793a80dc9e6e38ff lines=7-14 lang=Python flags=EXPORTED hash=-
 node 4ea520bdbb118082 Symbol/Method path="tests/backends/postgresql/test_features.py" name="FeaturesTests.test_max_query_params_respects_server_side_params" parent=366a665306161e2b file=793a80dc9e6e38ff lines=9-14 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=2
 node 4b5c359a2a6e5ac1 File/Test path="tests/check_framework/test_multi_db.py" name="test_multi_db.py" parent=030a452657db612a file=- lines=0-0 lang=Python flags=TEST hash=588e1d0faa9f46fa9eb267804053ef94cb80fc83dbef2e4036db6777fb2989b2
-  metrics Loc=33 Bytes=1726 TotalLines=43 FirstCommitTime=1705522552 SymbolCount=8 FileComplexity=5 Reach=0 FanOut=7 TestsReaching=0
+  metrics Loc=33 Bytes=1726 TotalLines=43 FirstCommitTime=1705522552 SymbolCount=8 FileComplexity=5 ExportedCount=5 MaxComplexity=2 Reach=0 FanOut=7 TestsReaching=0
 node d75ed94f163cf664 Symbol/Class path="tests/check_framework/test_multi_db.py" name="TestRouter" parent=4b5c359a2a6e5ac1 file=4b5c359a2a6e5ac1 lines=8-14 lang=Python flags=TEST|EXPORTED hash=-
 node beb8f7ba2b3a7af2 Symbol/Method path="tests/check_framework/test_multi_db.py" name="TestRouter.allow_migrate" parent=d75ed94f163cf664 file=4b5c359a2a6e5ac1 lines=13-14 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=2
@@ -1070,11 +1070,11 @@ node 2a183a7672db6368 Symbol/Method path="tests/check_framework/test_multi_db.py
   metrics Complexity=1
 node 8286d43573466327 Symbol/Class path="tests/check_framework/test_multi_db.py" name="TestMultiDBChecks.test_checks_called_on_the_other_database.OtherModel" parent=2a183a7672db6368 file=4b5c359a2a6e5ac1 lines=35-36 lang=Python flags=- hash=-
 node b32c465eec57a9b1 File/Test path="tests/check_framework/urls/no_warnings_i18n.py" name="no_warnings_i18n.py" parent=084b65447f12be5e file=- lines=0-0 lang=Python flags=TEST hash=c8de439061d3f7c9cec57956b9a3d9779cc8d2bc8d60bf581bd671e5f2e0cd11
-  metrics Loc=6 Bytes=227 TotalLines=7 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 FanOut=4 TestsReaching=0
+  metrics Loc=6 Bytes=227 TotalLines=7 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 FanOut=4 TestsReaching=0
 node b0cfa3b74dcd0631 File/Test path="tests/composite_pk/models/__init__.py" name="__init__.py" parent=72f53d293fd30232 file=- lines=0-0 lang=Python flags=TEST hash=4c88f63aa66d14fd0b603938407d554ffe112a5900d41920e41f3e3db06c842b
-  metrics Loc=10 Bytes=204 TotalLines=11 FirstCommitTime=1712457136 SymbolCount=0 FileComplexity=0 Reach=0 FanIn=11 FanOut=1 TestsReaching=11
+  metrics Loc=10 Bytes=204 TotalLines=11 FirstCommitTime=1712457136 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 FanIn=11 FanOut=1 TestsReaching=11
 node c12cd7eb9afdd169 File/Test path="tests/composite_pk/test_filter.py" name="test_filter.py" parent=fb11a4c599986c5e file=- lines=0-0 lang=Python flags=TEST hash=cb8daaf7b5be206a80cb129f2fa2ab2b4bba26075274af6545f6ce69ca08792a
-  metrics Loc=580 Bytes=22206 TotalLines=648 FirstCommitTime=1712457136 SymbolCount=49 FileComplexity=64 Reach=0 FanOut=15 TestsReaching=0
+  metrics Loc=580 Bytes=22206 TotalLines=648 FirstCommitTime=1712457136 SymbolCount=49 FileComplexity=64 ExportedCount=49 MaxComplexity=3 Reach=0 FanOut=15 TestsReaching=0
 node 773cd19d2ffe701c Symbol/Class path="tests/composite_pk/test_filter.py" name="CompositePKFilterTests" parent=c12cd7eb9afdd169 file=c12cd7eb9afdd169 lines=24-608 lang=Python flags=EXPORTED hash=-
 node 59231a27dd4081f0 Symbol/Method path="tests/composite_pk/test_filter.py" name="CompositePKFilterTests.setUpTestData" parent=773cd19d2ffe701c file=c12cd7eb9afdd169 lines=27-56 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
@@ -1171,11 +1171,11 @@ node 682b3a8d26a76bc9 Symbol/Method path="tests/composite_pk/test_filter.py" nam
 node 9a7a63979ac99bc6 Symbol/Method path="tests/composite_pk/test_filter.py" name="CompositePKExcludeNoneTests.test_exclude_pk_in_full_none" parent=7d7aeef321473bfe file=c12cd7eb9afdd169 lines=645-648 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
 node 02b8067fe60bdcb4 File/Test path="tests/conditional_processing/__init__.py" name="__init__.py" parent=a8b0c21383cffac8 file=- lines=0-0 lang=Python flags=TEST hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
-  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 FanIn=1 TestsReaching=1
+  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 FanIn=1 TestsReaching=1
 node a5bf95a29302f248 File/Test path="tests/custom_columns/__init__.py" name="__init__.py" parent=2c784ca51bd0c9e0 file=- lines=0-0 lang=Python flags=TEST hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
-  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 TestsReaching=0
+  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 TestsReaching=0
 node 6c9bc2de98453834 File/Test path="tests/db_functions/comparison/test_least.py" name="test_least.py" parent=64a8cff25af699ff file=- lines=0-0 lang=Python flags=TEST hash=3a9f23bc7331afa46a2e75b2764581a9ecd4ec17f826efea6b80b873e1da819f
-  metrics Loc=82 Bytes=3810 TotalLines=95 FirstCommitTime=1705522552 SymbolCount=11 FileComplexity=10 Reach=0 FanOut=10 TestsReaching=0
+  metrics Loc=82 Bytes=3810 TotalLines=95 FirstCommitTime=1705522552 SymbolCount=11 FileComplexity=10 ExportedCount=11 MaxComplexity=1 Reach=0 FanOut=10 TestsReaching=0
 node 84a60fc191648a05 Symbol/Class path="tests/db_functions/comparison/test_least.py" name="LeastTests" parent=6c9bc2de98453834 file=6c9bc2de98453834 lines=14-95 lang=Python flags=EXPORTED hash=-
 node 0eb4b500b5da6f30 Symbol/Method path="tests/db_functions/comparison/test_least.py" name="LeastTests.test_basic" parent=84a60fc191648a05 file=6c9bc2de98453834 lines=15-22 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
@@ -1198,9 +1198,9 @@ node 9f166f1b03fda376 Symbol/Method path="tests/db_functions/comparison/test_lea
 node 53e27624d78ab079 Symbol/Method path="tests/db_functions/comparison/test_least.py" name="LeastTests.test_decimal_filter" parent=84a60fc191648a05 file=6c9bc2de98453834 lines=88-95 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
 node 2f6d762a7e3445bc File/Test path="tests/db_functions/migrations/__init__.py" name="__init__.py" parent=07048b39b7457f63 file=- lines=0-0 lang=Python flags=TEST hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
-  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 TestsReaching=0
+  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 TestsReaching=0
 node ea19ece4d780e195 File/Test path="tests/dbshell/test_oracle.py" name="test_oracle.py" parent=fe42e9994eac3013 file=- lines=0-0 lang=Python flags=TEST hash=a8177182757b1f9b2fa6c5940ca1297a6c371a1c33b4a85e657091a325f2e2a7
-  metrics Loc=48 Bytes=1757 TotalLines=54 FirstCommitTime=1705522552 SymbolCount=5 FileComplexity=6 Reach=0 FanOut=4 TestsReaching=0
+  metrics Loc=48 Bytes=1757 TotalLines=54 FirstCommitTime=1705522552 SymbolCount=5 FileComplexity=6 ExportedCount=5 MaxComplexity=3 Reach=0 FanOut=4 TestsReaching=0
 node 2c71827c17942554 Symbol/Class path="tests/dbshell/test_oracle.py" name="OracleDbshellTests" parent=ea19ece4d780e195 file=ea19ece4d780e195 lines=8-54 lang=Python flags=EXPORTED hash=-
 node cff75768c250d129 Symbol/Method path="tests/dbshell/test_oracle.py" name="OracleDbshellTests.settings_to_cmd_args_env" parent=2c71827c17942554 file=ea19ece4d780e195 lines=10-16 lang=Python flags=EXPORTED hash=-
   metrics Complexity=3
@@ -1211,7 +1211,7 @@ node e01856e5f5a455ba Symbol/Method path="tests/dbshell/test_oracle.py" name="Or
 node 6926ba924a92d93b Symbol/Method path="tests/dbshell/test_oracle.py" name="OracleDbshellTests.test_parameters" parent=2c71827c17942554 file=ea19ece4d780e195 lines=41-54 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
 node a1dacc3d29b4df58 File/Test path="tests/decorators/test_cache.py" name="test_cache.py" parent=854c2c0323091757 file=- lines=0-0 lang=Python flags=TEST hash=dc4fa68ebc8cabb8e2fe773ff61488acad28745c0a55f25832cf0c3d8ca9e6e9
-  metrics Loc=184 Bytes=8381 TotalLines=229 FirstCommitTime=1705522552 SymbolCount=50 FileComplexity=40 Reach=0 FanOut=7 TestsReaching=0
+  metrics Loc=184 Bytes=8381 TotalLines=229 FirstCommitTime=1705522552 SymbolCount=50 FileComplexity=40 ExportedCount=25 MaxComplexity=1 Reach=0 FanOut=7 TestsReaching=0
 node 4393716ccffaa80b Symbol/Class path="tests/decorators/test_cache.py" name="HttpRequestProxy" parent=a1dacc3d29b4df58 file=a1dacc3d29b4df58 lines=10-16 lang=Python flags=EXPORTED hash=-
 node 1f76c9b6b659a804 Symbol/Method path="tests/decorators/test_cache.py" name="HttpRequestProxy.__init__" parent=4393716ccffaa80b file=a1dacc3d29b4df58 lines=11-12 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
@@ -1303,7 +1303,7 @@ node 085cebe8d1cbf7d8 Symbol/Class path="tests/decorators/test_cache.py" name="N
 node 82589c36215bff74 Symbol/Method path="tests/decorators/test_cache.py" name="NeverCacheDecoratorTest.test_never_cache_decorator_http_request_proxy.MyClass.a_view" parent=085cebe8d1cbf7d8 file=a1dacc3d29b4df58 lines=222-224 lang=Python flags=- hash=-
   metrics Complexity=1
 node 26f7babcab74a01e File/Test path="tests/delete/tests.py" name="tests.py" parent=a0443ae536c9ecbc file=- lines=0-0 lang=Python flags=TEST hash=f3868c06442a72b91bfcca22541298afecdcd25b443733bbdf510880bdbb1bb1
-  metrics Loc=707 Bytes=33076 TotalLines=875 FirstCommitTime=1705522552 SymbolCount=76 FileComplexity=87 Reach=0 FanOut=13 TestsReaching=0
+  metrics Loc=707 Bytes=33076 TotalLines=875 FirstCommitTime=1705522552 SymbolCount=76 FileComplexity=87 ExportedCount=68 MaxComplexity=4 Reach=0 FanOut=13 TestsReaching=0
 node 9041cd69919c6fe5 Symbol/Class path="tests/delete/tests.py" name="OnDeleteTests" parent=26f7babcab74a01e file=26f7babcab74a01e lines=51-343 lang=Python flags=EXPORTED hash=-
 node 0a49efbea5430dd2 Symbol/Method path="tests/delete/tests.py" name="OnDeleteTests.setUp" parent=9041cd69919c6fe5 file=26f7babcab74a01e lines=52-53 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
@@ -1454,7 +1454,7 @@ node 7acccaf75066f044 Symbol/Method path="tests/delete/tests.py" name="FastDelet
 node 1eaf8e7c076a8da4 Symbol/Method path="tests/delete/tests.py" name="FastDeleteTests.test_fast_delete_full_match" parent=735f246c451538c8 file=26f7babcab74a01e lines=870-875 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
 node c429fc30019f30ef File/Test path="tests/deprecation/internal.py" name="internal.py" parent=8e34efdcd163af7c file=- lines=0-0 lang=Python flags=TEST hash=a859d4f84fd75dc8f795065d32d5b6389c6799cd8c8ab5b04aca9307cd0f908c
-  metrics Loc=35 Bytes=1975 TotalLines=66 FirstCommitTime=1777147035 SymbolCount=12 FileComplexity=13 Reach=0 FanIn=1 FanOut=1 TestsReaching=1
+  metrics Loc=35 Bytes=1975 TotalLines=66 FirstCommitTime=1777147035 SymbolCount=12 FileComplexity=13 ExportedCount=11 MaxComplexity=3 Reach=0 FanIn=1 FanOut=1 TestsReaching=1
 node 165ba26c83e91f45 Symbol/Function path="tests/deprecation/internal.py" name="deprecated_function" parent=c429fc30019f30ef file=c429fc30019f30ef lines=20-26 lang=Python flags=EXPORTED hash=-
   metrics Complexity=3
 node 2355b70051da352c Symbol/Function path="tests/deprecation/internal.py" name="one_indirection" parent=c429fc30019f30ef file=c429fc30019f30ef lines=29-30 lang=Python flags=EXPORTED hash=-
@@ -1479,11 +1479,11 @@ node 092433fe4929faac Symbol/Function path="tests/deprecation/internal.py" name=
 node 2d09cd15b40d3103 Symbol/Function path="tests/deprecation/internal.py" name="nested.inner" parent=092433fe4929faac file=c429fc30019f30ef lines=63-64 lang=Python flags=- hash=-
   metrics Complexity=1
 node d95fd7a18ca93625 File/Test path="tests/field_subclassing/__init__.py" name="__init__.py" parent=9a1800e6f048c9cf file=- lines=0-0 lang=Python flags=TEST hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
-  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 TestsReaching=0
+  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 TestsReaching=0
 node 646feaf225923013 File/Test path="tests/files/magic.png" name="magic.png" parent=bca93b4d5c1e508d file=- lines=0-0 lang=Other flags=TEST hash=8a1c017e33a1d0365a1ebae57d10a6b08432c9cd7b60adbd7326ee60474f69d9
   metrics Loc=0 Bytes=70445 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node d3f8fed14753ce0d File/Test path="tests/filtered_relation/tests.py" name="tests.py" parent=5d0b14deba0fb391 file=- lines=0-0 lang=Python flags=TEST hash=981c948fa91ef7c090465dae74d8bf8d23bff602bd459fa23eceefa4d043dcd9
-  metrics Loc=1117 Bytes=42765 TotalLines=1197 FirstCommitTime=1705522552 SymbolCount=70 FileComplexity=71 Reach=0 FanOut=14 TestsReaching=0
+  metrics Loc=1117 Bytes=42765 TotalLines=1197 FirstCommitTime=1705522552 SymbolCount=70 FileComplexity=71 ExportedCount=70 MaxComplexity=2 Reach=0 FanOut=14 TestsReaching=0
 node 242325a8e1a8e7a1 Symbol/Class path="tests/filtered_relation/tests.py" name="FilteredRelationTests" parent=d3f8fed14753ce0d file=d3f8fed14753ce0d lines=38-910 lang=Python flags=EXPORTED hash=-
 node 5f04efb5e2374ba4 Symbol/Method path="tests/filtered_relation/tests.py" name="FilteredRelationTests.setUpTestData" parent=242325a8e1a8e7a1 file=d3f8fed14753ce0d lines=39-67 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
@@ -1622,9 +1622,9 @@ node d12b1c9ed42d41b0 Symbol/Method path="tests/filtered_relation/tests.py" name
 node 0ce00545b0a9ac53 Symbol/Method path="tests/filtered_relation/tests.py" name="FilteredRelationAnalyticalAggregationTests.test_aggregate" parent=53b2a5255377c7bd file=d3f8fed14753ce0d lines=1155-1197 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=2
 node 7e5d1b478c9c46bf File/Test path="tests/fixtures_model_package/__init__.py" name="__init__.py" parent=31178421b80a4a65 file=- lines=0-0 lang=Python flags=TEST hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
-  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 TestsReaching=0
+  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 TestsReaching=0
 node f28ccea3cf73323b File/Test path="tests/flatpages_tests/test_forms.py" name="test_forms.py" parent=fa1d648d6f09f731 file=- lines=0-0 lang=Python flags=TEST hash=ca164c343b804233de1f22fbb37125888017186bbbab199220e7776af80299ad
-  metrics Loc=120 Bytes=5333 TotalLines=147 FirstCommitTime=1705522552 SymbolCount=10 FileComplexity=9 Reach=0 FanOut=12 TestsReaching=0
+  metrics Loc=120 Bytes=5333 TotalLines=147 FirstCommitTime=1705522552 SymbolCount=10 FileComplexity=9 ExportedCount=10 MaxComplexity=1 Reach=0 FanOut=12 TestsReaching=0
 node 8a6324454fbc55fb Symbol/Class path="tests/flatpages_tests/test_forms.py" name="FlatpageAdminFormTests" parent=f28ccea3cf73323b file=f28ccea3cf73323b lines=9-147 lang=Python flags=EXPORTED hash=-
 node ba53d75f3e766bca Symbol/Method path="tests/flatpages_tests/test_forms.py" name="FlatpageAdminFormTests.setUpTestData" parent=8a6324454fbc55fb file=f28ccea3cf73323b lines=12-17 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
@@ -1645,7 +1645,7 @@ node 92998c8cb9cadb83 Symbol/Method path="tests/flatpages_tests/test_forms.py" n
 node 7d8c8499127cb6ea Symbol/Method path="tests/flatpages_tests/test_forms.py" name="FlatpageAdminFormTests.test_flatpage_nosites" parent=8a6324454fbc55fb file=f28ccea3cf73323b lines=137-147 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
 node 402374bf6022aa4c File/Test path="tests/forms_tests/field_tests/test_filepathfield.py" name="test_filepathfield.py" parent=c2a15494554f2a80 file=- lines=0-0 lang=Python flags=TEST hash=19e86037dc92d0ba74b93560f8abd3e63af93a51941e2f1f27775d6fa34f1978
-  metrics Loc=107 Bytes=4775 TotalLines=124 FirstCommitTime=1705522552 SymbolCount=14 FileComplexity=16 Reach=0 FanOut=6 TestsReaching=0
+  metrics Loc=107 Bytes=4775 TotalLines=124 FirstCommitTime=1705522552 SymbolCount=14 FileComplexity=16 ExportedCount=14 MaxComplexity=5 Reach=0 FanOut=6 TestsReaching=0
 node e1ab281e667f2006 Symbol/Constant path="tests/forms_tests/field_tests/test_filepathfield.py" name="PATH" parent=402374bf6022aa4c file=402374bf6022aa4c lines=8-8 lang=Python flags=EXPORTED hash=-
 node c7aa200efaecce5b Symbol/Function path="tests/forms_tests/field_tests/test_filepathfield.py" name="fix_os_paths" parent=402374bf6022aa4c file=402374bf6022aa4c lines=11-19 lang=Python flags=EXPORTED hash=-
   metrics Complexity=5
@@ -1673,7 +1673,7 @@ node 59817399e4a92782 Symbol/Method path="tests/forms_tests/field_tests/test_fil
 node c70734d2d63df3be Symbol/Method path="tests/forms_tests/field_tests/test_filepathfield.py" name="FilePathFieldTest.test_recursive_folders_without_files" parent=10f1087607d2bf0a file=402374bf6022aa4c lines=112-124 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
 node ba679544e8edc888 File/Test path="tests/forms_tests/tests/test_forms.py" name="test_forms.py" parent=3e163c9a5f8c001b file=- lines=0-0 lang=Python flags=TEST hash=1a351056d81a6410ab99fed4c5c638f53ee27f0eace1bb29b10cb1b2fbddc2f4
-  metrics Loc=4852 Bytes=240061 TotalLines=5731 FirstCommitTime=1705522552 SymbolCount=396 FileComplexity=268 Reach=0 FanOut=26 TestsReaching=0
+  metrics Loc=4852 Bytes=240061 TotalLines=5731 FirstCommitTime=1705522552 SymbolCount=396 FileComplexity=268 ExportedCount=172 MaxComplexity=9 Reach=0 FanOut=26 TestsReaching=0
 node dcf6e957f689e9d7 Symbol/Class path="tests/forms_tests/tests/test_forms.py" name="FrameworkForm" parent=ba679544e8edc888 file=ba679544e8edc888 lines=57-59 lang=Python flags=EXPORTED hash=-
 node 7ab647c9242ced22 Symbol/Class path="tests/forms_tests/tests/test_forms.py" name="Person" parent=ba679544e8edc888 file=ba679544e8edc888 lines=62-65 lang=Python flags=EXPORTED hash=-
 node 33f72cd58216cf81 Symbol/Class path="tests/forms_tests/tests/test_forms.py" name="PersonNew" parent=ba679544e8edc888 file=ba679544e8edc888 lines=68-71 lang=Python flags=EXPORTED hash=-
@@ -2278,7 +2278,7 @@ node 78448712c7f7b6bf Symbol/Method path="tests/forms_tests/tests/test_forms.py"
 node c9202eb1d0b3ff39 Symbol/Class path="tests/forms_tests/tests/test_forms.py" name="CustomBoundFieldTest.test_field_custom_bound_field.BoundFieldWithTwoColonsCharField" parent=78448712c7f7b6bf file=ba679544e8edc888 lines=5707-5708 lang=Python flags=- hash=-
 node 414ab11e80f404ec Symbol/Class path="tests/forms_tests/tests/test_forms.py" name="CustomBoundFieldTest.test_field_custom_bound_field.CustomFieldBoundFieldPerson" parent=78448712c7f7b6bf file=ba679544e8edc888 lines=5710-5716 lang=Python flags=- hash=-
 node eec810423d57aaa2 File/Test path="tests/forms_tests/tests/test_widgets.py" name="test_widgets.py" parent=3e163c9a5f8c001b file=- lines=0-0 lang=Python flags=TEST hash=730cd017bbc8a17a7280b2d17091963e132b7c2d0a263a1f48c6b8c31651fcf2
-  metrics Loc=20 Bytes=922 TotalLines=25 FirstCommitTime=1705522552 SymbolCount=2 FileComplexity=1 Reach=0 FanOut=6 TestsReaching=0
+  metrics Loc=20 Bytes=922 TotalLines=25 FirstCommitTime=1705522552 SymbolCount=2 FileComplexity=1 ExportedCount=2 MaxComplexity=1 Reach=0 FanOut=6 TestsReaching=0
 node 03ef1714ea8ec8c3 Symbol/Class path="tests/forms_tests/tests/test_widgets.py" name="LiveWidgetTests" parent=eec810423d57aaa2 file=eec810423d57aaa2 lines=8-25 lang=Python flags=EXPORTED hash=-
 node debafd3a0480cd89 Symbol/Method path="tests/forms_tests/tests/test_widgets.py" name="LiveWidgetTests.test_textarea_trailing_newlines" parent=03ef1714ea8ec8c3 file=eec810423d57aaa2 lines=12-25 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
@@ -2287,7 +2287,7 @@ node 33ec00ea4e1e9f43 File/Test path="tests/generic_views/templates/generic_view
 node ddf16c0bbc4ce710 File/Test path="tests/generic_views/templates/generic_views/book_archive_week.html" name="book_archive_week.html" parent=e0883408211e39a0 file=- lines=0-0 lang=Other flags=TEST hash=392a1be202a42a7b362621d305fe42a615bf5f1cd73b2627dd76b5d3dfc4ccaa
   metrics Loc=1 Bytes=24 TotalLines=1 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node 9b34b016a1d8bd7c File/Test path="tests/get_or_create/models.py" name="models.py" parent=1f30b5d3255535ec file=- lines=0-0 lang=Python flags=TEST hash=cb2d44581e04bcc6d359581bc454ca2d793e01d384c22619693a8644fed06f4d
-  metrics Loc=44 Bytes=1678 TotalLines=67 FirstCommitTime=1705522552 SymbolCount=13 FileComplexity=3 Reach=0 FanIn=1 FanOut=5 TestsReaching=1
+  metrics Loc=44 Bytes=1678 TotalLines=67 FirstCommitTime=1705522552 SymbolCount=13 FileComplexity=3 ExportedCount=13 MaxComplexity=1 Reach=0 FanIn=1 FanOut=5 TestsReaching=1
 node fd0be764971042b9 Symbol/Class path="tests/get_or_create/models.py" name="Person" parent=9b34b016a1d8bd7c file=9b34b016a1d8bd7c lines=4-9 lang=Python flags=EXPORTED hash=-
 node d1650a2f7cdb9e39 Symbol/Class path="tests/get_or_create/models.py" name="DefaultPerson" parent=9b34b016a1d8bd7c file=9b34b016a1d8bd7c lines=12-13 lang=Python flags=EXPORTED hash=-
 node 02cfbb1add946d70 Symbol/Class path="tests/get_or_create/models.py" name="ManualPrimaryKeyTest" parent=9b34b016a1d8bd7c file=9b34b016a1d8bd7c lines=16-18 lang=Python flags=EXPORTED hash=-
@@ -2305,7 +2305,7 @@ node e758ab3c775c0ad1 Symbol/Class path="tests/get_or_create/models.py" name="Au
 node e51a5cc6c0dabbd4 Symbol/Class path="tests/get_or_create/models.py" name="Journalist" parent=9b34b016a1d8bd7c file=9b34b016a1d8bd7c lines=54-55 lang=Python flags=EXPORTED hash=-
 node debcc657611de0bd Symbol/Class path="tests/get_or_create/models.py" name="Book" parent=9b34b016a1d8bd7c file=9b34b016a1d8bd7c lines=58-67 lang=Python flags=EXPORTED hash=-
 node 52226930c3692556 File/Test path="tests/get_or_create/tests.py" name="tests.py" parent=1f30b5d3255535ec file=- lines=0-0 lang=Python flags=TEST hash=b036bcca2f92f84354b927b9ab01998bdee71f684b77cf264d4442954ac35ea8
-  metrics Loc=661 Bytes=31523 TotalLines=814 FirstCommitTime=1705522552 SymbolCount=69 FileComplexity=70 Reach=0 FanOut=8 TestsReaching=0
+  metrics Loc=661 Bytes=31523 TotalLines=814 FirstCommitTime=1705522552 SymbolCount=69 FileComplexity=70 ExportedCount=59 MaxComplexity=4 Reach=0 FanOut=8 TestsReaching=0
 node a7787ca597a6300f Symbol/Class path="tests/get_or_create/tests.py" name="GetOrCreateTests" parent=52226930c3692556 file=52226930c3692556 lines=27-215 lang=Python flags=EXPORTED hash=-
 node 38edb7ca32eb2480 Symbol/Method path="tests/get_or_create/tests.py" name="GetOrCreateTests.setUpTestData" parent=a7787ca597a6300f file=52226930c3692556 lines=28-32 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
@@ -2439,7 +2439,7 @@ node b7f7300242b9d657 Symbol/Method path="tests/get_or_create/tests.py" name="In
 node 5446761b32364a86 File/Test path="tests/gis_tests/data/test_vrt/test_vrt.vrt" name="test_vrt.vrt" parent=40d9b711493f2e96 file=- lines=0-0 lang=Other flags=TEST hash=1c6d40706fe6aad9f344d7a3c6750ed6c5018038068caa20ec9a43c458b618b3
   metrics Loc=7 Bytes=263 TotalLines=7 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node 6c76ca7cc908e5dd File/Test path="tests/gis_tests/gdal_tests/tests.py" name="tests.py" parent=f0d68e6fadcf5462 file=- lines=0-0 lang=Python flags=TEST hash=e07f79f0a525c6109d5371e9362163bab0e7a244f8aaecbffb82b4da9da26265
-  metrics Loc=17 Bytes=743 TotalLines=23 FirstCommitTime=1705522552 SymbolCount=5 FileComplexity=4 Reach=0 FanOut=3 TestsReaching=0
+  metrics Loc=17 Bytes=743 TotalLines=23 FirstCommitTime=1705522552 SymbolCount=5 FileComplexity=4 ExportedCount=5 MaxComplexity=2 Reach=0 FanOut=3 TestsReaching=0
 node 2d709dc284665969 Symbol/Class path="tests/gis_tests/gdal_tests/tests.py" name="GDALTest" parent=6c76ca7cc908e5dd file=6c76ca7cc908e5dd lines=8-18 lang=Python flags=EXPORTED hash=-
 node 9526d2b90fe51a36 Symbol/Method path="tests/gis_tests/gdal_tests/tests.py" name="GDALTest.test_gdal_version" parent=2d709dc284665969 file=6c76ca7cc908e5dd lines=9-13 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=2
@@ -2449,7 +2449,7 @@ node 521f1ae06b3f4e0c Symbol/Class path="tests/gis_tests/gdal_tests/tests.py" na
 node 957273cca4cf3dda Symbol/Method path="tests/gis_tests/gdal_tests/tests.py" name="BindingsTests.test_get_wkbsize" parent=521f1ae06b3f4e0c file=6c76ca7cc908e5dd lines=22-23 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
 node bbf49d17e6aa4853 File/Test path="tests/gis_tests/geo3d/tests.py" name="tests.py" parent=5b17464b8882ffbd file=- lines=0-0 lang=Python flags=TEST hash=ea186a989f84e6c0f10d714dd2f5de38e68745adf6310534d4327966c0b79404
-  metrics Loc=288 Bytes=14005 TotalLines=368 FirstCommitTime=1705522552 SymbolCount=20 FileComplexity=33 Reach=0 FanOut=16 TestsReaching=0
+  metrics Loc=288 Bytes=14005 TotalLines=368 FirstCommitTime=1705522552 SymbolCount=20 FileComplexity=33 ExportedCount=16 MaxComplexity=4 Reach=0 FanOut=16 TestsReaching=0
 node b31ea0f2303d2928 Symbol/Class path="tests/gis_tests/geo3d/tests.py" name="Geo3DLoadingHelper" parent=bbf49d17e6aa4853 file=bbf49d17e6aa4853 lines=103-132 lang=Python flags=EXPORTED hash=-
 node 0981582665d9b25c Symbol/Method path="tests/gis_tests/geo3d/tests.py" name="Geo3DLoadingHelper._load_interstate_data" parent=b31ea0f2303d2928 file=bbf49d17e6aa4853 lines=104-115 lang=Python flags=- hash=-
   metrics Complexity=3
@@ -2488,7 +2488,7 @@ node 5e5da864ba711c00 Symbol/Method path="tests/gis_tests/geo3d/tests.py" name="
 node 7c6f7618a0e8da35 Symbol/Method path="tests/gis_tests/geo3d/tests.py" name="Geo3DFunctionsTests.test_translate" parent=d17f0c45d5c65c29 file=bbf49d17e6aa4853 lines=358-368 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=3
 node 4cde6cb6be4a5137 File/Test path="tests/gis_tests/geoadmin/tests.py" name="tests.py" parent=a6b1e46a3c912bd0 file=- lines=0-0 lang=Python flags=TEST hash=1b17b8bf3c3cd612392b72507f41202e2103ea9bbc40b309818f2e7d02f56b13
-  metrics Loc=82 Bytes=4221 TotalLines=96 FirstCommitTime=1705522552 SymbolCount=9 FileComplexity=7 Reach=0 FanOut=12 TestsReaching=0
+  metrics Loc=82 Bytes=4221 TotalLines=96 FirstCommitTime=1705522552 SymbolCount=9 FileComplexity=7 ExportedCount=9 MaxComplexity=1 Reach=0 FanOut=12 TestsReaching=0
 node 33f6f3fa0b7d63d2 Symbol/Class path="tests/gis_tests/geoadmin/tests.py" name="GeoAdminTest" parent=4cde6cb6be4a5137 file=4cde6cb6be4a5137 lines=10-76 lang=Python flags=EXPORTED hash=-
 node cdcf161ca2ff9459 Symbol/Method path="tests/gis_tests/geoadmin/tests.py" name="GeoAdminTest.setUpTestData" parent=33f6f3fa0b7d63d2 file=4cde6cb6be4a5137 lines=14-22 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
@@ -2506,12 +2506,12 @@ node 01b4ba4696b24c98 Symbol/Method path="tests/gis_tests/geoadmin/tests.py" nam
 node 27ce784f44336def Symbol/Method path="tests/gis_tests/geoadmin/tests.py" name="GISAdminTests.test_custom_gis_widget_kwargs" parent=168267416741163d file=4cde6cb6be4a5137 lines=90-96 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
 node 52d0deacfee7d2d0 File/Test path="tests/gis_tests/rasterapp/migrations/0002_rastermodels.py" name="0002_rastermodels.py" parent=354ff9a11b529571 file=- lines=0-0 lang=Python flags=TEST hash=3c74284fcc01815e83d5340303e4ce5590c9a8d7b1bfa9ca06c6eb8aea1e487b
-  metrics Loc=68 Bytes=2165 TotalLines=71 FirstCommitTime=1705522552 SymbolCount=1 FileComplexity=0 Reach=0 FanOut=11 TestsReaching=0
+  metrics Loc=68 Bytes=2165 TotalLines=71 FirstCommitTime=1705522552 SymbolCount=1 FileComplexity=0 ExportedCount=1 Reach=0 FanOut=11 TestsReaching=0
 node c45e711c478c2578 Symbol/Class path="tests/gis_tests/rasterapp/migrations/0002_rastermodels.py" name="Migration" parent=52d0deacfee7d2d0 file=52d0deacfee7d2d0 lines=6-71 lang=Python flags=EXPORTED hash=-
 node 21364c5abdfc6720 File/Test path="tests/handlers/__init__.py" name="__init__.py" parent=f496f518165e081b file=- lines=0-0 lang=Python flags=TEST hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
-  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 FanIn=1 TestsReaching=1
+  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 FanIn=1 TestsReaching=1
 node f090c73c0f0d8662 File/Test path="tests/handlers/tests_custom_error_handlers.py" name="tests_custom_error_handlers.py" parent=f496f518165e081b file=- lines=0-0 lang=Python flags=TEST hash=451f03a17d8b9dcc3537e0be06c95aa30fe684e97615c04d936eb1cd31208e54
-  metrics Loc=32 Bytes=1406 TotalLines=46 FirstCommitTime=1705522552 SymbolCount=7 FileComplexity=5 Reach=0 FanOut=7 TestsReaching=0
+  metrics Loc=32 Bytes=1406 TotalLines=46 FirstCommitTime=1705522552 SymbolCount=7 FileComplexity=5 ExportedCount=7 MaxComplexity=1 Reach=0 FanOut=7 TestsReaching=0
 node 7f3ab3f4854469da Symbol/Class path="tests/handlers/tests_custom_error_handlers.py" name="MiddlewareAccessingContent" parent=f090c73c0f0d8662 file=f090c73c0f0d8662 lines=7-16 lang=Python flags=EXPORTED hash=-
 node f33235351d6e7718 Symbol/Method path="tests/handlers/tests_custom_error_handlers.py" name="MiddlewareAccessingContent.__init__" parent=7f3ab3f4854469da file=f090c73c0f0d8662 lines=8-9 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
@@ -2527,9 +2527,9 @@ node f458036cc6ce48a0 Symbol/Method path="tests/handlers/tests_custom_error_hand
 node 628effbb881efb02 File/Test path="tests/i18n/loading_app/locale/en/LC_MESSAGES/django.po" name="django.po" parent=55f6b907f44064b3 file=- lines=0-0 lang=Other flags=TEST hash=7a0347a5b282f458dc5a8871438f3c97e365987908b080ff1e4507420193e837
   metrics Loc=24 Bytes=763 TotalLines=25 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node e35c82df9de14f8f File/Test path="tests/inspectdb/__init__.py" name="__init__.py" parent=0649635c3539e560 file=- lines=0-0 lang=Python flags=TEST hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
-  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 TestsReaching=0
+  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 TestsReaching=0
 node 65bea8a6cc17ea40 File/Test path="tests/m2m_regress/tests.py" name="tests.py" parent=00c017a9b0b75f0d file=- lines=0-0 lang=Python flags=TEST hash=e91acacbc10203c1133b7d4a46cd8e1c2a34c1f01960702e1f9ea866a01c30a0
-  metrics Loc=99 Bytes=5102 TotalLines=143 FirstCommitTime=1705522552 SymbolCount=11 FileComplexity=10 Reach=0 FanOut=6 TestsReaching=0
+  metrics Loc=99 Bytes=5102 TotalLines=143 FirstCommitTime=1705522552 SymbolCount=11 FileComplexity=10 ExportedCount=11 MaxComplexity=1 Reach=0 FanOut=6 TestsReaching=0
 node 3c29c7d15576131e Symbol/Class path="tests/m2m_regress/tests.py" name="M2MRegressionTests" parent=65bea8a6cc17ea40 file=65bea8a6cc17ea40 lines=18-143 lang=Python flags=EXPORTED hash=-
 node 2dab312285211b32 Symbol/Method path="tests/m2m_regress/tests.py" name="M2MRegressionTests.test_multiple_m2m" parent=3c29c7d15576131e file=65bea8a6cc17ea40 lines=19-40 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
@@ -2554,9 +2554,9 @@ node 5a2c920b8bb5bdc1 Symbol/Method path="tests/m2m_regress/tests.py" name="M2MR
 node bd919fa7c59e9561 File/Test path="tests/mail/attachments/file.eml" name="file.eml" parent=76f35bca364826e1 file=- lines=0-0 lang=Other flags=TEST hash=35d66a70c4feeae3a2c1a8805110f69c032db447902152c23e678a3868ad840b
   metrics Loc=37 Bytes=1889 TotalLines=44 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node 668dfcff6cbf3296 File/Test path="tests/max_lengths/__init__.py" name="__init__.py" parent=91a77735ca0cfcd4 file=- lines=0-0 lang=Python flags=TEST hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
-  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 TestsReaching=0
+  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 TestsReaching=0
 node c6f20095f17d3da6 File/Test path="tests/messages_tests/base.py" name="base.py" parent=0ebe8b72c01cbc8d file=- lines=0-0 lang=Python flags=TEST hash=dfe6cc586c0ca6eae4eb446b0576dd2c279cbd7fbf47c8a522705e5260ab5c5e
-  metrics Loc=326 Bytes=13980 TotalLines=384 FirstCommitTime=1705522552 SymbolCount=31 FileComplexity=50 Reach=0 FanIn=3 FanOut=15 TestsReaching=3
+  metrics Loc=326 Bytes=13980 TotalLines=384 FirstCommitTime=1705522552 SymbolCount=31 FileComplexity=50 ExportedCount=31 MaxComplexity=5 Reach=0 FanIn=3 FanOut=15 TestsReaching=3
 node 1ce4dfde8e49beb9 Symbol/Function path="tests/messages_tests/base.py" name="add_level_messages" parent=c6f20095f17d3da6 file=c6f20095f17d3da6 lines=11-21 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
 node 07f8401d6ea7a97f Symbol/Class path="tests/messages_tests/base.py" name="BaseTests" parent=c6f20095f17d3da6 file=c6f20095f17d3da6 lines=24-384 lang=Python flags=EXPORTED hash=-
@@ -2619,7 +2619,7 @@ node d2e7c8267a8ad002 Symbol/Method path="tests/messages_tests/base.py" name="Ba
 node 0f1696cdda225eb8 Symbol/Method path="tests/messages_tests/base.py" name="BaseTests.test_custom_tags" parent=07f8401d6ea7a97f file=c6f20095f17d3da6 lines=370-384 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=2
 node f05db5cc129a1711 File/Test path="tests/messages_tests/test_api.py" name="test_api.py" parent=0ebe8b72c01cbc8d file=- lines=0-0 lang=Python flags=TEST hash=7ccea787e85a9779a245f29233cc1212ed402b87788c637743df628927d56cc6
-  metrics Loc=49 Bytes=2016 TotalLines=63 FirstCommitTime=1705522552 SymbolCount=11 FileComplexity=9 Reach=0 FanOut=7 TestsReaching=0
+  metrics Loc=49 Bytes=2016 TotalLines=63 FirstCommitTime=1705522552 SymbolCount=11 FileComplexity=9 ExportedCount=11 MaxComplexity=2 Reach=0 FanOut=7 TestsReaching=0
 node 14c582ef5e01f00a Symbol/Class path="tests/messages_tests/test_api.py" name="ApiTests" parent=f05db5cc129a1711 file=f05db5cc129a1711 lines=7-41 lang=Python flags=EXPORTED hash=-
 node 59b095fdb4c1d295 Symbol/Method path="tests/messages_tests/test_api.py" name="ApiTests.setUp" parent=14c582ef5e01f00a file=f05db5cc129a1711 lines=10-12 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
@@ -2640,21 +2640,21 @@ node 598eb8a47590e804 Symbol/Class path="tests/messages_tests/test_api.py" name=
 node c05a1886487573fa Symbol/Method path="tests/messages_tests/test_api.py" name="CustomRequestApiTests.setUp" parent=598eb8a47590e804 file=f05db5cc129a1711 lines=61-63 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
 node 458efb2b28e517cb File/Test path="tests/migrations/migrations_test_apps/migrated_unapplied_app/models.py" name="models.py" parent=c2a4ee05dfa5d4ff file=- lines=0-0 lang=Python flags=TEST hash=c521f5138da9c6039a6fb7ce4d4291f5ff65bbc6ed6cd129ef9db47fb3a769c7
-  metrics Loc=9 Bytes=347 TotalLines=12 FirstCommitTime=1705522552 SymbolCount=2 FileComplexity=0 Reach=0 FanOut=4 TestsReaching=0
+  metrics Loc=9 Bytes=347 TotalLines=12 FirstCommitTime=1705522552 SymbolCount=2 FileComplexity=0 ExportedCount=2 Reach=0 FanOut=4 TestsReaching=0
 node 244a2db4cf267398 Symbol/Class path="tests/migrations/migrations_test_apps/migrated_unapplied_app/models.py" name="OtherAuthor" parent=458efb2b28e517cb file=458efb2b28e517cb lines=4-12 lang=Python flags=EXPORTED hash=-
 node fc1954e7ddd25dc2 Symbol/Class path="tests/migrations/migrations_test_apps/migrated_unapplied_app/models.py" name="OtherAuthor.Meta" parent=244a2db4cf267398 file=458efb2b28e517cb lines=11-12 lang=Python flags=EXPORTED hash=-
 node 6def55d7ebeb39aa File/Test path="tests/migrations/test_migrations_fake_split_initial/__init__.py" name="__init__.py" parent=fdeac8b0344c27f9 file=- lines=0-0 lang=Python flags=TEST hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
-  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 TestsReaching=0
+  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 TestsReaching=0
 node a9e6e92ea6aec650 File/Test path="tests/migrations/test_migrations_manual_porting/0001_initial.py" name="0001_initial.py" parent=4c89bf1d5ba89633 file=- lines=0-0 lang=Python flags=TEST hash=bb951251e4e07e645c1ceb181b7b8b19e2a9527ee08456522ccce236c617ff51
-  metrics Loc=12 Bytes=344 TotalLines=15 FirstCommitTime=1705522552 SymbolCount=1 FileComplexity=0 Reach=0 FanOut=6 TestsReaching=0
+  metrics Loc=12 Bytes=344 TotalLines=15 FirstCommitTime=1705522552 SymbolCount=1 FileComplexity=0 ExportedCount=1 Reach=0 FanOut=6 TestsReaching=0
 node fd5e8ce3f5c686a6 Symbol/Class path="tests/migrations/test_migrations_manual_porting/0001_initial.py" name="Migration" parent=a9e6e92ea6aec650 file=a9e6e92ea6aec650 lines=4-15 lang=Python flags=EXPORTED hash=-
 node 047ddbc086619626 File/Test path="tests/migrations/test_migrations_no_ancestor/0001_initial.py" name="0001_initial.py" parent=3254e91047830343 file=- lines=0-0 lang=Python flags=TEST hash=b8d0c6969aea7fef2f052bf5535803a70f7ce6b5e3ccd37b2bd7fd096a62a8a6
-  metrics Loc=21 Bytes=720 TotalLines=23 FirstCommitTime=1705522552 SymbolCount=1 FileComplexity=0 Reach=0 FanOut=6 TestsReaching=0
+  metrics Loc=21 Bytes=720 TotalLines=23 FirstCommitTime=1705522552 SymbolCount=1 FileComplexity=0 ExportedCount=1 Reach=0 FanOut=6 TestsReaching=0
 node 44e9bc92c63183fb Symbol/Class path="tests/migrations/test_migrations_no_ancestor/0001_initial.py" name="Migration" parent=047ddbc086619626 file=047ddbc086619626 lines=4-23 lang=Python flags=EXPORTED hash=-
 node 11f7cebeea6dee99 File/Test path="tests/migrations2/test_migrations_2/__init__.py" name="__init__.py" parent=72cfead785e0916c file=- lines=0-0 lang=Python flags=TEST hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
-  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 TestsReaching=0
+  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 TestsReaching=0
 node 4d0bbbf2ba6679b8 File/Test path="tests/model_fields/test_datetimefield.py" name="test_datetimefield.py" parent=fc6e6ea7ffb5bf3c file=- lines=0-0 lang=Python flags=TEST hash=995c8b48b25385827f3311687df941ef94066c1e7ae02efa7783989133d4e229
-  metrics Loc=66 Bytes=3387 TotalLines=81 FirstCommitTime=1705522552 SymbolCount=8 FileComplexity=6 Reach=0 FanOut=9 TestsReaching=0
+  metrics Loc=66 Bytes=3387 TotalLines=81 FirstCommitTime=1705522552 SymbolCount=8 FileComplexity=6 ExportedCount=8 MaxComplexity=1 Reach=0 FanOut=9 TestsReaching=0
 node c49af0f986407134 Symbol/Class path="tests/model_fields/test_datetimefield.py" name="DateTimeFieldTests" parent=4d0bbbf2ba6679b8 file=4d0bbbf2ba6679b8 lines=11-75 lang=Python flags=EXPORTED hash=-
 node 798329e40d470ccd Symbol/Method path="tests/model_fields/test_datetimefield.py" name="DateTimeFieldTests.test_datetimefield_to_python_microseconds" parent=c49af0f986407134 file=4d0bbbf2ba6679b8 lines=12-22 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
@@ -2670,7 +2670,7 @@ node 5f3d9908700bb75f Symbol/Class path="tests/model_fields/test_datetimefield.p
 node a3bdac6fbee680ce Symbol/Method path="tests/model_fields/test_datetimefield.py" name="ValidationTest.test_datefield_cleans_date" parent=5f3d9908700bb75f file=4d0bbbf2ba6679b8 lines=79-81 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
 node c12908139a9c8c19 File/Test path="tests/model_fields/test_durationfield.py" name="test_durationfield.py" parent=fc6e6ea7ffb5bf3c file=- lines=0-0 lang=Python flags=TEST hash=f7e6501e181757ac1729ded69ebbd6fdcb4aa0dd0525364fc0bb3d7299a7a31b
-  metrics Loc=67 Bytes=2949 TotalLines=87 FirstCommitTime=1705522552 SymbolCount=15 FileComplexity=10 Reach=0 FanOut=11 TestsReaching=0
+  metrics Loc=67 Bytes=2949 TotalLines=87 FirstCommitTime=1705522552 SymbolCount=15 FileComplexity=10 ExportedCount=15 MaxComplexity=1 Reach=0 FanOut=11 TestsReaching=0
 node efb7c340f18384e2 Symbol/Class path="tests/model_fields/test_durationfield.py" name="TestSaveLoad" parent=c12908139a9c8c19 file=c12908139a9c8c19 lines=12-28 lang=Python flags=TEST|EXPORTED hash=-
 node 6517c731a77ba6c6 Symbol/Method path="tests/model_fields/test_durationfield.py" name="TestSaveLoad.test_simple_roundtrip" parent=efb7c340f18384e2 file=c12908139a9c8c19 lines=13-17 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
@@ -2697,7 +2697,7 @@ node e5cd8efec526a271 Symbol/Class path="tests/model_fields/test_durationfield.p
 node 9769ea71616d6ca9 Symbol/Method path="tests/model_fields/test_durationfield.py" name="TestFormField.test_formfield" parent=e5cd8efec526a271 file=c12908139a9c8c19 lines=85-87 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
 node 7cc765a8671b563f File/Test path="tests/model_fields/tests.py" name="tests.py" parent=fc6e6ea7ffb5bf3c file=- lines=0-0 lang=Python flags=TEST hash=ac7f5c84b270520f9c32e7e23907f96435b2031a7ab944e60d4d1b119fe6b83d
-  metrics Loc=400 Bytes=18772 TotalLines=479 FirstCommitTime=1705522552 SymbolCount=66 FileComplexity=53 Reach=0 FanOut=16 TestsReaching=0
+  metrics Loc=400 Bytes=18772 TotalLines=479 FirstCommitTime=1705522552 SymbolCount=66 FileComplexity=53 ExportedCount=52 MaxComplexity=2 Reach=0 FanOut=16 TestsReaching=0
 node c594a9205bcc1608 Symbol/Class path="tests/model_fields/tests.py" name="Nested" parent=7cc765a8671b563f file=7cc765a8671b563f lines=25-27 lang=Python flags=EXPORTED hash=-
 node 54c851cc6af7c5df Symbol/Class path="tests/model_fields/tests.py" name="Nested.Field" parent=c594a9205bcc1608 file=7cc765a8671b563f lines=26-27 lang=Python flags=EXPORTED hash=-
 node e95943c581358663 Symbol/Class path="tests/model_fields/tests.py" name="BasicFieldTests" parent=7cc765a8671b563f file=7cc765a8671b563f lines=30-185 lang=Python flags=EXPORTED hash=-
@@ -2812,14 +2812,14 @@ node ba2a3be33562ff55 Symbol/Method path="tests/model_fields/tests.py" name="Get
 node f4e3c036a426d995 Symbol/Method path="tests/model_fields/tests.py" name="GetChoicesLimitChoicesToTests.test_get_choices_reverse_related_field" parent=9551d6d761fcbc73 file=7cc765a8671b563f lines=470-479 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
 node b27c1f85804cccc8 File/Test path="tests/model_options/apps.py" name="apps.py" parent=34ec92e297963340 file=- lines=0-0 lang=Python flags=TEST hash=d07a4e9cd1eec6be02a8f20d0ae9be4279bfb208b01ee7010c6e2f2c322c68ab
-  metrics Loc=15 Bytes=576 TotalLines=25 FirstCommitTime=1705522552 SymbolCount=5 FileComplexity=0 Reach=0 FanOut=2 TestsReaching=0
+  metrics Loc=15 Bytes=576 TotalLines=25 FirstCommitTime=1705522552 SymbolCount=5 FileComplexity=0 ExportedCount=5 Reach=0 FanOut=2 TestsReaching=0
 node d224d68e3cc6e04c Symbol/Class path="tests/model_options/apps.py" name="ModelDefaultPKConfig" parent=b27c1f85804cccc8 file=b27c1f85804cccc8 lines=4-5 lang=Python flags=EXPORTED hash=-
 node ede61f3862d8f5c0 Symbol/Class path="tests/model_options/apps.py" name="ModelPKConfig" parent=b27c1f85804cccc8 file=b27c1f85804cccc8 lines=8-10 lang=Python flags=EXPORTED hash=-
 node d3089e03d20d16ec Symbol/Class path="tests/model_options/apps.py" name="ModelPKNonAutoConfig" parent=b27c1f85804cccc8 file=b27c1f85804cccc8 lines=13-15 lang=Python flags=EXPORTED hash=-
 node 7f873114521e40e3 Symbol/Class path="tests/model_options/apps.py" name="ModelPKNoneConfig" parent=b27c1f85804cccc8 file=b27c1f85804cccc8 lines=18-20 lang=Python flags=EXPORTED hash=-
 node 1e3f2fdc8a3a2c0c Symbol/Class path="tests/model_options/apps.py" name="ModelPKNonexistentConfig" parent=b27c1f85804cccc8 file=b27c1f85804cccc8 lines=23-25 lang=Python flags=EXPORTED hash=-
 node e7790f396a7c85f6 File/Test path="tests/one_to_one/tests.py" name="tests.py" parent=5e89fe7d7d255f04 file=- lines=0-0 lang=Python flags=TEST hash=eb5ef5d9fff779041b3c8c48db10e27dcda44ce5e40f8e46ba7876f84a04963c
-  metrics Loc=536 Bytes=27221 TotalLines=697 FirstCommitTime=1705522552 SymbolCount=52 FileComplexity=52 Reach=0 FanOut=13 TestsReaching=0
+  metrics Loc=536 Bytes=27221 TotalLines=697 FirstCommitTime=1705522552 SymbolCount=52 FileComplexity=52 ExportedCount=49 MaxComplexity=2 Reach=0 FanOut=13 TestsReaching=0
 node a6eeadd199409266 Symbol/Class path="tests/one_to_one/tests.py" name="OneToOneTests" parent=e7790f396a7c85f6 file=e7790f396a7c85f6 lines=25-697 lang=Python flags=EXPORTED hash=-
 node 4f84b95a6f76edf1 Symbol/Method path="tests/one_to_one/tests.py" name="OneToOneTests.setUpTestData" parent=a6eeadd199409266 file=e7790f396a7c85f6 lines=26-33 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
@@ -2924,14 +2924,14 @@ node b267fb4bc7aa2b46 Symbol/Method path="tests/one_to_one/tests.py" name="OneTo
 node 641f43e1f35d9cba Symbol/Method path="tests/one_to_one/tests.py" name="OneToOneTests.test_fetch_mode_copied_reverse_fetching_many" parent=a6eeadd199409266 file=e7790f396a7c85f6 lines=688-697 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
 node 417137dc5a1ad4fe File/Test path="tests/properties/models.py" name="models.py" parent=1d04a1796bae9b17 file=- lines=0-0 lang=Python flags=TEST hash=7c45f23e9da0c11b0106c08155b3aab2bbb387adf81e55d50d653b581eb5f4d5
-  metrics Loc=14 Bytes=564 TotalLines=22 FirstCommitTime=1705522552 SymbolCount=3 FileComplexity=2 Reach=0 FanIn=1 FanOut=4 TestsReaching=1
+  metrics Loc=14 Bytes=564 TotalLines=22 FirstCommitTime=1705522552 SymbolCount=3 FileComplexity=2 ExportedCount=1 MaxComplexity=1 Reach=0 FanIn=1 FanOut=4 TestsReaching=1
 node 835fc5a668991eb2 Symbol/Class path="tests/properties/models.py" name="Person" parent=417137dc5a1ad4fe file=417137dc5a1ad4fe lines=10-22 lang=Python flags=EXPORTED hash=-
 node 2cc6babfa71a85bc Symbol/Method path="tests/properties/models.py" name="Person._get_full_name" parent=835fc5a668991eb2 file=417137dc5a1ad4fe lines=14-15 lang=Python flags=- hash=-
   metrics Complexity=1
 node e74553b605af366c Symbol/Method path="tests/properties/models.py" name="Person._set_full_name" parent=835fc5a668991eb2 file=417137dc5a1ad4fe lines=17-18 lang=Python flags=- hash=-
   metrics Complexity=1
 node 476ad834be536f2b File/Test path="tests/signed_cookies_tests/tests.py" name="tests.py" parent=de87a2dfc1a434ff file=- lines=0-0 lang=Python flags=TEST hash=6e33a93937856b2aa17456763f9f1f51975d41168ec57410dfa5dcf151fd9153
-  metrics Loc=113 Bytes=6322 TotalLines=136 FirstCommitTime=1705522552 SymbolCount=13 FileComplexity=12 Reach=0 FanOut=9 TestsReaching=0
+  metrics Loc=113 Bytes=6322 TotalLines=136 FirstCommitTime=1705522552 SymbolCount=13 FileComplexity=12 ExportedCount=13 MaxComplexity=1 Reach=0 FanOut=9 TestsReaching=0
 node 2071348a42e3a3c6 Symbol/Class path="tests/signed_cookies_tests/tests.py" name="SignedCookieTest" parent=476ad834be536f2b file=476ad834be536f2b lines=10-136 lang=Python flags=EXPORTED hash=-
 node c9ee3d5cc0601a5f Symbol/Method path="tests/signed_cookies_tests/tests.py" name="SignedCookieTest.test_can_set_and_read_signed_cookies" parent=2071348a42e3a3c6 file=476ad834be536f2b lines=11-19 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
@@ -2958,7 +2958,7 @@ node 79e9ca6472355534 Symbol/Method path="tests/signed_cookies_tests/tests.py" n
 node ebf8564aa971fa51 Symbol/Method path="tests/signed_cookies_tests/tests.py" name="SignedCookieTest.test_signed_cookies_with_binary_key" parent=2071348a42e3a3c6 file=476ad834be536f2b lines=129-136 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
 node 437979f7f92e7384 File/Test path="tests/sitemaps_tests/test_https.py" name="test_https.py" parent=cc4a93eece6cf99f file=- lines=0-0 lang=Python flags=TEST hash=34b132c718e3602ed4c983795d7440a02e19609fc0b49a13d562473c048e4796
-  metrics Loc=63 Bytes=2929 TotalLines=73 FirstCommitTime=1705522552 SymbolCount=6 FileComplexity=4 Reach=0 FanOut=5 TestsReaching=0
+  metrics Loc=63 Bytes=2929 TotalLines=73 FirstCommitTime=1705522552 SymbolCount=6 FileComplexity=4 ExportedCount=6 MaxComplexity=1 Reach=0 FanOut=5 TestsReaching=0
 node 88fabb129d1a7b8e Symbol/Class path="tests/sitemaps_tests/test_https.py" name="HTTPSSitemapTests" parent=437979f7f92e7384 file=437979f7f92e7384 lines=8-39 lang=Python flags=EXPORTED hash=-
 node 86d0c1a71acd3ac1 Symbol/Method path="tests/sitemaps_tests/test_https.py" name="HTTPSSitemapTests.test_secure_sitemap_index" parent=88fabb129d1a7b8e file=437979f7f92e7384 lines=12-23 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
@@ -2972,15 +2972,15 @@ node ae634d2227be70a2 Symbol/Method path="tests/sitemaps_tests/test_https.py" na
 node 70cb35e1558d2017 File/Test path="tests/staticfiles_tests/project/documents/test.txt" name="test.txt" parent=89ecf980ca760690 file=- lines=0-0 lang=Other flags=TEST hash=f47629fbb1a8b5926c7acc597d017af48cdb083d0c8f32c4cfe9935e67bdfeb2
   metrics Loc=1 Bytes=23 TotalLines=1 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node 89a3046b83f90dd0 File/Test path="tests/swappable_models/__init__.py" name="__init__.py" parent=163f1f8e9ea716ee file=- lines=0-0 lang=Python flags=TEST hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
-  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 TestsReaching=0
+  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 TestsReaching=0
 node 91d7daf189419329 File/Test path="tests/template_backends/apps/__init__.py" name="__init__.py" parent=90f512a6ba436354 file=- lines=0-0 lang=Python flags=TEST hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
-  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 TestsReaching=0
+  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 TestsReaching=0
 node 66ac70f11f72dc8e File/Test path="tests/template_loader/templates/template_loader/goodbye.html" name="goodbye.html" parent=aa7ff2eba4c32d65 file=- lines=0-0 lang=Other flags=TEST hash=b86d13d39b2d51a4eee0b7a94384eec0846aa9602c8520d7e0cf902104c36ad3
   metrics Loc=1 Bytes=28 TotalLines=1 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node b00e130602136dbb File/Test path="tests/template_tests/eggs/tagsegg.egg" name="tagsegg.egg" parent=b82300a457e16bc5 file=- lines=0-0 lang=Other flags=TEST hash=e7d90048479473213b942ce0ae100d8682587e026986089cb1f006061f7cf3dd
   metrics Loc=0 Bytes=2581 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node a75b3a336660d54f File/Test path="tests/template_tests/filter_tests/test_cut.py" name="test_cut.py" parent=5c8d43be9e993f71 file=- lines=0-0 lang=Python flags=TEST hash=0b0b0a5f2e64e3049937ff5a0c46754047b2268f4573a094274ae897e6d74cbe
-  metrics Loc=70 Bytes=2625 TotalLines=85 FirstCommitTime=1705522552 SymbolCount=12 FileComplexity=10 Reach=0 FanOut=5 TestsReaching=0
+  metrics Loc=70 Bytes=2625 TotalLines=85 FirstCommitTime=1705522552 SymbolCount=12 FileComplexity=10 ExportedCount=12 MaxComplexity=1 Reach=0 FanOut=5 TestsReaching=0
 node 2bda391221ffa2dc Symbol/Class path="tests/template_tests/filter_tests/test_cut.py" name="CutTests" parent=a75b3a336660d54f file=a75b3a336660d54f lines=8-69 lang=Python flags=EXPORTED hash=-
 node 757224f902651e8c Symbol/Method path="tests/template_tests/filter_tests/test_cut.py" name="CutTests.test_cut01" parent=2bda391221ffa2dc file=a75b3a336660d54f lines=9-20 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
@@ -3004,7 +3004,7 @@ node 0b94fdf7aad598f8 Symbol/Method path="tests/template_tests/filter_tests/test
 node 025c9540693469d0 Symbol/Method path="tests/template_tests/filter_tests/test_cut.py" name="FunctionTests.test_non_string_input" parent=977b0fa4bbd7af20 file=a75b3a336660d54f lines=84-85 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
 node bcfe521e6607209a File/Test path="tests/template_tests/filter_tests/test_timesince.py" name="test_timesince.py" parent=5c8d43be9e993f71 file=- lines=0-0 lang=Python flags=TEST hash=ab84f0796d2db563b4f7fc0d56dc754debcdf4638bb0b661624cdfc066f0113f
-  metrics Loc=143 Bytes=6496 TotalLines=178 FirstCommitTime=1705522552 SymbolCount=25 FileComplexity=23 Reach=0 FanOut=6 TestsReaching=0
+  metrics Loc=143 Bytes=6496 TotalLines=178 FirstCommitTime=1705522552 SymbolCount=25 FileComplexity=23 ExportedCount=25 MaxComplexity=1 Reach=0 FanOut=6 TestsReaching=0
 node 306bf2811cdc0ac1 Symbol/Class path="tests/template_tests/filter_tests/test_timesince.py" name="TimesinceTests" parent=bcfe521e6607209a file=bcfe521e6607209a lines=11-165 lang=Python flags=EXPORTED hash=-
 node bea93b541027673f Symbol/Method path="tests/template_tests/filter_tests/test_timesince.py" name="TimesinceTests.test_timesince01" parent=306bf2811cdc0ac1 file=bcfe521e6607209a lines=17-22 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
@@ -3054,7 +3054,7 @@ node c7f5c1aafc098bb5 Symbol/Method path="tests/template_tests/filter_tests/test
 node b70d2e36d6ae2782 Symbol/Method path="tests/template_tests/filter_tests/test_timesince.py" name="FunctionTests.test_explicit_date" parent=66dc497e4c71799a file=bcfe521e6607209a lines=175-178 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
 node 11f889eb0c9e35ba File/Test path="tests/template_tests/syntax_tests/i18n/test_blocktranslate.py" name="test_blocktranslate.py" parent=fda54a50aabfe82c file=- lines=0-0 lang=Python flags=TEST hash=d37f8b83340b3393c8a9221c3376ce3ae46f918720193c8eec005af7b005b2a9
-  metrics Loc=802 Bytes=31959 TotalLines=895 FirstCommitTime=1705522552 SymbolCount=61 FileComplexity=59 Reach=0 FanOut=15 TestsReaching=0
+  metrics Loc=802 Bytes=31959 TotalLines=895 FirstCommitTime=1705522552 SymbolCount=61 FileComplexity=59 ExportedCount=59 MaxComplexity=3 Reach=0 FanOut=15 TestsReaching=0
 node 83d8498c5e6eb062 Symbol/Function path="tests/template_tests/syntax_tests/i18n/test_blocktranslate.py" name="setup" parent=11f889eb0c9e35ba file=11f889eb0c9e35ba lines=19-47 lang=Python flags=EXPORTED hash=-
   metrics Complexity=2
 node c0a652498f230685 Symbol/Function path="tests/template_tests/syntax_tests/i18n/test_blocktranslate.py" name="setup.decorator" parent=83d8498c5e6eb062 file=11f889eb0c9e35ba lines=35-45 lang=Python flags=- hash=-
@@ -3170,7 +3170,7 @@ node 70ab26f2c6e80ce2 Symbol/Class path="tests/template_tests/syntax_tests/i18n/
 node 2083dff17137b74a Symbol/Method path="tests/template_tests/syntax_tests/i18n/test_blocktranslate.py" name="BlockTranslateNodeTests.test_repr" parent=70ab26f2c6e80ce2 file=11f889eb0c9e35ba lines=882-895 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
 node c98e813652924437 File/Test path="tests/template_tests/syntax_tests/test_if_changed.py" name="test_if_changed.py" parent=fc264dbca23c26cc file=- lines=0-0 lang=Python flags=TEST hash=8a8eef552366373be97404820062f3ee414420ca0498d4f79891e48e36be2dbc
-  metrics Loc=331 Bytes=12232 TotalLines=367 FirstCommitTime=1705522552 SymbolCount=26 FileComplexity=24 Reach=0 FanOut=6 TestsReaching=0
+  metrics Loc=331 Bytes=12232 TotalLines=367 FirstCommitTime=1705522552 SymbolCount=26 FileComplexity=24 ExportedCount=25 MaxComplexity=1 Reach=0 FanOut=6 TestsReaching=0
 node fca4fc2ef2283f5f Symbol/Class path="tests/template_tests/syntax_tests/test_if_changed.py" name="IfChangedTagTests" parent=c98e813652924437 file=c98e813652924437 lines=7-268 lang=Python flags=EXPORTED hash=-
 node 6708c3c2d77ae17a Symbol/Method path="tests/template_tests/syntax_tests/test_if_changed.py" name="IfChangedTagTests.test_ifchanged01" parent=fca4fc2ef2283f5f file=c98e813652924437 lines=10-19 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
@@ -3226,11 +3226,11 @@ node b48c3581b3ec68ca File/Test path="tests/template_tests/templates/second/test
 node 3799fc6ecd964888 File/Test path="tests/template_tests/templates/test_incl_tag_use_l10n.html" name="test_incl_tag_use_l10n.html" parent=86826889acf1e1d5 file=- lines=0-0 lang=Other flags=TEST hash=610f71df4e8dbd89613fde421b583205827e9ce9757e4df12887b18402f65b91
   metrics Loc=1 Bytes=32 TotalLines=1 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node 979a2a0b5a79b883 File/Test path="tests/template_tests/templatetags/subpackage/echo.py" name="echo.py" parent=955497a5d4481beb file=- lines=0-0 lang=Python flags=TEST hash=c394bcfe9a39fe3f6743f5722d097401151b399dabb4be5b48787ff17509fc34
-  metrics Loc=5 Bytes=113 TotalLines=8 FirstCommitTime=1705522552 SymbolCount=1 FileComplexity=1 Reach=0 FanOut=3 TestsReaching=0
+  metrics Loc=5 Bytes=113 TotalLines=8 FirstCommitTime=1705522552 SymbolCount=1 FileComplexity=1 ExportedCount=1 MaxComplexity=1 Reach=0 FanOut=3 TestsReaching=0
 node a488b0aec988743e Symbol/Function path="tests/template_tests/templatetags/subpackage/echo.py" name="echo2" parent=979a2a0b5a79b883 file=979a2a0b5a79b883 lines=6-8 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
 node 6afb099968d6d4e5 File/Test path="tests/template_tests/test_library.py" name="test_library.py" parent=c7a005119717d8dd file=- lines=0-0 lang=Python flags=TEST hash=87c351ed2d2005a7481399d1ad6562b6109b0d9ed5e5c0128e9512b90c2008ab
-  metrics Loc=169 Bytes=6673 TotalLines=232 FirstCommitTime=1705522552 SymbolCount=62 FileComplexity=57 Reach=0 FanOut=6 TestsReaching=0
+  metrics Loc=169 Bytes=6673 TotalLines=232 FirstCommitTime=1705522552 SymbolCount=62 FileComplexity=57 ExportedCount=38 MaxComplexity=1 Reach=0 FanOut=6 TestsReaching=0
 node 05fdc20e3e3d4dc4 Symbol/Class path="tests/template_tests/test_library.py" name="FilterRegistrationTests" parent=6afb099968d6d4e5 file=6afb099968d6d4e5 lines=10-52 lang=Python flags=EXPORTED hash=-
 node e2b02c7c8f9256d0 Symbol/Method path="tests/template_tests/test_library.py" name="FilterRegistrationTests.setUp" parent=05fdc20e3e3d4dc4 file=6afb099968d6d4e5 lines=11-12 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
@@ -3353,13 +3353,13 @@ node b86ad307be7ff8d0 Symbol/Method path="tests/template_tests/test_library.py" 
 node 5d69902807c436da File/Test path="tests/templates/views/article_list.html" name="article_list.html" parent=7d85bd153b67cec4 file=- lines=0-0 lang=Other flags=TEST hash=f5cecf546d5c2ba5d274e24337af076c2d6960ebd851051091b6de68f9d34435
   metrics Loc=1 Bytes=18 TotalLines=1 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node 0e8a2969075fb8d7 File/Test path="tests/test_client/urls_middleware_urlconf.py" name="urls_middleware_urlconf.py" parent=46c960349b359d70 file=- lines=0-0 lang=Python flags=TEST hash=24e1d518a6696861c22f198fe1c27b726cfbecd8de420d8d456906979c93767d
-  metrics Loc=7 Bytes=229 TotalLines=11 FirstCommitTime=1705522552 SymbolCount=1 FileComplexity=1 Reach=0 FanOut=4 TestsReaching=0
+  metrics Loc=7 Bytes=229 TotalLines=11 FirstCommitTime=1705522552 SymbolCount=1 FileComplexity=1 ExportedCount=1 MaxComplexity=1 Reach=0 FanOut=4 TestsReaching=0
 node 0bdf244f567d1dca Symbol/Function path="tests/test_client/urls_middleware_urlconf.py" name="empty_response" parent=0e8a2969075fb8d7 file=0e8a2969075fb8d7 lines=5-6 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
 node e66d463a49f27218 File/Test path="tests/test_client_regress/bad_templates/404.html" name="404.html" parent=cad9d08eb522bb71 file=- lines=0-0 lang=Other flags=TEST hash=01782e51b14161811fadb1ad8ab4c48ea101db58f9203e61020b83a99321192c
   metrics Loc=2 Bytes=103 TotalLines=3 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node f8f06975f1be02bd File/Test path="tests/test_runner_apps/tagged/tests_inheritance.py" name="tests_inheritance.py" parent=61c8e5e2e1d22962 file=- lines=0-0 lang=Python flags=TEST hash=38d45e832b63b521b5199faaf67f982797a78ef4a95dc1dbb46499b92b19135d
-  metrics Loc=18 Bytes=400 TotalLines=27 FirstCommitTime=1705522552 SymbolCount=7 FileComplexity=4 Reach=0 FanOut=2 TestsReaching=0
+  metrics Loc=18 Bytes=400 TotalLines=27 FirstCommitTime=1705522552 SymbolCount=7 FileComplexity=4 ExportedCount=7 MaxComplexity=1 Reach=0 FanOut=2 TestsReaching=0
 node 1a4eda3bdd6cacbe Symbol/Class path="tests/test_runner_apps/tagged/tests_inheritance.py" name="FooBase" parent=f8f06975f1be02bd file=f8f06975f1be02bd lines=6-8 lang=Python flags=EXPORTED hash=-
 node 6f5a4a51ff86a1f3 Symbol/Class path="tests/test_runner_apps/tagged/tests_inheritance.py" name="Foo" parent=f8f06975f1be02bd file=f8f06975f1be02bd lines=11-17 lang=Python flags=EXPORTED hash=-
 node cec7655912b1b34a Symbol/Method path="tests/test_runner_apps/tagged/tests_inheritance.py" name="Foo.test_no_new_tags" parent=6f5a4a51ff86a1f3 file=f8f06975f1be02bd lines=12-13 lang=Python flags=TEST|EXPORTED hash=-
@@ -3372,13 +3372,13 @@ node a076dc9f01fa40b1 Symbol/Method path="tests/test_runner_apps/tagged/tests_in
 node a814d0a6bd8af53e Symbol/Method path="tests/test_runner_apps/tagged/tests_inheritance.py" name="FooBar.test_new_class_and_func_tags" parent=03e0ef028b800b6d file=f8f06975f1be02bd lines=25-27 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
 node 3f81017342c97e28 File/Test path="tests/urlpatterns_reverse/urlconf_outer.py" name="urlconf_outer.py" parent=10f2009281956ebe file=- lines=0-0 lang=Python flags=TEST hash=fc12d1c14806f615e47a255f2862c04288283bbe26e20e421fb2644c27b2e4f1
-  metrics Loc=6 Bytes=209 TotalLines=8 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 FanIn=1 FanOut=4 TestsReaching=1
+  metrics Loc=6 Bytes=209 TotalLines=8 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 FanIn=1 FanOut=4 TestsReaching=1
 node 9a64f9853d54a14d File/Test path="tests/urlpatterns_reverse/urls_without_handlers.py" name="urls_without_handlers.py" parent=10f2009281956ebe file=- lines=0-0 lang=Python flags=TEST hash=f9bdbdffad11072cf4c4f810c16c6308a0fa08d28f8e3351de806be16630b554
-  metrics Loc=6 Bytes=241 TotalLines=9 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 FanOut=3 TestsReaching=0
+  metrics Loc=6 Bytes=241 TotalLines=9 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 FanOut=3 TestsReaching=0
 node ec8851166a136ec8 File/Test path="tests/utils_tests/archives/foobar.tar.gz" name="foobar.tar.gz" parent=c3275ac652f44155 file=- lines=0-0 lang=Other flags=TEST hash=97a821b5ad9bef66bca59283c99e13671f0d521c6dc5d9a41897d67af13d79c1
   metrics Loc=0 Bytes=291 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node 1133964faa9e8787 File/Test path="tests/utils_tests/test_encoding.py" name="test_encoding.py" parent=cc2b54255162543c file=- lines=0-0 lang=Python flags=TEST hash=5a877138193056572d72c93713ca5e2fff2c806d05cf509b29a71594e67b2cfd
-  metrics Loc=196 Bytes=8860 TotalLines=241 FirstCommitTime=1705522552 SymbolCount=26 FileComplexity=27 Reach=0 FanOut=6 TestsReaching=0
+  metrics Loc=196 Bytes=8860 TotalLines=241 FirstCommitTime=1705522552 SymbolCount=26 FileComplexity=27 ExportedCount=19 MaxComplexity=2 Reach=0 FanOut=6 TestsReaching=0
 node 9527c3b3050799ec Symbol/Class path="tests/utils_tests/test_encoding.py" name="TestEncodingUtils" parent=1133964faa9e8787 file=1133964faa9e8787 lines=28-142 lang=Python flags=TEST|EXPORTED hash=-
 node f32bd0de0c492d49 Symbol/Method path="tests/utils_tests/test_encoding.py" name="TestEncodingUtils.test_force_str_exception" parent=9527c3b3050799ec file=1133964faa9e8787 lines=29-40 lang=Python flags=TEST|EXPORTED hash=-
   metrics Complexity=1
