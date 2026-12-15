@@ -214,6 +214,34 @@ export const LINKS_NODES: NodeRef[] = [
   ...Array.from({ length: 24 }, (_, i) => file(0x70 + i, `part${i + 1}.rs`, `src/part${i + 1}.rs`)),
 ];
 
+const symbolNode = (n: number, name: string, path: string): NodeRef => ({
+  id: n.toString(16).padStart(16, "0"),
+  kind: "symbol",
+  name,
+  path,
+});
+
+/**
+ * The links-many scenario's unused symbols (#549): 22 that are unused and 30
+ * that only a Possible connection points at, with qualified names as the real
+ * index gives them, so `select` can resolve every row of the Unused tool.
+ */
+export const UNUSED_SYMBOLS: NodeRef[] = [
+  ...Array.from({ length: 22 }, (_, i) => symbolNode(0x200 + i, `util::helper_${i + 1}`, "src/lib.rs")),
+  ...Array.from({ length: 30 }, (_, i) => symbolNode(0x240 + i, `util::maybe_${i + 1}`, "src/part1.rs")),
+];
+
+/** Folders for the Cycles tool's folder rings (#549), with full paths. */
+export const FOLDER_NODES: NodeRef[] = [
+  "crates/core/src/graph",
+  "crates/core/src/index",
+  "crates/core/src/query",
+  "crates/app/src/api",
+  "crates/app/src/repo",
+  "crates/web/src/state",
+  "crates/web/src/tools",
+].map((path, i) => ({ id: (0x300 + i).toString(16).padStart(16, "0"), kind: "module", name: path.split("/").pop()!, path }));
+
 export const scenarios: Record<string, Scenario> = {
   // The inspector's cases (#138): a file with a class and methods, one with
   // 5,000 symbols, an asset, a file with a parse problem, and symbols.
@@ -325,7 +353,7 @@ export const scenarios: Record<string, Scenario> = {
       links: { phase: "ready", measuresCurrent: true, generation: 1, nodes: [], more: false },
     },
     script: [],
-    nodes: [...LINKS_NODES, SMALL_UNIT, SMALL_MODULE, ...SYMBOL_NODES],
+    nodes: [...LINKS_NODES, SMALL_UNIT, SMALL_MODULE, ...SYMBOL_NODES, ...UNUSED_SYMBOLS, ...FOLDER_NODES],
     manyImports: true,
     lensUnits: SMALL_UNITS,
   },
