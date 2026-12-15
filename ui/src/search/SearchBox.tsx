@@ -20,6 +20,7 @@ import { search as text } from "../strings";
 import { searchResults as results } from "../strings/search-results";
 import { allCommands, matchCommands, type Command, type CommandContext } from "./commands";
 import { buildGroups, buildTextGroups, flatRows, moveActive, rowNode, rowTarget, type GroupId, type Move, type Row } from "./model";
+import { noteLit } from "../state/litSet";
 import { filterText, filterTopic, isTopicQuery, keptLabel, nameLight, searchOwns, setKeptLabel, textLight, topicLight, type Light } from "./kept";
 import { TextChips, TextRow } from "./TextHits";
 import { TopicChips, TopicRow } from "./TopicHits";
@@ -114,6 +115,7 @@ export function SearchKey({ store = atlasStore }: { store?: AtlasStore }) {
       if (e.key !== "Escape" || e.defaultPrevented || store.getState().local.searchOpen) return;
       if (!searchOwns(lit.current)) return;
       setKeptLabel(null);
+      noteLit(null);
       void api.clearHighlight().catch((err: unknown) => console.warn("atlas: could not clear the kept results", err));
     };
     window.addEventListener("keydown", onEsc);
@@ -526,7 +528,10 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
     inputRef.current?.blur();
     // The box closes where it is: the camera stays, the set stays lit.
     void close(false)
-      .then(() => api.setHighlight(k.label, k.light.nodes, k.light.tiers))
+      .then(() => {
+        noteLit(k.label);
+        return api.setHighlight(k.label, k.light.nodes, k.light.tiers);
+      })
       .then(() => {
         setKeptLabel(k.label);
         setAnnounce(results.kept(k.light.nodes.length));

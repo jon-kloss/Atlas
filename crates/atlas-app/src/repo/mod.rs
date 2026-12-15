@@ -22,6 +22,7 @@
 //! Nothing is written inside the opened folder: the index, the personal
 //! layout lock and the log live in the cache folder (SDD 18.4, 20).
 
+pub mod briefing;
 pub mod custom_lens;
 mod driver;
 pub mod highlight;
