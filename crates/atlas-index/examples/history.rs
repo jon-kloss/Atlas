@@ -44,6 +44,10 @@ fn main() -> ExitCode {
         threads
     };
     let root = Path::new(&folder);
+    if let Err(e) = check_folder(root) {
+        eprintln!("history: {e}");
+        return ExitCode::from(2);
+    }
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("index.sqlite");
     let mut store = Store::create(&path).unwrap();
@@ -110,17 +114,17 @@ fn main() -> ExitCode {
             .map(|(_, b)| b)
             .sum()
     };
-    let share = |b: u64| 100.0 * b as f64 / sum.source_bytes.max(1) as f64;
+    let share = |b: u64, rows: i64| share_text(b, rows, sum.source_bytes);
     for (table, names) in [
         ("history", &["history", "history_file"][..]),
         ("author", &["author"]),
         ("blame", &["blame", "sqlite_autoindex_blame_1"]),
     ] {
         let b = of(names);
+        let rows = count(table);
         println!(
-            "table {table}: {} rows, {b} bytes, {:.2}% of source",
-            count(table),
-            share(b)
+            "table {table}: {rows} rows, {b} bytes, {} of source",
+            share(b, rows)
         );
     }
     let changes_with: i64 = conn
@@ -131,8 +135,8 @@ fn main() -> ExitCode {
     println!("edge kind 12 (changes with): {changes_with} rows");
     let after = table_total(&store);
     println!(
-        "store: {base_bytes} bytes before history, {after} after (+{:.2}% of source)",
-        share(after.saturating_sub(base_bytes))
+        "store: {base_bytes} bytes before history, {after} after (+{} of source)",
+        share(after.saturating_sub(base_bytes), count("history"))
     );
     for (label, cutoff) in [
         ("all time", i64::MIN),
@@ -162,6 +166,43 @@ fn newest(store: &Store) -> i64 {
             |r| r.get(0),
         )
         .unwrap()
+}
+
+/// The folder must exist and be a directory.
+fn check_folder(root: &Path) -> Result<(), String> {
+    if root.is_dir() {
+        Ok(())
+    } else {
+        Err(format!("not a folder: {}", root.display()))
+    }
+}
+
+/// A share of the source size, or `n/a` when there is no history or the
+/// source is too small for a share to mean anything.
+fn share_text(bytes: u64, history_rows: i64, source_bytes: u64) -> String {
+    if history_rows == 0 || source_bytes < 1_000_000 {
+        "n/a".to_string()
+    } else {
+        format!("{:.2}%", 100.0 * bytes as f64 / source_bytes as f64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_folder_is_an_error() {
+        assert!(check_folder(Path::new("/path/that/does/not/exist")).is_err());
+        assert!(check_folder(Path::new(env!("CARGO_MANIFEST_DIR"))).is_ok());
+    }
+
+    #[test]
+    fn no_share_for_empty_history_or_tiny_source() {
+        assert_eq!(share_text(4096, 0, 10_000_000), "n/a");
+        assert_eq!(share_text(4096, 5, 9), "n/a");
+        assert_eq!(share_text(500_000, 5, 10_000_000), "5.00%");
+    }
 }
 
 fn usage() -> ExitCode {
