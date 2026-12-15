@@ -1,8 +1,8 @@
 atlas-golden-files 1
 4cbc6092 
-df6ae068 #edges
+b5d3bd97 #edges
 5e2bf581 #meta
-240e74f2 #sites
+11251cdf #sites
 5d0b5da0 .codesandbox
 25f03a34 .codesandbox/Dockerfile
 4e9d857a .codesandbox/tasks.json
@@ -676,7 +676,7 @@ fbb086c2 packages/excalidraw/fonts/Excalifont/Excalifont-Regular-a88b72a24fb54c9
 3fd63644 packages/excalidraw/fonts/Excalifont/Excalifont-Regular-be310b9bcd4f1a43f571c46df7809174.woff2
 d47a0f5f packages/excalidraw/fonts/Excalifont/index.ts
 3ae7fc28 packages/excalidraw/fonts/FontMetadata.ts
-9fd1d2ac packages/excalidraw/fonts/Fonts.ts
+bb974279 packages/excalidraw/fonts/Fonts.ts
 1927c186 packages/excalidraw/fonts/Helvetica
 aae05680 packages/excalidraw/fonts/Helvetica/index.ts
 d0e2e7f8 packages/excalidraw/fonts/Liberation
@@ -1037,7 +1037,7 @@ c891c5ca packages/excalidraw/subset/harfbuzz/harfbuzz-loader.ts
 11dc86f5 packages/excalidraw/subset/subset-shared.chunk.ts
 463ff8c7 packages/excalidraw/subset/subset-worker.chunk.ts
 83e494dd packages/excalidraw/subset/woff2
-0c20283f packages/excalidraw/subset/woff2/woff2-bindings.ts
+4de27bd4 packages/excalidraw/subset/woff2/woff2-bindings.ts
 a7082600 packages/excalidraw/subset/woff2/woff2-loader.ts
 60ecc527 packages/excalidraw/subset/woff2/woff2-wasm.ts
 8c838c9d packages/excalidraw/tests

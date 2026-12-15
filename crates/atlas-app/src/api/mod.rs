@@ -11,6 +11,7 @@
 //! the API: they are a shell-private transport measured by decision 0006.
 
 mod binary;
+mod briefing;
 mod export;
 mod files;
 pub mod highlight;
@@ -30,6 +31,12 @@ use std::sync::Arc;
 use tauri::ipc::{Channel, Invoke};
 use tauri::{AppHandle, Manager, Runtime, Webview};
 use tauri_specta::{ErrorHandlingMode, collect_commands};
+
+/// The size of the `get_briefing` frame for `b`, for measurements.
+#[must_use]
+pub fn briefing_frame_len(b: &atlas_api::briefing::Briefing) -> usize {
+    briefing::briefing_frame(b).map_or(0, |f| f.len())
+}
 
 pub use binary::{BINARY_COMMANDS, FileEntry, NodePaths, node_paths, request_bytes};
 pub use hub::{EventHub, Sink};
@@ -56,6 +63,7 @@ pub const API_COMMANDS: &[&str] = &[
     "open_recent",
     "forget_recent",
     "rebuild_index",
+    "use_scip_index",
     "clear_highlight",
     "fly_to",
     "jump_to_level",
@@ -72,7 +80,10 @@ pub const API_COMMANDS: &[&str] = &[
     "get_repo_overview",
     "set_unsaved",
     "confirm_close",
+    "show_code",
     "open_in_editor",
+    "get_first_open",
+    "set_first_open",
     "search_names",
     "search_text",
     "search_topic",
@@ -100,6 +111,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             open_recent::<R>,
             forget_recent::<R>,
             rebuild_index::<R>,
+            use_scip_index::<R>,
             clear_highlight::<R>,
             fly_to::<R>,
             jump_to_level::<R>,
@@ -116,7 +128,10 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             get_repo_overview::<R>,
             set_unsaved::<R>,
             confirm_close::<R>,
+            files::show_code::<R>,
             open_in_editor::<R>,
+            briefing::get_first_open::<R>,
+            briefing::set_first_open::<R>,
             search::search_names::<R>,
             search::search_text::<R>,
             search::search_topic::<R>,
@@ -138,6 +153,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
         .typ::<atlas_api::overview::SymbolRow>()
         .typ::<atlas_api::NodeId>()
         .typ::<atlas_api::NodeKind>()
+        .typ::<atlas_api::briefing::Briefing>()
         .error_handling(ErrorHandlingMode::Result)
         // One shape per type: every API type has the same wire form in both
         // directions, so the `*_Serialize`/`*_Deserialize` split is noise.
@@ -251,6 +267,15 @@ impl Backend for AppBackend {
     fn rebuild_index(&self) -> Result<(), ApiError> {
         self.session.call(SessionCommand::RebuildIndex)
     }
+    fn use_scip_index(&self, path: Option<String>) -> Result<(), ApiError> {
+        // The file is checked here, on the blocking pool.
+        crate::repo::scip::use_index(path.as_deref())?;
+        let r = self.session.call(SessionCommand::RebuildIndex);
+        if r.is_err() {
+            crate::repo::scip::cancel_request();
+        }
+        r
+    }
     fn clear_highlight(&self) -> Result<(), ApiError> {
         self.session.call(SessionCommand::SetHighlight(None))
     }
@@ -287,6 +312,9 @@ impl Backend for AppBackend {
     }
     fn confirm_close(&self, discard: bool) -> Result<(), ApiError> {
         self.session.call(SessionCommand::ConfirmClose { discard })
+    }
+    fn show_code(&self, node: NodeId, line: u32) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::ShowCode { node, line })
     }
 }
 
@@ -465,6 +493,20 @@ pub async fn forget_recent<R: Runtime>(app: AppHandle<R>, id: u32) -> Result<(),
 #[tauri::command]
 pub async fn rebuild_index<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiError> {
     on_backend(&app, |b| b.rebuild_index()).await
+}
+
+/// Uses a SCIP index file for the open repository, or forgets it with
+/// `null` (#457). The path is remembered in the cache folder, never in the
+/// repository, and the index is built again; `links.scip` then says how
+/// many documents were used and how many were stale, or why the index was
+/// refused. Fails with `refused` for a path that is not a readable file and
+/// `noRepository` when none is open.
+#[tauri::command]
+pub async fn use_scip_index<R: Runtime>(
+    app: AppHandle<R>,
+    path: Option<String>,
+) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.use_scip_index(path)).await
 }
 
 /// Lights nothing any more (#348): the map blends back to the plain lens

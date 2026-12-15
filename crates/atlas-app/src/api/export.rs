@@ -39,23 +39,41 @@ pub fn write_export(
             format!("row {} does not match the columns", e.0 + 1),
         )
     })?;
-    let name = path
-        .file_name()
-        .ok_or_else(|| ApiError::new(ErrorCode::Refused, "that path has no file name"))?;
-    let mut tmp_name = std::ffi::OsString::from(".");
-    tmp_name.push(name);
-    tmp_name.push(".atlas-tmp");
-    let tmp = path.with_file_name(tmp_name);
+    if path.file_name().is_none() {
+        return Err(ApiError::new(
+            ErrorCode::Refused,
+            "that path has no file name",
+        ));
+    }
     let fail = |e: std::io::Error| {
         ApiError::new(
             ErrorCode::Internal,
             format!("could not write the export: {e}"),
         )
     };
-    if let Err(e) = std::fs::write(&tmp, text.as_bytes()) {
+    // A short name of bounded length, so a long target name cannot make it too
+    // long; unique per call and created new, so overlapping exports and files
+    // already there are left alone.
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let (tmp, mut file) = loop {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".atlas-export-{}-{n}.tmp", std::process::id()));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
+            Ok(f) => break (tmp, f),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(fail(e)),
+        }
+    };
+    if let Err(e) = std::io::Write::write_all(&mut file, text.as_bytes()) {
+        drop(file);
         let _ = std::fs::remove_file(&tmp);
         return Err(fail(e));
     }
+    drop(file);
     if let Err(e) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(fail(e));
@@ -173,7 +191,7 @@ mod tests {
             (2, std::fs::read(&csv).unwrap().len())
         );
         let text = std::fs::read_to_string(&csv).unwrap();
-        assert!(text.starts_with("depth,path\r\n1,\"src/日本語, \"\"x\"\".rs\"\r\n"));
+        assert!(text.starts_with("\u{feff}depth,path\r\n1,\"src/日本語, \"\"x\"\".rs\"\r\n"));
         let json = d.join("out.json");
         write_export(&table(), ExportFormat::Json, &json).unwrap();
         let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
@@ -187,8 +205,18 @@ mod tests {
         assert!(
             names
                 .iter()
-                .all(|n| !n.to_string_lossy().contains("atlas-tmp"))
+                .all(|n| !n.to_string_lossy().starts_with(".atlas-export-"))
         );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_long_file_name_still_saves() {
+        let d = dir("long");
+        let p = d.join(format!("{}.csv", "n".repeat(250)));
+        write_export(&table(), ExportFormat::Csv, &p).unwrap();
+        assert!(p.is_file());
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
         std::fs::remove_dir_all(d).unwrap();
     }
 
@@ -198,7 +226,11 @@ mod tests {
         let p = d.join("x.csv");
         std::fs::write(&p, "old old old old old old old old old").unwrap();
         write_export(&table(), ExportFormat::Csv, &p).unwrap();
-        assert!(std::fs::read_to_string(&p).unwrap().starts_with("depth"));
+        assert!(
+            std::fs::read_to_string(&p)
+                .unwrap()
+                .starts_with("\u{feff}depth")
+        );
         std::fs::remove_dir_all(d).unwrap();
     }
 

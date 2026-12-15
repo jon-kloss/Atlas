@@ -423,6 +423,29 @@ test("Show all in the Overview rows opens the Connections tab (#447, #448)", asy
   expect(screen.getByRole("tab", { name: "Connections" }).getAttribute("aria-selected")).toBe("true");
 });
 
+test("Enter on a connection row opens the Code tab and focus goes to it, not the body (#533)", async () => {
+  const rows = Array.from({ length: 60 }, (_, i) => i + 1).map((k) => ({
+    id: (k + 1000).toString(16).padStart(16, "0"), kind: "file", direction: "out", edgeKind: "imports",
+    confidence: "resolved", depth: 0, level: null, count: 1, group: 0, line: 0, name: `g${k}.rs`, path: `src/g${k}.rs`,
+  })) as LinkRow[];
+  const frame = async (id: string): Promise<LinksFrame> =>
+    ({ meta: { total: 60, grain: "file", includePossible: false, summary: { query: "connections", node: { id }, groups: [] } }, rows }) as unknown as LinksFrame;
+  const sites = async () => ({ meta: {}, rows: [] }) as never;
+  const api = await open("inspector", (a) => ({ ...a, getConnections: frame, getEdgeSites: sites }) as Api);
+  await select(api, id(1));
+  fireEvent.click((await screen.findAllByTestId("edges-show-all"))[0]);
+  await act(async () => {
+    atlasStore.setState((s) => ({
+      mirror: s.mirror && { ...s.mirror, links: { phase: "ready", measuresCurrent: true, generation: 1, nodes: [], more: false } as never },
+    }));
+  });
+  const row = (await screen.findAllByTestId("connections-row"))[0];
+  row.focus();
+  fireEvent.click(row);
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Code" }).getAttribute("aria-selected")).toBe("true"));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Code" })));
+});
+
 test("with no repository the inspector shows one line saying so (#487)", async () => {
   await open("first");
   expect((await screen.findByTestId("inspector-empty")).textContent).toMatch(/open a repository/i);
@@ -438,4 +461,65 @@ test("an index error keeps the last good Shape (#487)", async () => {
   });
   expect(screen.getByTestId("repo-overview")).toBeTruthy();
   expect(screen.queryByTestId("inspector-empty")).toBeNull();
+});
+
+test("a code request opens the code at its line once per seq, and an unrelated change does not open it again (#528)", async () => {
+  const api = await open();
+  await select(api, id(1));
+  await screen.findByText("Counter");
+  // Before any request the Overview shows.
+  expect(screen.queryByRole("tab", { name: "Code", selected: true })).toBeNull();
+  const ask = async (line: number) => {
+    await act(async () => {
+      await api.showCode(id(1), line);
+      await new Promise((r) => setTimeout(r, 30));
+    });
+  };
+  await ask(4);
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Code", selected: true })).toBeTruthy());
+  // Leave the Code tab; an unrelated session change must not bring it back.
+  fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+  await act(async () => {
+    await api.setLens("size");
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  expect(screen.queryByRole("tab", { name: "Code", selected: true })).toBeNull();
+  // The same line asked again has a new seq and opens again.
+  await ask(4);
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Code", selected: true })).toBeTruthy());
+  expect(atlasStore.getState().mirror?.codeRequest?.seq).toBe(2);
+});
+
+test("a request made before the page loaded opens nothing (#528)", async () => {
+  const api = createApi(createMockBackend("inspector"));
+  held.api = api;
+  // The request is already in the snapshot the page starts from.
+  await api.subscribe(() => {});
+  await api.select(id(1));
+  await api.showCode(id(1), 2);
+  const snapshot = await api.subscribe(() => {});
+  expect(snapshot.codeRequest?.seq).toBe(1);
+  atlasStore.setState({ mirror: snapshot, connection: "live" });
+  render(<Inspector />);
+  await screen.findByText("Counter");
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  expect(screen.queryByRole("tab", { name: "Code", selected: true })).toBeNull();
+});
+
+test("an old request in the snapshot that arrives after mount opens nothing (#528)", async () => {
+  const api = createApi(createMockBackend("inspector"));
+  held.api = api;
+  await api.subscribe(() => {});
+  await api.select(id(1));
+  await api.showCode(id(1), 2);
+  const snapshot = await api.subscribe(() => {});
+  render(<Inspector />);
+  await act(async () => {
+    atlasStore.setState({ mirror: snapshot, connection: "live" });
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  await screen.findByText("Counter");
+  expect(screen.queryByRole("tab", { name: "Code", selected: true })).toBeNull();
 });

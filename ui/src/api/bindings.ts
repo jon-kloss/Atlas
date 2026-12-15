@@ -80,6 +80,15 @@ export const commands = {
 	 */
 	rebuildIndex: (options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("rebuild_index", undefined, options)),
 	/**
+	 * Uses a SCIP index file for the open repository, or forgets it with
+	 * `null` (#457). The path is remembered in the cache folder, never in the
+	 * repository, and the index is built again; `links.scip` then says how
+	 * many documents were used and how many were stale, or why the index was
+	 * refused. Fails with `refused` for a path that is not a readable file and
+	 * `noRepository` when none is open.
+	 */
+	useScipIndex: (path: string | null, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("use_scip_index", { path }, options)),
+	/**
 	 * Lights nothing any more (#348): the map blends back to the plain lens
 	 * and `highlightChanged` carries `None`. Lighting a set is the binary
 	 * command `set_highlight`.
@@ -150,6 +159,13 @@ export const commands = {
 	 */
 	confirmClose: (discard: boolean, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("confirm_close", { discard }, options)),
 	/**
+	 * Asks every webview's inspector to open the code panel on the file `node`
+	 * names at `line` (#528). A file's line is checked against the file on
+	 * disk here, on the blocking pool: past its end is `notFound`. Everything
+	 * else (an unknown node, line 0, no repository) the session answers.
+	 */
+	showCode: (node: NodeId, line: number, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("show_code", { node, line }, options)),
+	/**
 	 * Opens a file or symbol in the editor (#146, SDD 13.2): VS Code unless
 	 * `--editor` or `ATLAS_EDITOR` names another. A file opens at line 1, a
 	 * symbol at the first line of its span; `line` and `column` (1-based,
@@ -161,6 +177,13 @@ export const commands = {
 	 * waited on.
 	 */
 	openInEditor: (node: NodeId, line: number | null, column: number | null, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("open_in_editor", { node, line, column }, options)),
+	/**
+	 * What the user has seen of the open repository's first open: whether the
+	 * first view was applied and how far the tour got.
+	 */
+	getFirstOpen: (options?: InvokeOptions) => typedError<FirstOpen, ApiError>(__TAURI_INVOKE("get_first_open", undefined, options)),
+	/** Records what the user has seen of the open repository's first open. */
+	setFirstOpen: (seen: FirstOpen, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_first_open", { seen }, options)),
 	/**
 	 * Files and symbols by part of their name, best first: on every
 	 * keystroke. At most `limit` hits (50 at most); an empty query gives the
@@ -292,7 +315,9 @@ export type ApiEvent =
  */
 { type: "closeRequested"; closeRequest: number } | 
 /**  What is lit on the map changed (#348). */
-{ type: "highlightChanged"; highlight?: Highlight | null };
+{ type: "highlightChanged"; highlight?: Highlight | null } | 
+/**  Code was asked for at a line (#528); `codeRequest.seq` is new. */
+{ type: "codeRequested"; codeRequest?: CodeRequest | null };
 
 /**  A note about how much Atlas could read of a file (SDD 17.3, 21). */
 export type Badge = 
@@ -304,6 +329,66 @@ export type Badge =
 "veryLarge" | 
 /**  Listed but not parsed, for example over the size limit. */
 "notParsedTooLarge";
+
+/**  The briefing of the open repository. */
+export type Briefing = {
+	/**
+	 *  The rows of the short form, in order (those of what this is, parts
+	 *  and front door that have data).
+	 */
+	short: BriefingRowKind[],
+	/**  Every row, the short ones included, in order. */
+	rows: BriefingRow[],
+	purposes: BriefingPurpose[],
+	bigPicture: BriefingDoc[],
+	/**  The six stops, in order. */
+	tour: TourStop[],
+	/**  Data the index does not hold, as sentences, once each. */
+	missing: string[],
+};
+
+/**  A document or folder of the repository's own big picture. */
+export type BriefingDoc = {
+	kind: DocKind,
+	place: NodeRef,
+};
+
+/**  The purpose line of one unit (a district or a package). */
+export type BriefingPurpose = {
+	unit: NodeRef,
+	/**  The line. A quote from the manifest or a README when `quoted`. */
+	text: string,
+	quoted: boolean,
+};
+
+/**  Text quoted from a file of the repository, as written. */
+export type BriefingQuote = {
+	/**  The file it is quoted from. */
+	file: NodeRef,
+	/**  1-based first and last line, when known. */
+	lines?: [number, number] | null,
+	/**  The manifest field, for a description. */
+	field?: string | null,
+	/**  Repository text: insert as text, never as HTML. */
+	text: string,
+	/**  The text was cut short. */
+	cut: boolean,
+};
+
+/**  One briefing row: a quote, sentences, and the places it flies to. */
+export type BriefingRow = {
+	kind: BriefingRowKind,
+	quote?: BriefingQuote | null,
+	/**  Sentences, in order. */
+	lines: string[],
+	/**  The places the row names; each is a link that flies there. */
+	places: NodeRef[],
+	/**  What the row needed and did not have, as a sentence. */
+	missing?: string | null,
+};
+
+/**  The briefing rows the interface shows, in order. */
+export type BriefingRowKind = "whatThisIs" | "parts" | "frontDoor" | "landmarks" | "outsideWorld" | "whereTheActionIs" | "watchOut" | "bigPicture" | "boundaries";
 
 /**  Metadata of a `Bytes` frame. */
 export type BytesMeta = {
@@ -351,6 +436,22 @@ export type ChangedFiles = {
 };
 
 /**
+ *  A request to show a file's code at a line (#528), made by `show_code`.
+ *  The docked layout's search rail and inspector are separate webviews, so
+ *  the request lives in the shared session state.
+ */
+export type CodeRequest = {
+	/**  The node the request named: a file, or a symbol of `file`. */
+	node: NodeId,
+	/**  The file to open. */
+	file: NodeRef,
+	/**  The line to scroll to, counted from 1. */
+	line: number,
+	/**  Rises with every request, so the same line asked twice opens again. */
+	seq: number,
+};
+
+/**
  *  How sure Atlas is of an edge (SDD 6.2), lowest first. Mirrors
  *  `atlas_core::Confidence`.
  */
@@ -394,6 +495,9 @@ export type DistrictCount = {
 	district: NodeRef,
 	count: number,
 };
+
+/**  A kind of big-picture document. */
+export type DocKind = "architecture" | "contributing" | "decisions" | "docsFolder";
 
 /**
  *  The wanted widths of the docked layout's two columns, in CSS pixels
@@ -555,6 +659,22 @@ export type FileOverview = {
 	symbolsTotal: number,
 };
 
+/**
+ *  What the user has already seen of the first open of a repository, kept
+ *  per repository in the cache folder (never in the repository), so the
+ *  briefing's first view and the tour offer are shown once (decision 0039).
+ */
+export type FirstOpen = {
+	/**
+	 *  The repository has been shown once in its first view (the default
+	 *  view: Structure lens, the whole city at its opening level).
+	 */
+	firstViewDone: boolean,
+	tour: TourProgress,
+	/**  The stop the tour was left at (0-based), for "return to the tour". */
+	stop: number,
+};
+
 /**  What Atlas found when it looked for Git history. */
 export type GitState = 
 /**  Not a Git repository, or Git could not be read. */
@@ -570,6 +690,26 @@ export type Grain =
 "file" | 
 /**  Some edges used join symbols (read from the store). */
 "symbol";
+
+/**
+ *  A feature a stop hands the user to (decision 0039). The interface shows
+ *  only the hand-offs whose feature exists.
+ */
+export type Handoff = 
+/**  The whole map. */
+{ feature: "map" } | 
+/**  The code panel at a file. */
+{ feature: "code"; node: NodeRef } | 
+/**  The reading order from a focus point (SDD 11.3). */
+{ feature: "readingOrder"; from: NodeRef } | 
+/**  Blast radius of a file. */
+{ feature: "blastRadius"; node: NodeRef } | 
+/**  The search box, with a query when there is one. */
+{ feature: "search"; query?: string | null } | 
+/**  The timeline. */
+{ feature: "timeline" } | 
+/**  Learning mode (SDD 11.7). */
+{ feature: "learningMode" };
 
 /**
  *  What is lit on the map (#348): the legend's first line, "Search:
@@ -828,6 +968,11 @@ export type Links = {
 	nodes: NodeId[],
 	/**  The change touched more files than `nodes` lists: refresh anyway. */
 	more: boolean,
+	/**
+	 *  The SCIP index the connections come from where it covers a file
+	 *  (#457); `None` when none is given.
+	 */
+	scip?: ScipStatus | null,
 };
 
 /**  Metadata of a `links` frame. */
@@ -1153,6 +1298,11 @@ export type RepoInfo = {
 	/**  The checked-out branch; `None` for a detached head or no Git. */
 	branch?: string | null,
 	/**
+	 *  The short commit id (seven hex digits) when `HEAD` is detached, where
+	 *  the branch would go; `None` on a branch or with no Git (#587).
+	 */
+	detachedAt?: string | null,
+	/**
 	 *  How the page names where the repository is, as the user opened it.
 	 *  Never written to logs or reports (it can hold the user's home).
 	 */
@@ -1198,6 +1348,49 @@ export type SaveOutcome =
 { type: "conflict"; diskHash?: string | null } | 
 /**  The file may not be saved; nothing was written. */
 { type: "refused"; reason: ReadOnlyReason };
+
+/**  Where the SCIP index of the open repository stands (#457). */
+export type ScipPhase = 
+/**  Being read and checked against the files. */
+"reading" | 
+/**  Its connections are being written. */
+"importing" | 
+/**  The files it covers have its connections. */
+"used" | 
+/**  Not used: `reason` says why. */
+"refused" | 
+/**
+ *  A change to a manifest or to many files replaced every connection
+ *  it gave with the resolver's; it is read again at the next open.
+ */
+"dropped";
+
+/**
+ *  A SCIP index file given for the open repository (#457): documents used
+ *  give `Exact` connections, the others keep those found by static
+ *  analysis.
+ */
+export type ScipStatus = {
+	phase: ScipPhase,
+	/**  The index file's name, without its folder. */
+	file: string,
+	/**  Documents in the index. */
+	documents: number,
+	/**  Documents whose connections are used. */
+	used: number,
+	/**
+	 *  Documents skipped because their file changed since the index was
+	 *  made.
+	 */
+	stale: number,
+	/**  Why the index is not used. */
+	reason?: string | null,
+	/**
+	 *  Files changed since the index was read: their connections are the
+	 *  resolver's again.
+	 */
+	replaced: number,
+};
 
 /**
  *  The state the interface mirrors (SDD 18.8: Rust is the source of truth).
@@ -1279,6 +1472,12 @@ export type Snapshot = {
 	 *  and everything else dims. `None` when nothing is.
 	 */
 	highlight?: Highlight | null,
+	/**
+	 *  The last request to show code at a line (#528): every webview's
+	 *  inspector opens the code panel on `file` and scrolls to `line` when
+	 *  `seq` moves. `None` until the first request.
+	 */
+	codeRequest?: CodeRequest | null,
 };
 
 /**  Metadata of a `Spans` frame. */
@@ -1293,6 +1492,9 @@ export type SpansMeta = {
 	/**  Names of the classes, indexed by a row's `class` byte. */
 	classNames: string[],
 };
+
+/**  The six stops of the first tour (decision 0040). */
+export type StopKind = "city" | "frontDoor" | "onePathThrough" | "heart" | "outsideWorld" | "whereNext";
 
 /**  How strongly a file matches a topic (decision 0038). */
 export type Strength = "strong" | "likely" | "mentioned";
@@ -1383,9 +1585,11 @@ export type TextHit = {
 	/**  Up to [`MAX_TEXT_LINES`] matching lines. */
 	lines: HitLine[],
 	/**
-	 *  How many lines of the hit match in all, those in `lines` included
-	 *  (a count, not the lines). More than `lines.len()` when some are not
-	 *  shown.
+	 *  How many distinct lines match in this hit, those in `lines` included
+	 *  (a count, not the lines): for a symbol hit the lines inside the
+	 *  symbol's own range (without the symbols nested in it), for a file hit
+	 *  the lines of the file outside its symbols. More than `lines.len()`
+	 *  when some are not shown.
 	 */
 	matchingLines: number,
 };
@@ -1451,6 +1655,24 @@ export type TopicReason = {
 	line?: HitLine | null,
 	/**  Places in the file that gave the same reason; at least 1. */
 	count: number,
+};
+
+/**  How far the user got with the first tour of a repository. */
+export type TourProgress = "notStarted" | 
+/**  Started and left before the last stop; it can be taken up again. */
+"paused" | "done" | "skipped";
+
+/**  One tour stop. The camera target is nodes, not coordinates. */
+export type TourStop = {
+	kind: StopKind,
+	/**  What the camera frames; empty means the whole city. */
+	camera: NodeRef[],
+	/**  The nodes lit at this stop (at most 12). */
+	focus: NodeRef[],
+	lines: string[],
+	handoffs: Handoff[],
+	/**  What the stop needed and did not have, as a sentence. */
+	missing?: string | null,
 };
 
 /**  A district (a unit: app, package or crate). */

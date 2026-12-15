@@ -4,6 +4,7 @@
 
 import { api } from "../../api/client";
 import { useRepo } from "../../state/selectors";
+import { identityBar } from "../../strings/identity";
 import { middleEllipsis } from "./crumbs";
 
 const MAX_NAME = 24;
@@ -17,6 +18,7 @@ export function RepoBadge() {
   const repo = useRepo();
   if (repo == null) return null;
   const branch = repo.branch ?? null;
+  const detachedAt = repo.detachedAt ?? null;
   return (
     <div className="identity-repo">
       <button
@@ -32,6 +34,16 @@ export function RepoBadge() {
         <span className="identity-branch" title={`Branch ${branch}`} aria-label={`Branch ${branch}`}>
           <span aria-hidden="true">⎇ </span>
           <bdi>{middleEllipsis(branch, MAX_BRANCH)}</bdi>
+        </span>
+      )}
+      {(branch === null || branch === "") && detachedAt !== null && detachedAt !== "" && (
+        <span
+          className="identity-branch"
+          title={identityBar.detached(detachedAt)}
+          aria-label={identityBar.detached(detachedAt)}
+        >
+          <span aria-hidden="true">⎇ </span>
+          <bdi>{identityBar.detached(detachedAt)}</bdi>
         </span>
       )}
     </div>

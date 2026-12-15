@@ -14,6 +14,7 @@ import type {
   Location,
   NodeRef,
   RecentEntry,
+  ScipStatus,
   Snapshot,
   ZoomLevel,
 } from "../bindings.ts";
@@ -36,7 +37,9 @@ import { mockOverview, mockSymbols } from "./overview.ts";
 import { createMockFiles, type MockFiles } from "./files.ts";
 import { mockRects } from "./minimap.ts";
 import { createMockLinks } from "./links.ts";
+import { alignClassCounts, countsFromTools } from "./lensCounts.ts";
 import { mockLight, mockMarks } from "./highlight.ts";
+import { createMockBriefing } from "./briefing.ts";
 import { createMockSearch, searchSymbolOf } from "./search.ts";
 import { createMockExport } from "./export.ts";
 
@@ -172,8 +175,11 @@ export function createMockBackend(
     (event) => publish(event),
   );
 
+  const links = createMockLinks(() => scenario.nodes, () => current().repo != null, () => scenario.manyImports === true);
+
   return {
-    ...createMockLinks(() => scenario.nodes, () => current().repo != null, () => scenario.manyImports === true),
+    ...links,
+    ...createMockBriefing(() => scenario.briefing, scenario.firstOpen, () => current().repo != null),
     async getMinimap() {
       requireRepo();
       return mockRects(units, current().layoutGeneration);
@@ -288,6 +294,22 @@ export function createMockBackend(
       const list = unsaved ? [...now, node].sort() : now.filter((n) => n !== node);
       publish({ type: "unsavedChanged", unsaved: list });
     },
+    async showCode(node, line) {
+      // As Rust: a file, or a symbol's file; a line from 1 to the file's end.
+      requireRepo();
+      if (!Number.isInteger(line) || line < 1) throw refused("lines count from 1");
+      const sym = searchSymbolOf(scenario.nodes, node);
+      const file = sym ? sym.file : scenario.nodes.find((n) => n.id === node && n.kind === "file");
+      if (!file) throw new ApiFailure({ code: "notFound", message: `mock: no file or symbol ${node}` });
+      if (!sym) {
+        const meta = await files.statFile(node);
+        if (line > Math.max(meta.lines, 1)) {
+          throw new ApiFailure({ code: "notFound", message: "mock: the line is past the end of the file" });
+        }
+      }
+      const seq = (current().codeRequest?.seq ?? 0) + 1;
+      publish({ type: "codeRequested", codeRequest: { node, file, line, seq } });
+    },
     async confirmClose(discard) {
       if (!closePending) throw refused("no close of the window is waiting");
       if (!discard && current().unsaved.length > 0) throw refused("files still have unsaved edits");
@@ -349,8 +371,19 @@ export function createMockBackend(
       // The last good city stays on the map while it updates or fails, so
       // the legend keeps its values (#489).
       const phase = current().index.phase;
-      const ready = current().repo != null && (phase === "ready" || phase === "updating" || phase === "error");
-      return structuredClone(mockLenses(ready ? (scenario.lensUnits ?? SMALL_UNITS) : null));
+      const shown = current().repo != null && (phase === "ready" || phase === "updating" || phase === "error");
+      const ready = current().repo != null && phase === "ready";
+      const lenses = structuredClone(mockLenses(shown ? (scenario.lensUnits ?? SMALL_UNITS) : null));
+      if (ready && scenario.manyImports === true) {
+        // links-many: the class counts come from the tools' answers and the
+        // file count the status shows (#587). The other scenarios keep their
+        // made-up counts (#542 and #564 own those).
+        const files = current().index.done;
+        if (files > 0) {
+          alignClassCounts(lenses, countsFromTools(files, await links.listCycles(false, false), await links.listUnused(true)));
+        }
+      }
+      return lenses;
     },
     async setMode(mode) {
       await change("mode", mode, { type: "modeChanged", mode });
@@ -422,6 +455,33 @@ export function createMockBackend(
       const files = current().index.done;
       publish({ type: "indexChanged", index: { ...INDEXING } });
       publish({ type: "indexChanged", index: { ...INDEXING, phase: "ready", stage: null, done: files } });
+    },
+    // A SCIP index (#457): a path ending in `.scip` is used (8 of 10
+    // documents, 2 stale), any other is refused; `null` forgets it.
+    async useScipIndex(path) {
+      if (current().repo == null) {
+        throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
+      }
+      if (path != null && path.trim() === "") {
+        throw new ApiFailure({ code: "refused", message: "mock: cannot read the SCIP index" });
+      }
+      const links = current().links;
+      const file = path?.split(/[\\/]/).pop() ?? "";
+      const scip: ScipStatus | null =
+        path == null
+          ? null
+          : file.endsWith(".scip")
+            ? { phase: "used", file, documents: 10, used: 8, stale: 2, reason: null, replaced: 0 }
+            : {
+                phase: "refused",
+                file,
+                documents: 0,
+                used: 0,
+                stale: 0,
+                reason: "the SCIP index is refused: it was made for another repository",
+                replaced: 0,
+              };
+      publish({ type: "linksChanged", links: { ...links, generation: links.generation + 1, scip } });
     },
     // Navigation (#129): no flight; the fake location and camera move at
     // once, and the history works like Rust's.

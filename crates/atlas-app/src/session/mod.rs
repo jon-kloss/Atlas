@@ -379,6 +379,8 @@ impl Session {
         files: Option<(Vec<atlas_api::NodeId>, bool)>,
     ) -> bool {
         let now = &self.state.snapshot().links;
+        // The repository thread wrote it before it sent the connections.
+        let scip = crate::repo::scip::status();
         let links = match files {
             Some((nodes, more)) => atlas_api::Links {
                 phase,
@@ -386,10 +388,12 @@ impl Session {
                 generation: now.generation.wrapping_add(1),
                 nodes,
                 more,
+                scip,
             },
             None => atlas_api::Links {
                 phase,
                 measures_current,
+                scip,
                 ..now.clone()
             },
         };
@@ -675,6 +679,25 @@ impl Session {
                 }
                 let list = close::with_unsaved(&self.state.snapshot().unsaved, node, unsaved)?;
                 self.state.set_unsaved(list)
+            }
+            SessionCommand::ShowCode { node, line } => {
+                if line == 0 {
+                    return Err(ApiError::new(ErrorCode::Refused, "lines count from 1"));
+                }
+                let found = self.lookup.node(&node)?;
+                let file = match found.kind {
+                    atlas_api::NodeKind::File => found,
+                    atlas_api::NodeKind::Symbol => {
+                        let id = self.lookup.file_of(&node)?.ok_or_else(|| {
+                            ApiError::new(ErrorCode::NotFound, "the symbol has no file")
+                        })?;
+                        self.lookup.node(&NodeId::from(id))?
+                    }
+                    _ => {
+                        return Err(ApiError::new(ErrorCode::NotFound, "not a file or a symbol"));
+                    }
+                };
+                Some(self.state.request_code(node, file, line))
             }
             SessionCommand::ConfirmClose { discard } => {
                 self.close

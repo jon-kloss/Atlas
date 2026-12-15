@@ -76,6 +76,7 @@ pub fn dump_graph(store: &Store, out: &mut dyn Write) -> Result<()> {
             || k == meta_key::ORPHANS
             || k == crate::measure::LINKS_VERSION
             || k == crate::measure::MEASURED_FOR
+            || k == crate::measure::MEASURE_RULES_KEY
             || (k == crate::measure::LANDMARKS && v.is_empty())
         {
             continue;

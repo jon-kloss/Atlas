@@ -48,6 +48,9 @@ fn main() {
                     .next()
                     .and_then(|v| v.to_str().and_then(|v| v.parse().ok()))
                     .unwrap_or_else(|| fail("--times needs a whole number"));
+                if times == 0 {
+                    fail("--times must be at least 1");
+                }
             }
             Some("--links") => links = true,
             Some("--report") => {
@@ -112,7 +115,7 @@ fn main() {
                 RepoUpdate::Links(l) => {
                     let ms = started.elapsed().as_secs_f64() * 1e3;
                     if l.phase == atlas_api::LinksPhase::Off {
-                        if !links || started_live || started.elapsed() > OFF_GRACE {
+                        if links && (started_live || started.elapsed() > OFF_GRACE) {
                             fail("the connections are off");
                         }
                     } else {
