@@ -453,6 +453,7 @@ fn end(idx: &Index, g: &Graph, map: &HashMap<Vec<u8>, Ix>, given: &str) -> Resul
         .symbols_of(g.id(file))
         .map_err(|e| Fail::failed(e.to_string()))?;
     let mut same: Vec<NodeRow> = syms.into_iter().filter(|s| s.name == name).collect();
+    same.sort_by_key(|s| (s.start_line, s.id.as_i64()));
     if same.is_empty() {
         return Err(Fail::usage(format!(
             "{}: no symbol named {} in the file",
@@ -501,7 +502,11 @@ fn paths(idx: &Index, from: &str, to: &str, max: usize, possible: bool) -> Resul
         let same = match (&a.symbol, &b.symbol) {
             (None, None) => true,
             (Some(x), Some(y)) => x.id == y.id,
-            _ => false,
+            _ => {
+                return Err(Fail::usage(
+                    "both ends are in one file: name a symbol on both ends or on neither",
+                ));
+            }
         };
         if same {
             return Err(Fail::usage("both ends are the same node"));

@@ -197,6 +197,8 @@ fn path_takes_symbols_like_the_app() {
     let same = q(&e, "path", &["src/c.rs#gamma", "src/c.rs#orphan"]);
     assert_eq!(same["grain"], "symbol");
     assert_eq!(same["direction"], "none");
+    let m = path_fails(&e, &["src/c.rs", "src/c.rs#gamma"]);
+    assert!(m.contains("name a symbol on both ends"), "{m}");
     let m = path_fails(&e, &["src/a.rs#nope", "src/c.rs"]);
     assert!(m.contains("no symbol named nope"), "{m}");
 }
