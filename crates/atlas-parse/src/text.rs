@@ -12,6 +12,7 @@
 
 use std::collections::HashSet;
 use std::hash::{BuildHasher, Hasher};
+use std::time::Instant;
 
 use atlas_core::Lang;
 use atlas_core::text::{token_words_with, tokens};
@@ -183,14 +184,16 @@ impl Builder {
 
 /// The words of a parsed file, by symbol. `symbols` are the file's symbols
 /// in source order, outer before inner (as [`crate::extract_file`] returns
-/// them); only their byte ranges are read.
+/// them); only their byte ranges are read. `None` when the walk runs past
+/// `deadline` (#553).
 pub(crate) fn extract(
     tree: &Tree,
     bytes: &[u8],
     symbols: &[Symbol],
     kinds: &TextKinds,
     comment_ids: &[u16],
-) -> FileText {
+    deadline: Instant,
+) -> Option<FileText> {
     let mut b = Builder {
         rows: (0..=symbols.len()).map(|_| None).collect(),
         seen: HashSet::new(),
@@ -240,7 +243,12 @@ pub(crate) fn extract(
     };
 
     let mut cur = tree.root_node().walk();
+    let mut steps = 0u32;
     'walk: loop {
+        steps = steps.wrapping_add(1);
+        if steps.is_multiple_of(DEADLINE_STRIDE) && Instant::now() >= deadline {
+            return None;
+        }
         let n = cur.node();
         let id = n.kind_id();
         let leaf = if comment_ids.contains(&id) && !n.is_error() {
@@ -296,12 +304,15 @@ pub(crate) fn extract(
             string,
         });
     }
-    FileText {
+    Some(FileText {
         rows,
         long_tokens: b.long_tokens,
         cut_words: b.cut_words,
-    }
+    })
 }
+
+/// How many nodes [`extract`] visits between two looks at the clock.
+const DEADLINE_STRIDE: u32 = 4_096;
 
 /// A Python string whose statement is the string alone: a docstring, or a
 /// string used as a comment.
@@ -318,7 +329,7 @@ fn is_doc_string(content: Node<'_>, kinds: &TextKinds) -> bool {
 /// The words of a file whose symbols are already known, from a parse cache
 /// hit: parses `bytes` again (the cache keeps no tree) and walks it. Empty
 /// when the file has no grammar, is too deeply nested, or the parse runs
-/// past [`ThreadCtx::timeout`].
+/// past [`ThreadCtx::timeout`] or the walk does.
 pub fn extract_text(
     ctx: &mut ThreadCtx<'_>,
     lang: Lang,
@@ -326,11 +337,19 @@ pub fn extract_text(
     symbols: &[Symbol],
 ) -> FileText {
     let mut out = ParseOutput::default();
-    let Some((tree, _)) = ctx.parse_tree(lang, bytes, &mut out) else {
+    let Some((tree, deadline)) = ctx.parse_tree(lang, bytes, &mut out) else {
         return FileText::default();
     };
     let Some(s) = ctx.queries.get(lang) else {
         return FileText::default();
     };
-    extract(&tree, bytes, symbols, &s.text_kinds, &s.comment_ids)
+    extract(
+        &tree,
+        bytes,
+        symbols,
+        &s.text_kinds,
+        &s.comment_ids,
+        deadline,
+    )
+    .unwrap_or_default()
 }

@@ -168,6 +168,16 @@ export function toggleTool(tool: ToolId, store: AtlasStore = atlasStore): void {
   }));
 }
 
+/** Closes the open tool's panel and puts the focus back on its rail button (#549). */
+export function closeTool(store: AtlasStore = atlasStore): void {
+  const open = store.getState().local.openTool;
+  if (open == null) return;
+  store.setState((s) => ({ local: { ...s.local, openTool: null } }));
+  if (typeof document !== "undefined") {
+    document.querySelector<HTMLElement>(`.rail-tool[data-tool="${open}"]`)?.focus();
+  }
+}
+
 /** Opens or closes the search box's list (#466). */
 export function setSearchOpen(open: boolean, store: AtlasStore = atlasStore): void {
   if (store.getState().local.searchOpen === open) return;
