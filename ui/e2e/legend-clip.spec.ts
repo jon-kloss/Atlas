@@ -26,12 +26,12 @@ async function reach(page: Page, card: string, last: string) {
       const host = el as HTMLElement;
       const tail = host.querySelector<HTMLElement>(lastSel)!;
       const overflows = host.scrollHeight > host.clientHeight;
-      tail.scrollIntoView({ block: "end" });
+      host.scrollTop = host.scrollHeight;
       const box = tail.getBoundingClientRect();
       const hb = host.getBoundingClientRect();
       return {
         overflows,
-        gutter: host.offsetWidth - host.clientWidth,
+        gutter: host.offsetWidth - host.clientWidth - parseFloat(getComputedStyle(host).borderLeftWidth) - parseFloat(getComputedStyle(host).borderRightWidth),
         reachable: box.bottom <= hb.bottom + 0.5 && box.top >= hb.top - 0.5,
       };
     },
@@ -63,6 +63,7 @@ for (const size of sizes) {
     await page.evaluate(`(async () => { await import("/e2eApi.js"); await window.__atlasApi.select("0000000000000001"); })()`);
     await panel.getByRole("checkbox", { name: "Include Possible connections" }).check();
     await expect(panel.getByTestId("blast-answer")).toBeVisible();
+    await expect(panel.locator("[data-testid='blast-answer'] > :last-child")).toBeVisible();
     const m = await reach(page, '[data-region="tool-panel"]', "[data-testid='blast-answer'] > :last-child");
     expect(m.reachable, "the last row of the answer can be brought into view").toBe(true);
     if (m.overflows) expect(m.gutter, "a scrollbar the person can see").toBeGreaterThanOrEqual(8);
@@ -78,20 +79,22 @@ for (const theme of themes) {
     const corner = page.locator('[data-region="map-corner"]');
     await expect(page.getByTestId("legend-highlight")).toContainText("Lit: 12 files");
     expect(await corner.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
-    const strip = async (edge: "top" | "bottom") => {
-      const b = (await corner.boundingBox())!;
-      // The padding column: no text or swatches, so only the cue can differ.
-      const clip = { x: b.x + 2, y: edge === "top" ? b.y + 1 : b.y + b.height - 9, width: 8, height: 8 };
-      return (await page.screenshot({ clip })).toString("base64");
-    };
+    // The cue is a background image: none while nothing lies beyond the edge.
+    const layers = () => corner.evaluate((el) => ({
+      image: getComputedStyle(el).backgroundImage,
+      above: (el as HTMLElement).dataset.moreAbove,
+      below: (el as HTMLElement).dataset.moreBelow,
+    }));
     await corner.evaluate((el) => (el.scrollTop = 0));
-    const topAtRest = await strip("top");
-    const bottomAtRest = await strip("bottom");
+    await expect.poll(async () => (await layers()).below).toBe("true");
+    let l = await layers();
+    expect(l.above).toBe("false");
+    expect(l.image).toContain("radial-gradient");
     await corner.evaluate((el) => (el.scrollTop = el.scrollHeight));
-    const topScrolled = await strip("top");
-    const bottomScrolled = await strip("bottom");
-    expect(bottomAtRest, "shadow on the bottom while there is more below").not.toBe(bottomScrolled);
-    expect(topAtRest, "shadow on the top once scrolled").not.toBe(topScrolled);
+    await expect.poll(async () => (await layers()).above).toBe("true");
+    l = await layers();
+    expect(l.below).toBe("false");
+    expect(l.image).toContain("radial-gradient");
     await page.screenshot({ path: info.outputPath(`cue-${theme}.png`) });
   });
 }

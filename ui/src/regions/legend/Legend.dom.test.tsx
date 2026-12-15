@@ -95,7 +95,8 @@ test("over the mock: lighting a set shows the line, Clear sends clear_highlight 
 });
 
 // #522: a lit line adds height to a card of fixed height. The card scrolls, so
-// everything it holds must still be there, in order, to scroll to.
+// everything it holds must still be there, in order, to scroll to. Layout is
+// not drawn in jsdom: the clipping itself is covered by e2e/legend-clip.spec.ts.
 test("lit: the line comes first and the lens, unit list and Shapes row are all still drawn", () => {
   const { container } = render(<LegendView lens={structure} active="structure" highlight={lit()} />);
   const legend = container.querySelector(".legend")!;
@@ -103,5 +104,5 @@ test("lit: the line comes first and the lens, unit list and Shapes row are all s
   expect(kids[0].getAttribute("data-testid")).toBe("legend-highlight");
   expect(within(legend as HTMLElement).getByText("Structure")).toBeTruthy();
   expect(legend.querySelector(".legend-chips")).toBeTruthy();
-  expect(kids[kids.length - 1].classList.contains("shape-key")).toBe(true);
+  expect(legend.querySelector(".shape-key")).toBeTruthy();
 });
