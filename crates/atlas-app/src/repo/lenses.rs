@@ -54,7 +54,7 @@ fn custom_note(id: atlas_api::LensId) -> Option<String> {
 
 /// The Custom lens's note once a file is loaded: how many of its paths
 /// are not files of this repository (#561).
-fn custom_loaded_note(
+pub fn custom_loaded_note(
     graph: &Graph,
     input: &OwnedSceneInput,
     custom: &CustomValues,
@@ -113,6 +113,7 @@ pub fn lens_infos(
     graph: &Graph,
     input: &OwnedSceneInput,
     custom: Option<&CustomValues>,
+    custom_note: Option<&str>,
 ) -> Vec<LensInfo> {
     let ramps = theme_ramps(atlas_api::Theme::Night);
     LENSES
@@ -154,8 +155,8 @@ pub fn lens_infos(
                 },
             };
             let mut info = info(id, scale);
-            if let (atlas_api::LensId::Custom, Some(c)) = (id, custom) {
-                info.note = custom_loaded_note(graph, input, c);
+            if let (atlas_api::LensId::Custom, Some(_), Some(n)) = (id, custom, custom_note) {
+                info.note = Some(n.to_owned());
             }
             info
         })

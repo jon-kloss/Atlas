@@ -206,6 +206,9 @@ struct State {
     search: super::search::SearchFeed,
     /// The Custom lens's values, from the user's file (#561).
     custom: Option<Arc<atlas_scene::CustomValues>>,
+    /// The Custom lens's note, counted once when the file is loaded (the
+    /// count walks every path, too much for each live update).
+    custom_note: Option<String>,
 }
 
 impl Driver {
@@ -213,6 +216,7 @@ impl Driver {
         let name = super::repo_name(&self.root);
         let mut s = State {
             custom: None,
+            custom_note: None,
             repo_dir: PathBuf::new(),
             name,
             index: None,
@@ -739,11 +743,20 @@ impl State {
     /// The Custom lens's values arrived: show them when the lens is on, and
     /// describe the lens again (its legend range and its note).
     fn set_custom_lens(&mut self, values: Arc<atlas_scene::CustomValues>) {
+        self.custom_note = self
+            .shown
+            .as_ref()
+            .and_then(|s| super::lenses::custom_loaded_note(&s.graph, &s.input, &values));
         self.custom = Some(values);
         let Some(s) = &self.shown else {
             return;
         };
-        let infos = super::lenses::lens_infos(&s.graph, &s.input, self.custom.as_deref());
+        let infos = super::lenses::lens_infos(
+            &s.graph,
+            &s.input,
+            self.custom.as_deref(),
+            self.custom_note.as_deref(),
+        );
         if self.d.lens == atlas_api::LensId::Custom {
             let values = self.lens_values(&s.graph, &s.input, scene_lens(self.d.lens));
             self.scene(SceneMsg::Lens(values));
@@ -945,6 +958,7 @@ impl State {
             &graph,
             &input,
             self.custom.as_deref(),
+            self.custom_note.as_deref(),
         )));
         let first_plots =
             first_plots.unwrap_or_else(|| self.d.opened.elapsed().as_secs_f64() * 1e3);
@@ -1525,7 +1539,12 @@ impl State {
             .def()
             .uses_connections
             .then(|| lens_values_with(&graph, &s.input, lens, self.custom.as_deref()));
-        let infos = super::lenses::lens_infos(&graph, &s.input, self.custom.as_deref());
+        let infos = super::lenses::lens_infos(
+            &graph,
+            &s.input,
+            self.custom.as_deref(),
+            self.custom_note.as_deref(),
+        );
         if let Some(v) = values {
             self.scene(SceneMsg::Lens(v));
         }
@@ -1604,6 +1623,7 @@ impl State {
             &graph,
             &input,
             self.custom.as_deref(),
+            self.custom_note.as_deref(),
         )));
         let parse_problems = input
             .graph_ix

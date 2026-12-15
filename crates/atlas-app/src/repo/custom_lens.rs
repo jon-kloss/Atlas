@@ -158,7 +158,7 @@ fn number(text: &str, what: &str) -> Result<f64, String> {
         return Err(format!("the {what} is empty"));
     }
     match t.parse::<f64>() {
-        Ok(v) if v.is_finite() => Ok(v),
+        Ok(v) if v.is_finite() && v.abs() <= f64::from(f32::MAX) => Ok(v),
         _ => Err(format!(
             "the {what} \"{}\" is not a number (only numbers are supported)",
             shorten(t)
@@ -185,6 +185,11 @@ fn add(
     let at = |m: String| format!("{place}: {m}");
     let clean = clean_path(path).map_err(|m| at(m.to_owned()))?;
     let value = number(value, "value").map_err(&at)?;
+    if value < 0.0 {
+        return Err(at(format!(
+            "the value {value} is below 0 (the lens shows values of 0 or more)"
+        )));
+    }
     let height = match height {
         Some(h) if !h.trim().is_empty() => {
             let h = number(h, "height").map_err(&at)?;
@@ -241,12 +246,18 @@ fn records(text: &str) -> Result<Vec<(usize, Vec<String>)>, String> {
             }
             '"' => return Err(format!("line {line}: a quote in the middle of a value")),
             ',' => {
+                if fields.len() >= 3 {
+                    return Err(format!("line {start}: more than 3 columns"));
+                }
                 fields.push(std::mem::take(&mut field));
                 after_quote = false;
                 any = true;
             }
             '\r' if chars.peek() == Some(&'\n') => {}
             '\n' => {
+                if !any && field.trim().is_empty() {
+                    field.clear();
+                }
                 if any || !field.is_empty() {
                     fields.push(std::mem::take(&mut field));
                     out.push((start, std::mem::take(&mut fields)));
@@ -381,11 +392,10 @@ mod tests {
 
     #[test]
     fn csv_with_and_without_height() {
-        let p = ok("path,value\nsrc/a.rs,3\nsrc/b.rs,-1.5\n");
+        let p = ok("path,value\nsrc/a.rs,3\nsrc/b.rs,1.5\n");
         assert!(!p.has_height);
         assert_eq!(p.values.get(b"src/a.rs").unwrap().height, 3.0);
-        assert_eq!(p.values.get(b"src/b.rs").unwrap().value, -1.5);
-        assert_eq!(p.values.get(b"src/b.rs").unwrap().height, 0.0);
+        assert_eq!(p.values.get(b"src/b.rs").unwrap().value, 1.5);
         let p = ok("\u{FEFF}Path, Value ,HEIGHT\r\nsrc\\a.rs,3,10\r\n\r\n./b.rs,4,\r\n");
         assert!(p.has_height);
         assert_eq!(p.values.get(b"src/a.rs").unwrap().height, 10.0);
@@ -423,6 +433,10 @@ mod tests {
         assert!(err("path,value\na.rs,NaN").contains("not a number"));
         assert!(err("path,value\na.rs,inf").contains("not a number"));
         assert!(err("path,value\na.rs,1e999").contains("not a number"));
+        assert!(err("path,value\na.rs,1e39").contains("not a number"));
+        assert!(err("path,value\na.rs,-1").contains("below 0"));
+        assert!(err(&format!("path,value\n{}", ",".repeat(5000))).contains("more than 3 columns"));
+        assert_eq!(ok("path,value\na.rs,1\n  \n").values.len(), 1);
         assert!(err("path,value,height\na.rs,1,-2").contains("below 0"));
         assert!(
             err("path,value\na.rs,1\na.rs,2").starts_with("line 3: the path a.rs is listed twice")
