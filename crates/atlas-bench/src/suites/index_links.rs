@@ -119,15 +119,18 @@ fn index_file_bytes(index: &Path) -> u64 {
 }
 
 /// Bytes of the parse cache's pages, from SQLite's `dbstat`.
-fn parse_cache_bytes(store: &Store) -> u64 {
-    store
+fn parse_cache_bytes(store: &Store) -> Result<u64> {
+    // The table and its indexes (an automatic index counts too).
+    let b: i64 = store
         .raw_connection()
         .query_row(
-            "SELECT coalesce(sum(pgsize), 0) FROM dbstat WHERE name = 'parse_cache'",
+            "SELECT coalesce(sum(pgsize), 0) FROM dbstat WHERE name = 'parse_cache' \
+             OR name IN (SELECT name FROM sqlite_master WHERE tbl_name = 'parse_cache')",
             [],
-            |r| r.get::<_, i64>(0),
+            |r| r.get(0),
         )
-        .map_or(0, |b| b.max(0) as u64)
+        .context("cannot read the parse cache size (dbstat)")?;
+    Ok(b.max(0) as u64)
 }
 
 /// Runs the pipeline once in a fresh temporary cache folder.
@@ -196,7 +199,7 @@ pub fn measure(repo: &Path, threads: usize) -> Result<Run> {
         links_s: total_s - index_s,
         total_s,
         index_bytes: index_file_bytes(&path),
-        parse_cache_bytes: parse_cache_bytes(&store),
+        parse_cache_bytes: parse_cache_bytes(&store)?,
         peak_rss_bytes: peak,
         peak_method: method,
     })

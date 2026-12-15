@@ -858,13 +858,16 @@ fn index_rows(inputs: &Inputs, g: &mut Gate) {
             Some(m) => {
                 fill(&mut r, l, m);
                 let files = pnum(&l.report, "files").unwrap_or(0);
+                if !r.detail.is_empty() {
+                    r.detail.push_str("; ");
+                }
                 let _ = write!(
                     r.detail,
                     "{}, {files} files (the SDD says 10,000)",
                     pstr(&l.report.params, "repo").unwrap_or("?")
                 );
                 if files < COLD_MIN_FILES {
-                    r.status = Status::NotValid;
+                    r.status = worst(r.status, Status::NotValid);
                     let _ = write!(
                         r.detail,
                         "; under {COLD_MIN_FILES} files, too small to stand for the row"
@@ -881,12 +884,6 @@ fn index_rows(inputs: &Inputs, g: &mut Gate) {
                     r.detail.push_str("; peak memory not measured");
                 }
                 r.detail.push_str(&head_text(&l.report));
-                let others: Vec<String> = per_repo
-                    .iter()
-                    .filter(|o| !std::ptr::eq(**o, l))
-                    .map(|o| format!("`{}`", o.file))
-                    .collect();
-                r.superseded = others;
             }
         },
     }
@@ -922,6 +919,9 @@ fn index_rows(inputs: &Inputs, g: &mut Gate) {
                     .map_or_else(String::new, |s| {
                         format!(", {}", fmt_value(s.value, &s.unit))
                     });
+                if !r.detail.is_empty() {
+                    r.detail.push_str("; ");
+                }
                 let _ = write!(
                     r.detail,
                     "{}{share} of source; parse cache {} apart",
@@ -929,6 +929,22 @@ fn index_rows(inputs: &Inputs, g: &mut Gate) {
                     meas(&l.report, "parse_cache_bytes")
                         .map_or_else(|| "?".into(), |p| fmt_value(p.value, &p.unit))
                 );
+                // The repositories under 100 MB keep their ceiling.
+                for o in &per_repo {
+                    if pstr(&o.report.params, "size_rule") == Some("share_15pct") {
+                        continue;
+                    }
+                    let v = size_of(o).map_or(Status::NotValid, |m| verdict_status(m.verdict));
+                    if matches!(v, Status::Fail | Status::NotValid | Status::Inconclusive) {
+                        let _ = write!(
+                            r.detail,
+                            "; {} is over the ceiling or has no verdict (`{}`)",
+                            pstr(&o.report.params, "repo").unwrap_or("?"),
+                            o.file
+                        );
+                    }
+                    r.status = worst(r.status, v);
+                }
             }
         }
     } else if per_repo.is_empty() {
@@ -983,7 +999,13 @@ fn index_rows(inputs: &Inputs, g: &mut Gate) {
 
 fn open_row(inputs: &Inputs, g: &mut Gate) {
     let mac = split_mac(inputs, "open", g);
-    let (top, old) = newest(mac);
+    // A links-on report is the row; a later links-off run must not hide it.
+    let links_on: Vec<&Loaded> = mac
+        .iter()
+        .copied()
+        .filter(|l| l.report.params.get("links").and_then(Value::as_bool) == Some(true))
+        .collect();
+    let (top, old) = newest(if links_on.is_empty() { mac } else { links_on });
     let mut r = row(
         G_TIME,
         "Warm start",
@@ -1004,7 +1026,7 @@ fn open_row(inputs: &Inputs, g: &mut Gate) {
                 r.superseded = old;
                 let parsed = meas(&l.report, "warm.parsed").map(|p| p.value);
                 if parsed != Some(0.0) {
-                    r.status = Status::NotValid;
+                    r.status = worst(r.status, Status::NotValid);
                     let _ = write!(
                         r.detail,
                         "the warm open parsed {} files, so it is not a warm start; ",
@@ -1031,7 +1053,13 @@ fn open_row(inputs: &Inputs, g: &mut Gate) {
 
 fn live_row(inputs: &Inputs, g: &mut Gate) {
     let mac = split_mac(inputs, "live-update", g);
-    let (top, old) = newest(mac);
+    // A links-on report is the row; a later links-off run must not hide it.
+    let links_on: Vec<&Loaded> = mac
+        .iter()
+        .copied()
+        .filter(|l| l.report.params.get("links").and_then(Value::as_bool) == Some(true))
+        .collect();
+    let (top, old) = newest(if links_on.is_empty() { mac } else { links_on });
     let mut r = row(
         G_TIME,
         "Save to map, links on",
@@ -1051,7 +1079,7 @@ fn live_row(inputs: &Inputs, g: &mut Gate) {
                 fill(&mut r, l, m);
                 r.superseded = old;
                 if l.report.params.get("links").and_then(Value::as_bool) != Some(true) {
-                    r.status = Status::NotValid;
+                    r.status = worst(r.status, Status::NotValid);
                     r.detail
                         .push_str("links were off (`--no-links`); the row is with links on; ");
                 }

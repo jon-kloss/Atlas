@@ -105,7 +105,8 @@ pub fn open_report(ctx: &Context, i: &OpenInput) -> Result<Report> {
         "Headless: the session's own open timing, from `OpenRepo::open` to the first city and \
          to Ready. Creating the window and presenting a frame are not in it; the SDD 19 row \
          counts them, so the app on the M1 Mac has the last word. The warm figure is the last \
-         open of the run and counts only when it parsed no file."
+         open of the run and counts only when it parsed no file. `peak_rss_mb` is the peak \
+         of the whole run (cold open included), Linux only."
             .into(),
     );
     Ok(r)

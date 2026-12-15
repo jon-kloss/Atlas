@@ -679,7 +679,7 @@ fn index_size_needs_all_four_repositories_under_the_ceiling() {
 #[test]
 fn index_size_from_100_mb_of_source_is_decided_by_that_report() {
     let d = full("size-linux");
-    put_sizes(&d, [500e6, 60e6, 70e6, 5e6]);
+    put_sizes(&d, [50e6, 60e6, 70e6, 5e6]);
     put(
         &d,
         "m1-mac/linux.json",
@@ -799,4 +799,38 @@ fn every_row_with_a_report_passing_still_leaves_the_gate_incomplete() {
         "--require-complete",
     ]);
     assert!(!o.status.success());
+}
+
+#[test]
+fn a_small_repository_over_its_ceiling_still_fails_beside_a_passing_linux() {
+    let d = full("size-both");
+    put_sizes(&d, [150e6, 60e6, 70e6, 5e6]);
+    put(
+        &d,
+        "m1-mac/linux.json",
+        &idx("m1-mac", "linux", 80_000, 1_000_000_000, 4.0, 120e6),
+    );
+    assert_eq!(status(&build(&d), "Index size"), Status::Fail);
+}
+
+#[test]
+fn a_real_fail_is_not_hidden_by_a_validity_note_and_a_links_off_run_does_not_hide_a_good_one() {
+    let d = full("keep-fail");
+    put(
+        &d,
+        "m1-mac/a.json",
+        &idx("m1-mac", "ripgrep", 3000, 1_000_000, 12.0, 1e6),
+    );
+    assert_eq!(status(&build(&d), "Cold index with links"), Status::Fail);
+    put(&d, "m1-mac/live.json", &live_rep("m1-mac", 120.0, true));
+    let mut off = live_rep("m1-mac", 20.0, false);
+    off.started_utc = "2026-12-15T12:00:00Z".into();
+    put(&d, "m1-mac/live-off.json", &off);
+    assert_eq!(status(&build(&d), "Save to map"), Status::Pass);
+    put(
+        &d,
+        "m1-mac/open.json",
+        &open_rep("m1-mac", Some(1500.0), 3.0, true),
+    );
+    assert_eq!(status(&build(&d), "Warm start"), Status::Fail);
 }
