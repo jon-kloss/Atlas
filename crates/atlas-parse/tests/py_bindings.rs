@@ -187,7 +187,8 @@ class Cmd(Base):
 }
 
 /// Issue #502: fields set in any method of the class, `cls.x` in a class
-/// method included; not in a static method, a nested function or through
+/// method included, `Self` as the class; not in a static method (an
+/// `abstractstaticmethod` too), `__new__`, a nested function or through
 /// another name.
 #[test]
 fn fields_in_set_up_class_methods_and_other_methods() {
@@ -212,6 +213,17 @@ class T(TestCase):
     def m(self):
         def inner(self):
             self.no = Foo()
+
+    def link(self, n: Self):
+        self.next = n
+        self.prev: Self = n
+
+    def __new__(cls):
+        cls.made = Foo()
+
+    @abc.abstractstaticmethod
+    def build(cfg):
+        cfg.out = Foo()
 ";
     check(
         src,
@@ -228,6 +240,12 @@ class T(TestCase):
             ("T.helper", "x", "", "", 15, P),
             ("T.m", "self", "", "T", 18, P),
             ("T.m.inner", "self", "", "", 19, P),
+            ("T.link", "self", "", "T", 22, P),
+            ("T.link", "n", "", "T", 22, P),
+            ("T.link", "next", "", "T", 23, F),
+            ("T.link", "prev", "", "T", 24, F),
+            ("T.__new__", "cls", "", "T", 26, P),
+            ("T.build", "cfg", "", "", 30, P),
         ],
     );
 }

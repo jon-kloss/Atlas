@@ -14,12 +14,16 @@
 //!   class.
 //! - Fields, scoped to the method or class that holds them (the resolver
 //!   finds the class): in any method of the class that is not a
-//!   `@staticmethod` (`__init__`, `setUp`, `setUpClass`, a lazy getter),
-//!   `self.a = Foo(...)`, `self.a: Foo`, and `self.a = a` where `a` is an
-//!   annotated parameter of that method, with the method's first parameter
-//!   for `self`; in a class body, `a: Foo` and `a = Foo(...)`. Every other
-//!   `self.a = ...` in a method is recorded untyped, so that two
-//!   assignments that disagree make the field unknown.
+//!   static method (`__init__`, `setUp`, `setUpClass`, any other), with
+//!   the method's first parameter for `self`: `self.a = Foo(...)`,
+//!   `self.a: Foo` (`Self` is the class), and `self.a = a` where `a` is an
+//!   annotated parameter of that method; in a class body, `a: Foo` and
+//!   `a = Foo(...)`. Every other plain `self.a = ...` in a method
+//!   (`self.a = None`, `self.a = make()`) is recorded untyped, so that two
+//!   assignments that disagree make the field unknown; a lazy
+//!   `self.a = None` then `self.a = Foo()` is unknown. Tuple targets,
+//!   augmented assignments and `for`/`with` targets are not recorded.
+//!   `__new__` counts as static.
 //! - Annotations: `Optional[T]`, `T | None`, `Union[T, None]` and
 //!   `"T"` (a string holding a dotted name) are `T`; any other subscript
 //!   or generic is its head (`Foo[int]` is `Foo`, `list[Foo]` is `list`).
@@ -351,13 +355,18 @@ fn assignment(a: Node<'_>, up: &[Node<'_>], src: &[u8], out: &mut Vec<RawBinding
         },
         "attribute" => {
             // `self.a = ...` (or `cls.a = ...`) in a method of the class,
-            // not a static one (issue #502: `setUp`, `setUpClass`, lazy
-            // fields, not only `__init__`).
+            // not a static one (issue #502: `setUp`, `setUpClass`, any
+            // method, not only `__init__`).
             let Place::Function(f) = place else { return };
             let above = &up[..up.iter().rposition(|p| *p == f).unwrap_or(0)];
-            if class_of(above).is_none() || is_static(f, above, src) {
+            let Some(class) = class_of(above) else { return };
+            if is_static(f, above, src) || is_new(f, src) {
                 return;
             }
+            // `Self` in the method is this class.
+            let class_ty = class
+                .child_by_field_name("name")
+                .map(|n| (String::new(), text(n, src)));
             let (Some(obj), Some(attr)) = (
                 left.child_by_field_name("object"),
                 left.child_by_field_name("attribute"),
@@ -367,7 +376,11 @@ fn assignment(a: Node<'_>, up: &[Node<'_>], src: &[u8], out: &mut Vec<RawBinding
             if obj.kind() != "identifier" || Some(text(obj, src)) != first_param(f, src) {
                 return;
             }
-            let ty = written().map(|(t, _)| t).or_else(|| {
+            let ty = match ann {
+                Some(t) => annotation(t, src, class_ty.as_ref()),
+                None => value.and_then(|v| constructed(v, src)),
+            }
+            .or_else(|| {
                 value
                     .filter(|v| v.kind() == "identifier")
                     .and_then(|v| param_annotation(f, &text(v, src), src, class_ty.as_ref()))
@@ -397,11 +410,20 @@ fn mark_top(out: &mut [RawBinding]) {
     }
 }
 
-/// Whether function `f`, whose ancestors are `up`, is a `@staticmethod`.
+/// Whether function `f`, whose ancestors are `up`, is decorated
+/// `@staticmethod` (or `abc.abstractstaticmethod`).
 fn is_static(f: Node<'_>, up: &[Node<'_>], src: &[u8]) -> bool {
     decorators(f, up, src)
         .iter()
-        .any(|d| d == "staticmethod" || d.ends_with(".staticmethod"))
+        .any(|d| d.ends_with("staticmethod"))
+}
+
+/// Whether function `f` is `__new__`: static without a decorator, its
+/// first parameter is the class, so `cls.a = ...` there is no field of an
+/// instance.
+fn is_new(f: Node<'_>, src: &[u8]) -> bool {
+    f.child_by_field_name("name")
+        .is_some_and(|n| &src[n.byte_range()] == b"__new__")
 }
 
 /// The name of the first parameter of `f`.
