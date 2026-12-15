@@ -224,7 +224,7 @@ test("blast radius lit, then search keeps a set: closing the panel leaves the se
   const clear = vi.spyOn(api, "clearHighlight");
   await select(main.id);
   openTools();
-  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Blast radius: main.rs, depth 2"));
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Blast radius: main.rs and what depends on it, depth 2"));
   noteLit("Search: kept");
   await act(() => api.setHighlight("Search: kept", [lib.id], [0]));
   await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: kept"));
@@ -237,7 +237,7 @@ test("closing the panel right after another writer lit does not clear that set (
   const clear = vi.spyOn(api, "clearHighlight");
   await select(main.id);
   openTools();
-  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Blast radius: main.rs, depth 2"));
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Blast radius: main.rs and what depends on it, depth 2"));
   // The search writes; the panel closes before the mirror has caught up.
   noteLit("Search: x");
   void api.setHighlight("Search: x", [lib.id], [0]);

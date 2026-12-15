@@ -115,6 +115,7 @@ for (const theme of ["night", "blueprint"] as const) {
     await call(page, `await api.select("0000000000000001");`);
     await page.getByRole("navigation", { name: "Tool rail" }).getByRole("button", { name: "Tools" }).click();
     const panel = page.getByLabel("Tool panel");
+    await panel.getByRole("radio", { name: "Blast radius" }).check();
     const csv = panel.getByRole("button", { name: "Export CSV" });
     await expect(csv).toBeVisible();
     // Not the browser's grey button: transparent, with the page's font.
