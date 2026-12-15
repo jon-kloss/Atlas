@@ -127,3 +127,24 @@ test("Esc in the list puts focus on the tab, not the page body (#506)", async ()
   fireEvent.keyDown(r, { key: "Escape" });
   expect(document.activeElement).toBe(screen.getByRole("tab"));
 });
+
+test("long paths keep the file name and carry the full path as a title (#506)", async () => {
+  ready();
+  const dir = "packages/very-long-directory-name/another-long-directory/";
+  held.connections = async () => frame(["alpha.rs", "bravo.rs", "charlie.rs"].map((n, i) => row(i + 1, { path: dir + n, name: n })));
+  render(<ConnectionsTab selection={sel} onOpenCode={() => {}} />);
+  const rows = await screen.findAllByTestId("connections-row");
+  const bases = rows.map((r) => r.querySelector(".connections-base")?.textContent);
+  expect(bases).toEqual(["charlie.rs", "alpha.rs", "bravo.rs"].sort((a, b) => bases.indexOf(a) - bases.indexOf(b)));
+  expect(new Set(bases).size).toBe(3);
+  for (const r of rows) expect(r.querySelector(".connections-path")?.getAttribute("title")).toContain(dir);
+});
+
+test("rows of the old selection are dimmed while the new answer is on its way (#506)", async () => {
+  ready();
+  held.connections = async (i) => (i === sel.id ? frame([row(1)]) : new Promise(() => {}));
+  const { rerender } = render(<ConnectionsTab selection={sel} onOpenCode={() => {}} />);
+  await screen.findByTestId("connections-row");
+  rerender(<ConnectionsTab selection={{ ...sel, id: id(9) }} onOpenCode={() => {}} />);
+  expect(screen.getByTestId("connections-list").className).toContain("is-stale");
+});

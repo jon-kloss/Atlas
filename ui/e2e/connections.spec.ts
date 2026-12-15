@@ -96,3 +96,14 @@ test("Esc in the windowed connections list keeps focus off the body", async ({ p
   await page.keyboard.press("Escape");
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
 });
+
+// #506: a module and a unit answer in the links scenario.
+test("a module and a unit list connections", async ({ page, open }) => {
+  await open("links");
+  const inspector = page.locator('[data-region="inspector"]');
+  for (const id of ["0000000000000020", "0000000000000010"]) {
+    await select(page, id);
+    await inspector.getByRole("tab", { name: "Connections" }).click();
+    await expect(inspector.getByText("Could not load the connections.")).toHaveCount(0);
+  }
+});

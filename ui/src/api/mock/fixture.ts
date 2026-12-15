@@ -248,7 +248,7 @@ export const scenarios: Record<string, Scenario> = {
       links: { phase: "updating", measuresCurrent: false, generation: 3, nodes: [], more: false },
     },
     script: [],
-    nodes: [...SMALL_NODES, ...SYMBOL_NODES],
+    nodes: [...SMALL_NODES, SMALL_UNIT, SMALL_MODULE, ...SYMBOL_NODES],
     lensUnits: SMALL_UNITS,
   },
   // The links scenario with 27 files, so the first file has 22 imports and
@@ -263,7 +263,7 @@ export const scenarios: Record<string, Scenario> = {
       links: { phase: "ready", measuresCurrent: true, generation: 1, nodes: [], more: false },
     },
     script: [],
-    nodes: [...LINKS_NODES, ...SYMBOL_NODES],
+    nodes: [...LINKS_NODES, SMALL_UNIT, SMALL_MODULE, ...SYMBOL_NODES],
     manyImports: true,
     lensUnits: SMALL_UNITS,
   },

@@ -115,7 +115,10 @@ function Item({ item, style, onPick }: { item: ConnectionItem; style?: React.CSS
         aria-label={t.rowLabel(text, kind, confidence, t.references(formatCount(r.count), r.count))}
         onClick={() => onPick(r)}
       >
-        <span className="connections-path">{text}</span>
+        <span className="connections-path" title={text}>
+          <span className="connections-dir">{text.slice(0, text.lastIndexOf("/") + 1)}</span>
+          <span className="connections-base">{text.slice(text.lastIndexOf("/") + 1)}</span>
+        </span>
         <span className={`connections-confidence is-${r.confidence}`}>{confidence}</span>
         <span className="connections-count">{formatCount(r.count)}</span>
       </button>
