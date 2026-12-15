@@ -25,7 +25,8 @@ use super::pipeline::Pipeline;
 use super::place::{self, Placed};
 use super::progress::Progress;
 use super::{
-    LinksUpdate, LiveChange, LiveStatus, OpenMode, OpenTiming, RepoUpdate, Waker, scene_lens,
+    HistoryUpdate, LinksUpdate, LiveChange, LiveStatus, OpenMode, OpenTiming, RepoUpdate, Waker,
+    scene_lens,
 };
 
 /// The longest the driver sleeps without looking at the stop flag.
@@ -41,6 +42,10 @@ pub const MEASURE_QUIET: Duration = Duration::from_secs(2);
 /// Measure runs tried in a row before the measures stay stale until the
 /// next change of the connections.
 const MEASURE_TRIES: u32 = 3;
+
+/// Progress of the history run is published at most every this many ms
+/// (#443).
+const HISTORY_GAP_MS: f64 = 100.0;
 
 /// A close that takes at least this long writes where its time went to
 /// the log (#270).
@@ -66,6 +71,8 @@ pub(super) enum Msg {
     Links(u64, LinkChange),
     /// A measure run of the live index `epoch` ended (#422).
     Measured(u64, atlas_core::Result<Option<MeasureSummary>>),
+    /// How the live index `epoch` reads the git history (#443).
+    History(u64, atlas_index::HistoryEvent),
 }
 
 /// The cancel flag of the run in progress, shared with the handle so that
@@ -179,6 +186,12 @@ struct State {
     measure_failures: u32,
     /// The highlight set asked for and last published (#348).
     highlight: super::highlight::HighlightState,
+    /// The git history as last published (#443), and when (ms), so counts
+    /// that move fast are published a few times a second.
+    history: HistoryUpdate,
+    history_ms: f64,
+    /// A newer state than the published one waits for its gap to pass.
+    history_held: bool,
     /// Feeds the search service (#424).
     search: super::search::SearchFeed,
 }
@@ -227,6 +240,9 @@ impl Driver {
             measuring: false,
             measure_failures: 0,
             highlight: super::highlight::HighlightState::default(),
+            history: HistoryUpdate::off(),
+            history_ms: f64::NEG_INFINITY,
+            history_held: false,
             // Search (#424): not ready until an index is shown.
             search: super::search::shared().attach(),
             d: self,
@@ -358,6 +374,9 @@ impl State {
         if let Some(state) = self.progress.take(now) {
             self.emit(RepoUpdate::Index(state));
         }
+        if self.history_held && now - self.history_ms >= HISTORY_GAP_MS {
+            self.publish_history();
+        }
         if self.woke {
             self.woke = false;
             (self.d.wake)();
@@ -372,6 +391,9 @@ impl State {
         }
         if let Some(d) = self.scene.next_deadline() {
             t = t.min((d as f64 - now).max(0.0));
+        }
+        if self.history_held {
+            t = t.min((self.history_ms + HISTORY_GAP_MS - now).max(0.0));
         }
         let mut wait = Duration::from_secs_f64(t / 1e3);
         // A measure that waits for the background pass or for a run in
@@ -515,6 +537,7 @@ impl State {
             Msg::LiveOpened(epoch, r) => self.live_opened(epoch, r),
             Msg::Links(epoch, change) => self.links_changed(epoch, &change),
             Msg::Measured(epoch, r) => self.measured(epoch, r),
+            Msg::History(epoch, e) => self.history_event(epoch, &e),
         }
         false
     }
@@ -964,6 +987,7 @@ impl State {
         let tx = self.d.tx.clone();
         let events_tx = std::sync::Mutex::new(self.d.tx.clone());
         let links_tx = std::sync::Mutex::new(self.d.tx.clone());
+        let history_tx = std::sync::Mutex::new(self.d.tx.clone());
         let starter = self.d.live.clone();
         let root = self.d.root.clone();
         let cache = self.d.cache_root.clone();
@@ -982,8 +1006,14 @@ impl State {
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     let _ = tx.send(Msg::Links(epoch, c.clone()));
                 });
+                let history: live::LiveHistory = Arc::new(move |e: &atlas_index::HistoryEvent| {
+                    let tx = history_tx
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let _ = tx.send(Msg::History(epoch, e.clone()));
+                });
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    starter.start(&root, &cache, events, links)
+                    starter.start_with_history(&root, &cache, events, links, history)
                 }))
                 .unwrap_or_else(|_| {
                     Err(AtlasError::Invalid(
@@ -1069,6 +1099,7 @@ impl State {
         // Nothing finds, follows or measures the connections now.
         self.links.measures_current = false;
         self.publish_links(atlas_api::LinksPhase::Off, None);
+        self.history_off();
     }
 
     /// Stops the live index, if one runs, and drops what it had not shown.
@@ -1088,6 +1119,7 @@ impl State {
         }
         // Events still on their way belong to the old index.
         self.live_epoch += 1;
+        self.history_off();
         self.measure_due = None;
         self.measuring = false;
         self.pending = None;
@@ -1207,6 +1239,83 @@ impl State {
         if files.is_some() || phase != self.links.phase || wrote {
             self.publish_links(phase, files);
         }
+    }
+
+    // ------------------------------------------------------ history (#443)
+
+    /// Nothing reads the history now: say so, if it said anything.
+    fn history_off(&mut self) {
+        self.history_held = false;
+        if self.history.phase != atlas_api::HistoryPhase::Off {
+            self.history = HistoryUpdate::off();
+            let update = self.history.clone();
+            self.emit(RepoUpdate::History(update));
+        }
+    }
+
+    /// One event of the live index's history run: the phase and counts for
+    /// the status line, published at once on a change of phase and at most
+    /// ten times a second between.
+    fn history_event(&mut self, epoch: u64, e: &atlas_index::HistoryEvent) {
+        use atlas_api::HistoryPhase as P;
+        use atlas_index::{HistoryEvent as E, HistoryRun};
+        if epoch != self.live_epoch {
+            return;
+        }
+        let count = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
+        let mut h = self.history.clone();
+        h.data_changed = false;
+        let mut urgent = true;
+        match e {
+            E::Started => h = HistoryUpdate::reading(),
+            E::Progress { commits } => {
+                h.phase = P::Reading;
+                h.commits = count(*commits);
+                urgent = false;
+            }
+            E::BlameProgress { done, total } => {
+                h.phase = P::Blaming;
+                h.blame_done = count(*done);
+                h.blame_total = count(*total);
+                // The history rows reached the graph just before this.
+                h.data_changed = *done == 0;
+                urgent = *done == 0 || done >= total;
+            }
+            E::Finished(s) => {
+                h.phase = if s.run == HistoryRun::NoGit {
+                    P::NoGit
+                } else {
+                    P::Ready
+                };
+                if s.run != HistoryRun::UpToDate {
+                    h.commits = count(s.commits);
+                }
+                h.complete = s.complete;
+                h.oldest_time = (s.oldest_time != 0).then_some(s.oldest_time as f64);
+                h.blame_done = h.blame_done.max(h.blame_total);
+                h.data_changed = s.run != HistoryRun::UpToDate;
+            }
+            E::Failed(err) => {
+                self.log(&format!("could not read the git history: {err}"));
+                h.phase = P::Failed;
+                h.data_changed = true;
+            }
+        }
+        let now = self.now_ms();
+        self.history = h;
+        if urgent || now - self.history_ms >= HISTORY_GAP_MS {
+            self.publish_history();
+        } else {
+            // Published by `flush` when the gap has passed.
+            self.history_held = true;
+        }
+    }
+
+    fn publish_history(&mut self) {
+        self.history_ms = self.now_ms();
+        self.history_held = false;
+        let update = self.history.clone();
+        self.emit(RepoUpdate::History(update));
     }
 
     /// The live index has link work queued: measuring now would measure

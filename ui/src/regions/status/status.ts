@@ -2,7 +2,7 @@
 // SDD 17.1 and 17.3). No React, so Node's test runner loads it directly.
 // Strings come from strings.ts; repository text is never built in here.
 
-import type { IndexStage, IndexState, Links, RepoInfo } from "../../api/bindings.ts";
+import type { History, IndexStage, IndexState, Links, RepoInfo } from "../../api/bindings.ts";
 import { statusStrings as t } from "../../strings.ts";
 
 /** A number with thousands separators, the same on every machine. */
@@ -43,12 +43,38 @@ function linksWork(links: Links | undefined): string | null {
   }
 }
 
+/** What Ready adds about the git history (#443), or `null`. */
+function historyWork(history: History | undefined): string | null {
+  if (history == null) return null;
+  switch (history.phase) {
+    case "reading":
+      return history.commits > 0
+        ? t.history.reading(formatCount(history.commits))
+        : t.history.readingStart;
+    case "blaming":
+      return history.blameTotal > 0
+        ? t.history.blame(formatCount(history.blameDone), formatCount(history.blameTotal))
+        : t.history.blameStart;
+    case "failed":
+      return t.history.failed;
+    case "off":
+    case "ready":
+    case "noGit":
+      return null;
+  }
+}
+
 /**
  * The status line. `links` (#422) adds to Ready while the connections are
  * found after the city is shown, followed through a change on disk, or
- * measured.
+ * measured; `history` (#443) while the git history is read.
  */
-export function statusLine(index: IndexState, repo: RepoInfo | null, links?: Links): StatusLine {
+export function statusLine(
+  index: IndexState,
+  repo: RepoInfo | null,
+  links?: Links,
+  history?: History,
+): StatusLine {
   switch (index.phase) {
     case "noRepo":
       return { kind: "none", text: repo ? t.indexing : t.noRepository, announce: "" };
@@ -68,8 +94,8 @@ export function statusLine(index: IndexState, repo: RepoInfo | null, links?: Lin
     }
     case "ready": {
       // Ready ends with the file count in `done`; a state with none says Ready.
-      const work = linksWork(links);
-      if (work != null && index.done > 0) {
+      const work = [linksWork(links), historyWork(history)].filter((w) => w != null).join(", ");
+      if (work !== "" && index.done > 0) {
         return { kind: "ready", text: t.readyLinks(formatCount(index.done), index.done, work), announce: t.readyEmpty };
       }
       const text = index.done > 0 ? t.ready(formatCount(index.done), index.done) : t.readyEmpty;
@@ -92,7 +118,21 @@ export function frameRateLabel(fps: number): string {
   return t.frameRate(Math.round(fps));
 }
 
-export type NoticeId = "not-git" | "low-power" | "index-error";
+export type NoticeId = "not-git" | "low-power" | "index-error" | "short-history";
+
+/** `2024-03-01` from seconds since 1970, in UTC, the same on every machine. */
+export function historyDate(seconds: number): string {
+  return new Date(seconds * 1000).toISOString().slice(0, 10);
+}
+
+/**
+ * SDD 17.3: the history of a shallow or partial clone stops early. True
+ * once the run has ended and the history is not whole.
+ */
+export function historyIsShort(history: History | undefined): boolean {
+  // `complete` is only known when the run ends: not while blame is under way.
+  return history != null && history.phase === "ready" && !history.complete;
+}
 
 /**
  * The notices to show now, in order. `not-git` waits for the index to leave
@@ -103,12 +143,14 @@ export function activeNotices(
   index: IndexState,
   repo: RepoInfo | null,
   lowPower: boolean,
+  history?: History,
 ): NoticeId[] {
   const out: NoticeId[] = [];
   if (index.phase === "error") out.push("index-error");
   if (repo != null && repo.git === "none" && index.phase !== "indexing" && index.phase !== "noRepo") {
     out.push("not-git");
   }
+  if (repo != null && repo.git !== "none" && historyIsShort(history)) out.push("short-history");
   if (lowPower) out.push("low-power");
   return out;
 }

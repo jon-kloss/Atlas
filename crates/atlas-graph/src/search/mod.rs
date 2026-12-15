@@ -30,7 +30,11 @@
 //! which is skipped when the entry could not beat the worst kept hit (once
 //! `limit` exact or prefix hits are kept, no other entry is scored). This
 //! is what keeps one- and two-letter queries cheap: they are answered by
-//! the many prefix matches.
+//! the many prefix matches. Before any text is read, the columns say
+//! whether the text can start with the query's first byte and whether a
+//! word of it does (word-start bits of the name, or of the whole path or
+//! qualified name), so an entry that could only reach a tier below the
+//! worst kept hit costs no text read.
 //!
 //! **Threads.** None are started here (the crate runs in WebAssembly). A
 //! caller that needs more speed splits `0..index.len()` into ranges, runs
@@ -45,7 +49,7 @@ use std::ops::Range;
 
 use atlas_core::{NodeId, NodeKind};
 
-pub use index::{NameIndex, NameKind, NameRow};
+pub use index::{ApplyPlan, NameIndex, NameKind, NameRow, RankPlan};
 pub use matcher::Tier;
 
 use index::{FULL_SHIFT, LETTERS, presence};
@@ -342,7 +346,12 @@ pub fn search_range(ix: &NameIndex, q: &Query, range: Range<usize>, top: &mut To
         }
         let tlen = text.len();
         let bound = || matcher::length_bound(qlen, tlen);
-        let maybe_prefix = !by_name || ix.first[e] == first;
+        // Whether the text may start with the query's first byte, by the
+        // columns alone: a text that cannot is never read for the prefix.
+        let maybe_prefix = match field {
+            Field::Name => ix.first[e] == first,
+            Field::Path | Field::Qualified => ix.may_lead_with(e, first),
+        };
         if maybe_prefix {
             // The best this entry can be. Below the worst kept hit, it is
             // out whatever else it matches.
@@ -358,7 +367,10 @@ pub fn search_range(ix: &NameIndex, q: &Query, range: Range<usize>, top: &mut To
         let prefix = maybe_prefix && matcher::is_prefix(&q.folded, text);
         // Not a prefix: word-start at best, and only if the query's first
         // byte starts a word of the name.
-        let can_start = !by_name || ix.starts[e] & first_start != 0;
+        let can_start = match field {
+            Field::Name => ix.starts[e] & first_start != 0,
+            Field::Path | Field::Qualified => ix.full_starts[e] & first_start != 0,
+        };
         if !prefix && short && !can_start {
             continue;
         }

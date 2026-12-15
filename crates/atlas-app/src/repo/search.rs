@@ -984,7 +984,10 @@ fn reach_of(store: &Store) -> atlas_core::Result<HashMap<atlas_core::NodeId, f32
 }
 
 /// Removes `removed` and re-reads `files` with their symbols. Rows are
-/// read before the index is locked, so searches wait only for the patch.
+/// read before the index is locked, and the scans run under the read lock
+/// ([`NameIndex::plan_apply`]): searches wait only for the dead bits and the
+/// new rows ([`NameIndex::apply_plan`]), and for the swap of a compacted
+/// copy made under the read lock.
 fn patch(
     repo: &SearchRepo,
     removed: &[atlas_core::NodeId],
@@ -993,7 +996,6 @@ fn patch(
     let store = Store::open_read_only(&repo.store_path)?;
     let mut rows = Vec::new();
     let mut gone: Vec<atlas_core::NodeId> = removed.to_vec();
-    let mut reach = HashMap::new();
     for &f in files {
         match store.node(f)? {
             Some(n) if n.kind == atlas_core::NodeKind::File => {
@@ -1006,39 +1008,58 @@ fn patch(
         }
     }
     if !files.is_empty() {
-        // New rows come with rank 0: give the files their stored reach.
+        // New rows come with rank 0: give the files their stored reach
+        // (their symbols take it from them). The rest keep theirs.
         let want: HashSet<atlas_core::NodeId> = files.iter().copied().collect();
-        reach = reach_of(&store)?
+        let reach: HashMap<atlas_core::NodeId, f32> = reach_of(&store)?
             .into_iter()
             .filter(|(id, _)| want.contains(id))
             .collect();
+        for r in &mut rows {
+            if r.kind() == atlas_graph::search::NameKind::File
+                && let Some(&v) = reach.get(&r.id())
+            {
+                *r = r.clone().with_rank(v);
+            }
+        }
     }
     drop(store);
-    let mut ix = write(&repo.names);
-    ix.apply(&gone, rows);
-    if !reach.is_empty() {
-        // Only the patched files need it; the rest keep theirs.
-        let kept: HashMap<atlas_core::NodeId, f32> = (0..ix.len())
-            .filter(|&e| ix.kind(e) == atlas_graph::search::NameKind::File)
-            .map(|e| (ix.id(e), ix.rank(e)))
-            .collect();
-        ix.set_file_ranks(|id| {
-            reach
-                .get(&id)
-                .or_else(|| kept.get(&id))
-                .copied()
-                .unwrap_or(0.0)
-        });
-    }
+    apply_rows(&repo.names, &gone, rows);
     Ok(())
 }
 
-/// Ranks every file by its stored reach.
+/// [`NameIndex::apply`] with the scans and the compaction under the read
+/// lock. Only the search thread changes the index; a change between the
+/// two locks is caught by the index's generation and planned again.
+fn apply_rows(names: &RwLock<NameIndex>, gone: &[atlas_core::NodeId], rows: Vec<NameRow>) {
+    let plan = read(names).plan_apply(gone, rows);
+    write(names).apply_plan(plan);
+    let compacted = {
+        let ix = read(names);
+        ix.needs_compact().then(|| ix.compacted())
+    };
+    if let Some(c) = compacted {
+        let mut ix = write(names);
+        if c.generation() == ix.generation() + 1 {
+            *ix = c;
+        } else if ix.needs_compact() {
+            ix.compact();
+        }
+    }
+}
+
+/// Ranks every file by its stored reach. The new ranks are worked out
+/// under the read lock and swapped in under the write lock.
 fn rank(repo: &SearchRepo) -> atlas_core::Result<()> {
     let store = Store::open_read_only(&repo.store_path)?;
     let reach = reach_of(&store)?;
     drop(store);
-    write(&repo.names).set_file_ranks(|id| reach.get(&id).copied().unwrap_or(0.0));
+    let by_reach = |id: atlas_core::NodeId| reach.get(&id).copied().unwrap_or(0.0);
+    let plan = read(&repo.names).plan_file_ranks(by_reach);
+    let mut ix = write(&repo.names);
+    if let Err(_stale) = ix.apply_file_ranks(plan) {
+        ix.set_file_ranks(by_reach);
+    }
     Ok(())
 }
 

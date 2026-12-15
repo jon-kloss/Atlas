@@ -234,6 +234,7 @@ fn connections_follow_the_city_and_load_again_warm() {
             live: Arc::new(atlas_app::repo::live::Watching {
                 threads: 2,
                 links: true,
+                history: false,
             }),
         };
         let mut repo =
@@ -329,4 +330,131 @@ fn connections_follow_the_city_and_load_again_warm() {
         )
         .unwrap();
     assert!(unused.iter().all(|r| r.path != "src/util.rs"), "{unused:?}");
+}
+
+/// #443: the git history and blame are read after the city is Ready, with
+/// the connections out of the way, and the status says when each part is
+/// done. Authors are invented (example.invalid); a warm open finds the
+/// stored history up to date.
+#[test]
+fn history_follows_the_city_and_is_read_in_the_background() {
+    use atlas_api::HistoryPhase as P;
+    let git = |dir: &Path, who: &str, n: i64, args: &[&str]| {
+        let date = format!("@{} +0000", 1_700_000_000 + n * 86_400);
+        let out = std::process::Command::new("git")
+            .current_dir(dir)
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "init.defaultBranch=main",
+            ])
+            .args(args)
+            .env(
+                "GIT_CONFIG_GLOBAL",
+                if cfg!(windows) { "NUL" } else { "/dev/null" },
+            )
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", who)
+            .env(
+                "GIT_AUTHOR_EMAIL",
+                format!("{}@example.invalid", who.replace(' ', "")),
+            )
+            .env("GIT_COMMITTER_NAME", who)
+            .env(
+                "GIT_COMMITTER_EMAIL",
+                format!("{}@example.invalid", who.replace(' ', "")),
+            )
+            .env("GIT_AUTHOR_DATE", &date)
+            .env("GIT_COMMITTER_DATE", &date)
+            .output();
+        match out {
+            Ok(o) => assert!(o.status.success(), "git {args:?}: {o:?}"),
+            Err(_) => eprintln!("skipped: no git binary"),
+        }
+    };
+    if std::process::Command::new("git")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipped: no git binary");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("hist");
+    let cache = tmp.path().join("cache");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    git(&root, "Author A", 0, &["init", "-q"]);
+    for i in 0..4 {
+        std::fs::write(
+            root.join(format!("src/f{i}.rs")),
+            format!("fn f{i}() {{}}\n"),
+        )
+        .unwrap();
+    }
+    git(&root, "Author A", 0, &["add", "-A"]);
+    git(&root, "Author A", 0, &["commit", "-q", "-m", "one"]);
+    std::fs::write(root.join("src/f0.rs"), "fn f0() {}\nfn g() {}\n").unwrap();
+    git(&root, "Author B", 1, &["add", "-A"]);
+    git(&root, "Author B", 1, &["commit", "-q", "-m", "two"]);
+
+    let open = |root: &Path| {
+        let options = RepoOptions {
+            cache_root: cache.clone(),
+            pipeline: Arc::new(ColdIndex { threads: 2 }),
+            lens: LensId::Structure,
+            theme: atlas_api::Theme::Night,
+            live: Arc::new(atlas_app::repo::live::Watching {
+                threads: 2,
+                links: true,
+                history: true,
+            }),
+        };
+        let mut repo =
+            OpenRepo::open(validate_root(root).unwrap(), options, Arc::new(|| {})).unwrap();
+        let (mut ready, mut history, mut before_ready) = (false, Vec::new(), 0);
+        let end = Instant::now() + Duration::from_secs(60);
+        while !history
+            .last()
+            .is_some_and(|h: &atlas_app::repo::HistoryUpdate| h.phase == P::Ready)
+        {
+            assert!(Instant::now() < end, "not done: {history:?}");
+            repo.drain(|u| match u {
+                RepoUpdate::Index(s) => assert_ne!(s.phase, IndexPhase::Error, "{:?}", s.error),
+                RepoUpdate::Ready { .. } => ready = true,
+                RepoUpdate::History(h) => {
+                    if !ready && h.phase != P::Off {
+                        before_ready += 1;
+                    }
+                    history.push(h);
+                }
+                _ => {}
+            });
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(repo.session.shutdown(SHUTDOWN_LIMIT));
+        (before_ready, history)
+    };
+    let (before_ready, history) = open(&root);
+    assert_eq!(before_ready, 0, "the city came first");
+    let last = history.last().unwrap();
+    assert_eq!(last.commits, 2);
+    assert!(last.complete);
+    assert_eq!(last.oldest_time, Some(1_700_000_000.0));
+    assert!(last.data_changed);
+    assert!(history.iter().any(|h| h.phase == P::Reading));
+    assert!(
+        history
+            .iter()
+            .any(|h| h.phase == P::Blaming && h.blame_total >= 4),
+        "{history:?}"
+    );
+
+    // Warm: the stored history is current; it still ends Ready.
+    let (before_ready, history) = open(&root);
+    assert_eq!(before_ready, 0);
+    let last = history.last().unwrap();
+    assert!(last.complete);
+    assert!(!last.data_changed, "nothing new to show: {last:?}");
 }
