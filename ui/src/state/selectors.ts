@@ -154,3 +154,6 @@ export const useLayoutState = (store: AtlasStore = atlasStore): LayoutState =>
   useStore(store, (s) => s.local.layout);
 export const useOpenTool = (store: AtlasStore = atlasStore): ToolId | null =>
   useStore(store, (s) => s.local.openTool);
+/** Whether the search box's list is open (#466). */
+export const useSearchOpen = (store: AtlasStore = atlasStore): boolean =>
+  useStore(store, (s) => s.local.searchOpen);

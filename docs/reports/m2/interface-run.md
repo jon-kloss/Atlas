@@ -1,6 +1,6 @@
 # Run sheet for the M1 Mac: M2 interface half (story #459)
 
-Status: **skeleton.** It lists the steps that can be written today. The interface stories add their own check files under `docs/reports/m2/checks/` and a line in the table at the end. Nothing here has been run on a Mac. The gate page is `GATE.md` in this folder, written by `atlas-bench gate --milestone m2`; rows that read `missing` there are the steps below that have not been done or whose report format does not exist yet.
+Status: **skeleton.** It lists the steps that can be written today (step 7 gained report formats in #476). The interface stories add their own check files under `docs/reports/m2/checks/` and a line in the table at the end. Nothing here has been run on a Mac. The gate page is `GATE.md` in this folder, written by `atlas-bench gate --milestone m2`; rows that read `missing` there are the steps below that have not been done or whose report format does not exist yet.
 
 Run each block from the repository root of a checkout of `main`. Host label `m1-mac` (never the real host name). Close other apps. The first cargo run builds. Timing rows are judged on the Mac only (decision 0001); a container number is never a gate number.
 
@@ -40,27 +40,29 @@ cargo run --release -p atlas-bench -- links-determinism --host-label m1-mac --re
 
 6. Accuracy against SCIP. The accuracy reports in `accuracy/` are ratios from the cloud container and fill their rows from any host. The SCIP index files are made as `accuracy/README.md` describes and are never committed. Re-run only if the resolver changed since the reports (their commit is on each row); the commands are in `docs/reports/m2/README.md` and the AGENTS.md table (`atlas-bench accuracy`).
 
-7. Timings that have no report format yet. Run them, write the numbers in the pull request that merges the report, and note the machine. Each row becomes a gate row when a story gives it a report.
+7. Timings and sizes with a report format (issue #476). Each command writes one JSON report; `gate --milestone m2` reads them from this folder and its sub-folders. Reports from any host other than the Mac fill no row (they show under Information). Never commit a container number under the Mac's label.
 
-   - Cold index with links, nearest repository to 10,000 files (django has about 7,000 files; say the file count with the result). Open timing prints `links_ms` and `measured_ms`:
-
-```
-cargo run --release -p atlas-app --example open -- $HOME/atlas-test-repos/django --links --cache $HOME/atlas-m2-cache/open-django
-```
-
-   - Save to map with links, on a copy of a repository (150 ms row):
+   - Cold index with links, peak memory and index size (decision 0041), one report per repository: `index-links` runs the cold index with references and the text index, then the resolve and measure stages, in an empty temporary folder. The gate row "Cold index with links, 10,000 files" takes the report nearest to 10,000 files (django has about 7,000; under 5,000 files is not valid) and names the file count; it also shows peak memory. The row "Index size without the parse cache" needs all four of ripgrep, tokio, django and excalidraw (100 MB ceiling each); a report with 100 MB of source or more (the pinned `linux` checkout, once C symbols and links exist) decides alone against 15% of source. The report holds both sizes: `index_bytes` and `index_bytes_without_parse_cache`, with `parse_cache_bytes` apart.
 
 ```
-cargo run --release -p atlas-app --example live_update -- $HOME/atlas-test-repos-copy/ripgrep --file crates/core/main.rs --saves 50 --cache $HOME/atlas-m2-cache/live-ripgrep
+cargo run --release -p atlas-bench -- index-links --host-label m1-mac --repo $HOME/atlas-test-repos/django --out docs/reports/m2/m1-mac
 ```
 
-   - Warm start: run the open command above a second time; `ready_ms` of the warm run is the window-to-map part. The 1 second row needs the app window (step 8).
+     Repeat with `--repo` for ripgrep, tokio and excalidraw (the file name carries the repository). `--cold` is not needed: the store is always new; the operating system's file cache cannot be checked, so reboot or purge it before the run you want to call cold.
+
+   - Warm start: the `open` example opens the folder twice (cold, then warm) with the live index and writes the report. The row judges `warm.ready_ms` against 1 s and is not valid unless the warm open parsed no file. The figure is headless (no window, no frame), so step 8 in the app has the last word.
+
+```
+cargo run --release -p atlas-app --example open -- $HOME/atlas-test-repos/django --links --times 2 --cache $HOME/atlas-m2-cache/open-django --report docs/reports/m2/m1-mac/open-django.json --host-label m1-mac
+```
+
+   - Save to map with links, on a copy of a repository (150 ms row, 95th percentile of the saves; not valid with `--no-links`; headless, so presenting the frame is not in it):
+
+```
+cargo run --release -p atlas-app --example live_update -- $HOME/atlas-test-repos-copy/ripgrep --file crates/core/main.rs --saves 50 --cache $HOME/atlas-m2-cache/live-ripgrep --report docs/reports/m2/m1-mac/live-update-ripgrep.json --host-label m1-mac
+```
+
    - Selection to lit (16 ms), search first results (30 ms) and memory with the webview (800 MB at 100,000 files, 1.8 GB at 1,000,000): no tool measures them yet; the owning stories are in `GATE.md`.
-   - Index size by decision 0041, on the pinned `linux` checkout once C symbols and links exist, otherwise on the four repositories (absolute ceiling of 100 MB below 100 MB of source). Both figures, with and without the parse cache: `index_bytes` and `index_bytes_without_parse_cache` of
-
-```
-cargo run --release -p atlas-cli -- index $HOME/atlas-test-repos/django --links --json --quiet --rebuild --cache-dir $HOME/atlas-m2-cache/django
-```
 
 8. Open ripgrep, tokio and django in the app and work through one check file per story, in this order. A check file lists what to do, what should happen, and what to write down. Never paste author names or e-mail addresses from these repositories anywhere.
 

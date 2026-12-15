@@ -60,15 +60,15 @@ Scope (SDD 23.1; QUESTIONS 47 and 55 are open): the accuracy and blast radius ro
 | Two cold runs with links give an identical graph dump, ripgrep | macOS arm64, the M1 reference Mac | byte-identical dump (SDD 23.3) |  | **MISSING** | no links determinism report for ripgrep from the M1 Mac |  |  |  |
 | Two cold runs with links give an identical graph dump, django | macOS arm64, the M1 reference Mac | byte-identical dump (SDD 23.3) |  | **MISSING** | no links determinism report for django from the M1 Mac |  |  |  |
 
-### Interface timings (no report format yet)
+### Interface timings
 
 | Measurement | Place | Budget | Value | Status | Detail | Machine facts | Commit | Report |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Cold index with links, 10,000 files | M1 Mac, `atlas-bench index-links` | under 5 s to full symbols and connections (SDD 19) |  | **MISSING** | no `index-links` report from the M1 Mac (decision 0001) |  |  |  |
+| Warm start | M1 Mac, `atlas-app --example open --report` | window to interactive map under 1 s with an existing index (SDD 19) |  | **MISSING** | no `open` report from the M1 Mac (decision 0001) |  |  |  |
+| Save to map, links on | M1 Mac, `atlas-app --example live_update --report` | within 150 ms (SDD 19); question 47 asks whether the target stands |  | **MISSING** | no `live-update` report from the M1 Mac (decision 0001) |  |  |  |
 | Selection to lit connections | M1 Mac, in the app | under 16 ms (SDD 19), at 100,000 synthetic files |  | **MISSING** | no report format on `main` yet: story 10 prints the time |  |  |  |
 | Search: first results | M1 Mac, in the app | within 30 ms of a keystroke (SDD 19), at 1,000,000 files |  | **MISSING** | no report format on `main` yet: story 04 measures inside the app |  |  |  |
-| Save to map, links on | M1 Mac, in the app | within 150 ms (SDD 19); question 47 asks whether the target stands |  | **MISSING** | no report format on `main` yet: stories 01 and 09; `live_update` prints it for a copy of a repository |  |  |  |
-| Cold index with links, 10,000 files | M1 Mac, in the app | under 5 s to full symbols and connections (SDD 19) |  | **MISSING** | no report format on `main` yet: story 01; `atlas-app --example open --links` prints it |  |  |  |
-| Warm start | M1 Mac, in the app | window to interactive map under 1 s with an existing index (SDD 19) |  | **MISSING** | no report format on `main` yet: story 01; the links load at 1,000,000 files is open (QUESTIONS, graph load with links) |  |  |  |
 | Memory with the webview, 100,000 files | M1 Mac, in the app | under 800 MB (SDD 19) |  | **MISSING** | no report format on `main` yet: no story measures it yet |  |  |  |
 | Memory with the webview, 1,000,000 files | M1 Mac, in the app | under 1.8 GB (SDD 19) |  | **MISSING** | no report format on `main` yet: no story measures it yet |  |  |  |
 
@@ -76,7 +76,7 @@ Scope (SDD 23.1; QUESTIONS 47 and 55 are open): the accuracy and blast radius ro
 
 | Measurement | Place | Budget | Value | Status | Detail | Machine facts | Commit | Report |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Index size without the parse cache | pinned `linux` checkout, once C symbols and links exist | under 15% of source from 100 MB of source; below that under 100 MB (decision 0041) |  | **MISSING** | no report format on `main` yet: `atlas index --json` carries the sizes; no bench report holds them |  |  |  |
+| Index size without the parse cache | M1 Mac, `atlas-bench index-links` | under 15% of source from 100 MB of source; below that under 100 MB (decision 0041) |  | **MISSING** | no `index-links` report from the M1 Mac (decision 0001) |  |  |  |
 
 ## Information (no verdict)
 
