@@ -183,7 +183,11 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
     // Something else took the focus meanwhile (a command's own panel): leave it.
     const now = document.activeElement;
     if (now !== inputRef.current && now !== document.body) return;
+    // Nothing had the focus when the box opened: the map's surface takes it, so
+    // the next Tab starts from the map rather than from the top (#492).
+    const fallback = document.querySelector<HTMLElement>(".input-surface");
     if (back?.isConnected) back.focus();
+    else if (fallback) fallback.focus();
     else inputRef.current?.blur();
   }, []);
   const listId = useId();

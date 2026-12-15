@@ -95,3 +95,21 @@ test("at 1024x640 with a file selected the box ends before the inspector, in bot
     await expect(field(page)).toHaveValue("");
   }
 });
+
+test("with nothing focused first, Enter and Esc leave the focus on the map's surface and no text behind", async ({ page, open }) => {
+  await open("small");
+  const onSurface = () => page.evaluate(() => document.activeElement?.classList.contains("input-surface") ?? false);
+  await page.keyboard.press("Control+K");
+  await page.keyboard.type("main");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(results(page)).toHaveCount(0);
+  expect(await onSurface()).toBe(true);
+  await expect(field(page)).toHaveValue("");
+  await page.keyboard.press("Control+K");
+  await page.keyboard.type("ma");
+  await page.keyboard.press("Escape");
+  await expect(results(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue("");
+  expect(await onSurface()).toBe(true);
+});
