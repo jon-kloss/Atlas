@@ -713,6 +713,18 @@ export type LanguageShare = {
 	lines: string,
 };
 
+/**  One class of a class scale. */
+export type LegendClass = {
+	name: string,
+	/**
+	 *  `#RRGGBB`, the same in every theme; `None` is the theme's quiet
+	 *  colour (the low end of its ramp, `--ramp-low`).
+	 */
+	colour?: string | null,
+	/**  Files in the class, generated and vendored files left out. */
+	files: number,
+};
+
 /**
  *  One category of a categorical scale: a unit. Its colour is the
  *  category colour of its position in the list (SDD 4.4), so entry `i` has
@@ -723,10 +735,10 @@ export type LegendEntry = {
 };
 
 /**
- *  A lens: what the map's colour shows. M1 has two; others arrive in M2
- *  and M3.
+ *  A lens: what the map's colour and height show (SDD 9). The lens table
+ *  is `atlas_scene::lens::defs`; a new lens adds its variant here too.
  */
-export type LensId = "structure" | "size";
+export type LensId = "structure" | "size" | "dependencies" | "cycles" | "unused";
 
 /**  A lens as the legend and the lens panel describe it. */
 export type LensInfo = {
@@ -738,6 +750,12 @@ export type LensInfo = {
 	heightMeans: string,
 	/**  A caveat to show under the legend, when the lens has one. */
 	note?: string | null,
+	/**
+	 *  The values come from the connections between files: missing while
+	 *  they are not found, stale while `Snapshot.links.measuresCurrent` is
+	 *  false.
+	 */
+	usesConnections: boolean,
 	scale: LensScale,
 };
 
@@ -751,17 +769,33 @@ export type LensScale =
 { kind: "categorical"; entries: LegendEntry[]; more: number } | 
 /**  A ramp from the smallest to the largest real value, in `unit`. */
 { kind: "sequential"; min: number | null; max: number | null; unit: string } | 
+/**
+ *  A ramp through two hues, the low end good and the high end bad
+ *  (SDD 9 "Colour scales"), from the smallest to the largest value.
+ */
+{ kind: "twoHue"; min: number | null; max: number | null; unit: string } | 
+/**
+ *  A few named classes, in scale order (Cycles: member or not; Unused:
+ *  how sure).
+ */
+{ kind: "classes"; classes: LegendClass[] } | 
 /**  No values yet: no repository is open, or it is still being indexed. */
 { kind: "none" };
 
 /**
- *  What the active lens reads from this file. In M1 the Structure lens has
- *  no value (height is flat) and the Size lens reads lines of code, or
- *  bytes for an asset.
+ *  What a lens reads from this file: its height value (Size: lines of
+ *  code, or bytes for an asset). The lenses built on the connections are
+ *  listed once the connections are measured (#444); a class lens also names
+ *  the file's class, so colour is never the only signal.
  */
 export type LensValue = {
 	lens: LensId,
 	value: number | null,
+	/**
+	 *  The class the file is in, for a lens that colours by class (Cycles,
+	 *  Unused).
+	 */
+	class?: string | null,
 };
 
 /**  The line endings of a file. */

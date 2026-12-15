@@ -100,6 +100,9 @@ pub fn scene_lens(lens: LensId) -> atlas_scene::LensId {
     match lens {
         LensId::Structure => atlas_scene::LensId::Structure,
         LensId::Size => atlas_scene::LensId::Size,
+        LensId::Dependencies => atlas_scene::LensId::Dependencies,
+        LensId::Cycles => atlas_scene::LensId::Cycles,
+        LensId::Unused => atlas_scene::LensId::Unused,
     }
 }
 

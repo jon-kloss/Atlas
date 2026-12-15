@@ -252,7 +252,13 @@ test("switching the lens ranks the module's files again", async () => {
     await api.setLens("structure");
     await new Promise((r) => setTimeout(r, 20));
   });
-  await screen.findByText("The Structure lens has no height: files are in path order.");
+  // Structure ranks by reach (#444): the mock has no connections, so every
+  // value is 0 and the files are in path order.
+  await waitFor(() =>
+    expect(screen.getAllByTestId("ranked-row")[0].getAttribute("aria-label")).toMatch(/0 files that depend on it/),
+  );
+  // The mock's connections are not measured: the list says so.
+  expect(screen.getByTestId("ranked-not-measured")).toBeTruthy();
   const after = screen.getAllByTestId("ranked-row").map((r) => r.getAttribute("aria-label") ?? "");
   expect(after.some((l) => /lines/.test(l))).toBe(false);
   expect(after.map((l) => l.split(".")[0])).toEqual([...after.map((l) => l.split(".")[0])].sort());

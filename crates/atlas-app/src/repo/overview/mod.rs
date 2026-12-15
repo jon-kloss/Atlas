@@ -166,14 +166,46 @@ fn file_overview(g: &Graph, ix: Ix) -> FileOverview {
     } else {
         loc.map(f64::from)
     };
-    let lens_values = size_value
-        .map(|value| {
-            vec![LensValue {
-                lens: LensId::Size,
-                value,
-            }]
+    let mut lens_values: Vec<LensValue> = size_value
+        .map(|value| LensValue {
+            lens: LensId::Size,
+            value,
+            class: None,
         })
-        .unwrap_or_default();
+        .into_iter()
+        .collect();
+    // The graph lenses, once the connections are measured: reach is
+    // written for every parsed file then, fan-in and fan-out also for a
+    // file too large to parse.
+    let measured = [
+        atlas_core::MetricKey::Reach,
+        atlas_core::MetricKey::FanIn,
+        atlas_core::MetricKey::FanOut,
+    ]
+    .into_iter()
+    .any(|k| g.metric(k, ix).is_some());
+    if measured {
+        for lens in crate::repo::lenses::LENSES {
+            let def = crate::repo::scene_lens(lens).def();
+            if !def.uses_connections {
+                continue;
+            }
+            let scene = crate::repo::scene_lens(lens);
+            let class = match def.colour {
+                atlas_scene::ColourDef::Classes { classes, .. } => {
+                    atlas_scene::from_graph::file_class(g, ix, scene)
+                        .and_then(|k| classes.get(usize::from(k)))
+                        .map(|c| c.name.to_owned())
+                }
+                _ => None,
+            };
+            lens_values.push(LensValue {
+                lens,
+                value: f64::from(atlas_scene::from_graph::file_value(g, ix, scene)),
+                class,
+            });
+        }
+    }
     let mut symbols = symbol_rows(g, ix);
     let symbols_total = u32::try_from(symbols.len()).unwrap_or(u32::MAX);
     symbols.truncate(INLINE_SYMBOLS);
