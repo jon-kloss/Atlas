@@ -8,6 +8,11 @@
 //
 // Use one writer per tool: `const lit = useRef(litWriter())`, `lit.light(...)`
 // to write, `lit.release()` to clear what is yours.
+//
+// The search box's kept set (Shift+Enter, #485) sits under the writers'
+// sets (#609): a writer that releases the set it owns puts the kept set and
+// its label back instead of leaving nothing lit. The kept set is forgotten
+// when the search clears it or the legend's Clear is used (`noteLit(null)`).
 
 import type { NodeId } from "../api/bindings.ts";
 import { api } from "../api/client";
@@ -16,9 +21,23 @@ import { stillOwns } from "./litOwner.ts";
 /** The label of the set last written by any writer; null once cleared. */
 let current: string | null = null;
 
-/** A writer outside `litWriter` (the search box) records its write here, before sending it. */
-export function noteLit(label: string | null): void {
+/** A set the search box kept lit, put back when a writer releases its own. */
+export interface KeptSet {
+  label: string;
+  nodes: NodeId[];
+  tiers: number[] | null;
+}
+let kept: KeptSet | null = null;
+
+/**
+ * A writer outside `litWriter` (the search box) records its write here,
+ * before sending it. With `keep`, the set is the search's kept set (#609).
+ * `null` records a clear and forgets the kept set.
+ */
+export function noteLit(label: string | null, keep?: { nodes: NodeId[]; tiers?: number[] | null }): void {
   current = label;
+  if (label == null) kept = null;
+  else if (keep != null) kept = { label, nodes: [...keep.nodes], tiers: keep.tiers ?? null };
 }
 
 export interface LitWriter {
@@ -40,6 +59,12 @@ export function litWriter(): LitWriter {
       const label = mine;
       mine = null;
       if (!stillOwns(current, label)) return;
+      const back = kept;
+      if (back != null) {
+        current = back.label;
+        void api.setHighlight(back.label, back.nodes, back.tiers).catch((e: unknown) => console.warn("atlas: could not put the kept set back", e));
+        return;
+      }
       current = null;
       void api.clearHighlight().catch((e: unknown) => console.warn("atlas: could not clear the highlight", e));
     },

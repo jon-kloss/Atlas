@@ -86,8 +86,8 @@ export function returnToTour() {
 function handoff(h: Handoff) {
   switch (h.feature) {
     case "map":
+      // The briefing's offer to return takes the focus, as after Close (#609).
       act({ kind: "close" });
-      tourStore.setState({ wantFocus: null });
       api.fitAll().catch(warn("could not show the map"));
       return;
     case "code":
@@ -113,8 +113,9 @@ function handoff(h: Handoff) {
       // The search box (#466) opens in place, in either layout. It has
       // no way yet to be handed a query, so a stop's suggested query is
       // not filled in.
+      // The offer to return waits for the box to close, then takes the
+      // focus if nothing else has it (#609).
       act({ kind: "explore" });
-      tourStore.setState({ wantFocus: null });
       setSearchOpen(true);
       return;
     default:
@@ -123,12 +124,19 @@ function handoff(h: Handoff) {
   }
 }
 
-/** Takes the focus once when `wantFocus` was asked: the first button inside. */
+/**
+ * Takes the focus once when `wantFocus` was asked: the first button inside.
+ * Only from the page body, and not while the search box is open: focus that
+ * went somewhere on purpose stays there (#609).
+ */
 function useTakeFocus(who: "offer" | "bar") {
   const ref = useRef<HTMLDivElement>(null);
   const want = useStore(tourStore, (s) => s.wantFocus === who);
+  const searchOpen = useStore(atlasStore, (s) => s.local.searchOpen);
   useEffect(() => {
-    if (!want) return;
+    if (!want || searchOpen) return;
+    const now = document.activeElement;
+    if (now != null && now !== document.body) return;
     const el = ref.current?.querySelector<HTMLElement>("button");
     if (el == null) return;
     tourStore.setState({ wantFocus: null });
@@ -151,6 +159,9 @@ export function TourReturnBar() {
     </div>
   );
 }
+
+/** First-open panels mounted now (one per webview in practice). */
+let panels = 0;
 
 export function FirstOpenPanel() {
   const index = useIndex();
@@ -215,14 +226,21 @@ export function FirstOpenPanel() {
     };
   }, [ready, name, links.generation]);
 
-  // Leaving the panel (a selection replaces it) pauses a running tour.
-  useEffect(
-    () => () => {
-      const s = tourStore.getState();
-      if (s.tour.status === "running") tourStore.setState({ tour: step(s.tour, { kind: "pause" }, 1) });
-    },
-    [],
-  );
+  // Leaving the panel (a selection replaces it) pauses a running tour. Only
+  // once no panel is mounted after the commit: React's development mode runs
+  // an effect's cleanup and the effect again on mount, and that must not
+  // pause the tour a Return just resumed (#609).
+  useEffect(() => {
+    panels += 1;
+    return () => {
+      panels -= 1;
+      queueMicrotask(() => {
+        if (panels > 0) return;
+        const s = tourStore.getState();
+        if (s.tour.status === "running") tourStore.setState({ tour: step(s.tour, { kind: "pause" }, 1) });
+      });
+    };
+  }, []);
 
   if (!ready || briefing == null || tourRepo !== name) return null;
   const b = briefing;
