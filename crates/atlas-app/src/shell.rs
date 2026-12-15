@@ -1817,6 +1817,9 @@ impl MainThreadState {
     fn frame_shown(&mut self) {
         self.dirty = false;
         self.pacer.mark_drawn(self.sampled_ms);
+        // The zoom level is judged as a frame is drawn: highways follow it
+        // even when this is the last frame before the loop goes idle (#454).
+        self.repo_grain();
     }
 
     fn renderer(&self) -> Option<&Renderer> {

@@ -8,7 +8,9 @@
 // - f1 changes with f0 (no sites);
 // - in a scenario with `manyImports`, f0 also imports f2 … f22 (Resolved), so
 //   its Overview has more rows than one section shows (#480). They add no
-//   new cycle; f2 … f22 gain f0 as a dependant.
+//   new cycle; f2 … f22 gain f0 as a dependant. They also read and write
+//   from f0 (Resolved): not dependencies, so only the Connections tab lists
+//   them, enough rows there to need its window (#506).
 //
 // A module, unit or region stands for every file; a symbol for the first file.
 // Rust's rules are in crates/atlas-app/src/repo/queries.rs.
@@ -48,7 +50,11 @@ const KIND_ORDER: readonly EdgeKind[] = [
 export function mockEdges(n: number, manyImports = false): MockEdge[] {
   const out: MockEdge[] = [];
   for (let i = 0; i + 1 < n - 1; i++) out.push({ src: i, dst: i + 1, kind: "imports", confidence: "resolved", count: 1 });
-  if (manyImports && n >= 25) for (let i = 2; i <= 22; i++) out.push({ src: 0, dst: i, kind: "imports", confidence: "resolved", count: 1 });
+  if (manyImports && n >= 25) {
+    for (let i = 2; i <= 22; i++) out.push({ src: 0, dst: i, kind: "imports", confidence: "resolved", count: 1 });
+    for (const kind of ["reads", "writes"] as const)
+      for (let i = 2; i <= 23; i++) out.push({ src: 0, dst: i, kind, confidence: "resolved", count: 1 });
+  }
   if (n >= 3) out.push({ src: n - 2, dst: 0, kind: "calls", confidence: "likely", count: 2 });
   if (n >= 2) out.push({ src: 0, dst: n - 1, kind: "usesType", confidence: "possible", count: 1 });
   if (n >= 2) out.push({ src: 1, dst: 0, kind: "changesWith", confidence: "likely", count: 4 });
