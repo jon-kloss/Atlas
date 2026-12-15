@@ -9,6 +9,9 @@
 import type {
   ApiError,
   Envelope,
+  ExportFormat,
+  ExportOutcome,
+  ExportTable,
   NameAnswer,
   TextAnswer,
   TopicAnswer,
@@ -152,6 +155,12 @@ export interface ApiBackend extends LinksApi {
   searchNames(query: string, limit: number): Promise<NameAnswer>;
   searchText(query: string, limit: number): Promise<TextAnswer>;
   searchTopic(query: string, limit: number): Promise<TopicAnswer>;
+  /**
+   * Writes a list the page shows as CSV or JSON to a path the user picks in a
+   * save dialog (#475, SDD 15.3); `null` when the user cancels. Paths in the
+   * table are relative to the repository root. Rejects with `ApiFailure`.
+   */
+  exportList(table: ExportTable, format: ExportFormat): Promise<ExportOutcome | null>;
   /** The files that parsed with errors, as a node list (#136). */
   listParseProblems(): Promise<NodeListFrame>;
   /** The file's metadata and editor text (`null` for binary or huge files). */

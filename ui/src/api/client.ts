@@ -7,6 +7,9 @@ import type {
   Envelope,
   FileMeta,
   HistoryInfo,
+  ExportFormat,
+  ExportOutcome,
+  ExportTable,
   NameAnswer,
   TextAnswer,
   TopicAnswer,
@@ -228,6 +231,8 @@ export interface Api extends LinksApi {
   searchNames(query: string, limit: number): Promise<NameAnswer>;
   searchText(query: string, limit: number): Promise<TextAnswer>;
   searchTopic(query: string, limit: number): Promise<TopicAnswer>;
+  /** Saves a list as CSV or JSON where the user picks (#475); `null` when cancelled. */
+  exportList(table: ExportTable, format: ExportFormat): Promise<ExportOutcome | null>;
   readFile(node: NodeId): Promise<FileFrame>;
   openFile(node: NodeId): Promise<FileFrame>;
   /** Highlight spans for the file (#140); `meta.skipped` says why there are none. */
@@ -291,6 +296,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     searchNames: async (query, limit) => (await backend).searchNames(query, limit),
     searchText: async (query, limit) => (await backend).searchText(query, limit),
     searchTopic: async (query, limit) => (await backend).searchTopic(query, limit),
+    exportList: async (table, format) => (await backend).exportList(table, format),
     flyTo: async (target) => (await backend).flyTo(target),
     jumpToLevel: async (level) => (await backend).jumpToLevel(level),
     goUp: async () => (await backend).goUp(),
@@ -354,6 +360,7 @@ export const api: Api = createApi({
   searchNames: async (query, limit) => (await backend()).searchNames(query, limit),
   searchText: async (query, limit) => (await backend()).searchText(query, limit),
   searchTopic: async (query, limit) => (await backend()).searchTopic(query, limit),
+  exportList: async (table, format) => (await backend()).exportList(table, format),
   flyTo: async (target) => (await backend()).flyTo(target),
   jumpToLevel: async (level) => (await backend()).jumpToLevel(level),
   goUp: async () => (await backend()).goUp(),
