@@ -16,7 +16,8 @@
 //! the save to the map) includes presenting the frame, which needs a window
 //! and is not part of this number. Links are on, as in the app (#422): the
 //! saves start once the connections are found and measured. `--no-links`
-//! keeps them off, for comparison.
+//! keeps them off, for comparison. `--report <file> --host-label <label>`
+//! (#476) also writes the M2 gate's `live-update` report.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -27,7 +28,7 @@ use atlas_app::repo::live::{UpdateTiming, Watching};
 use atlas_app::repo::pipeline::ColdIndex;
 use atlas_app::repo::{OpenRepo, RepoOptions, RepoUpdate, SHUTDOWN_LIMIT, validate_root};
 
-const USAGE: &str = "usage: live_update <folder> --file <path in the folder> [--saves N] [--cache <dir>] [--via-save] [--no-links]";
+const USAGE: &str = "usage: live_update <folder> --file <path in the folder> [--saves N] [--cache <dir>] [--via-save] [--no-links] [--report <file> --host-label <label>]";
 
 /// The one file `--via-save` writes, as node 1.
 struct OneFile(atlas_app::api::FileEntry);
@@ -46,10 +47,24 @@ fn main() {
     let mut saves = 50u32;
     let mut via_save = false;
     let mut links = true;
+    let mut report = None;
+    let mut label = None;
     while let Some(a) = args.next() {
         match a.to_str() {
             Some("--via-save") => via_save = true,
             Some("--no-links") => links = false,
+            Some("--report") => {
+                report = Some(PathBuf::from(
+                    args.next().unwrap_or_else(|| fail("--report needs a file")),
+                ));
+            }
+            Some("--host-label") => {
+                label = Some(
+                    args.next()
+                        .and_then(|v| v.to_str().map(str::to_owned))
+                        .unwrap_or_else(|| fail("--host-label needs a label")),
+                );
+            }
             Some("--file") => {
                 file = Some(args.next().unwrap_or_else(|| fail("--file needs a path")));
             }
@@ -73,6 +88,9 @@ fn main() {
     }
     let folder = folder.unwrap_or_else(|| fail("no folder given"));
     let rel = file.unwrap_or_else(|| fail("no --file given"));
+    if report.is_some() != label.is_some() {
+        fail("--report and --host-label go together");
+    }
     let root = validate_root(&folder).unwrap_or_else(|e| fail(&e.message));
     let path = root.join(&rel);
     let original = std::fs::read(&path)
@@ -103,6 +121,7 @@ fn main() {
     // With links (#422): also until the connections are found and measured,
     // so the saves time the steady state, not the open's background pass.
     let mut linked = false;
+    let mut city_files = 0u64;
     while !(ready && live.is_some() && linked) {
         repo.drain(|u| match u {
             RepoUpdate::Index(s) if s.phase == IndexPhase::Error => {
@@ -111,6 +130,7 @@ fn main() {
             }
             RepoUpdate::Index(s) => ready = s.phase == IndexPhase::Ready,
             RepoUpdate::Live(l) => live = Some(l),
+            RepoUpdate::City { files, .. } => city_files = files as u64,
             RepoUpdate::Links(l) => {
                 linked = l.phase == atlas_api::LinksPhase::Off
                     || (l.phase == atlas_api::LinksPhase::Ready && l.measures_current);
@@ -211,6 +231,29 @@ fn main() {
     settle(&mut repo, Duration::from_millis(300));
     repo.session.shutdown(SHUTDOWN_LIMIT);
 
+    if let (Some(file), Some(label)) = (&report, &label) {
+        let input = atlas_bench::suites::app_timing::LiveInput {
+            repo_name: root
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            files: city_files,
+            links,
+            via_save,
+            save_to_map_ms: totals.clone(),
+            save_file_ms: save_ms.clone(),
+            watch_to_index_ms: runs.iter().map(|r| r.watch_to_index_ms).collect(),
+            index_ms: runs.iter().map(|r| r.index_ms).collect(),
+            apply_ms: runs.iter().filter_map(|r| r.apply_ms).collect(),
+        };
+        let ctx = atlas_bench::Context::new(label).unwrap_or_else(|e| fail(&e.to_string()));
+        let json = atlas_bench::suites::app_timing::live_update_report(&ctx, &input)
+            .and_then(|r| r.to_json())
+            .unwrap_or_else(|e| fail(&e.to_string()));
+        std::fs::write(file, json)
+            .unwrap_or_else(|e| fail(&format!("cannot write the report: {e}")));
+        println!("live_update: report written ({label})");
+    }
     let stat = |mut v: Vec<f64>| -> String {
         v.sort_by(f64::total_cmp);
         let at = |p: f64| v[((v.len() as f64 - 1.0) * p).round() as usize];
