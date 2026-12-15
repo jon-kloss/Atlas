@@ -284,6 +284,16 @@
   margin-bottom: var(--space-1, 2px);
 }
 
+/* The kept set's live region alone (overlay): out of the flow, so the box
+   keeps its height and no gap is added under the field. */
+.search-kept:not(.is-visible) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 /* The kept set's line in the docked rail (#521): label, files lit, Clear. */
 .search-kept.is-visible {
   margin-top: auto;
