@@ -1,7 +1,7 @@
 // The search box's list as data: groups, their rows, the "show all" row, and
 // moving through them with the keys. Pure, so Node can test it.
 
-import type { NameHit, TextHit, TopicHit } from "../api/bindings.ts";
+import type { NameHit, Strength, StrengthCounts, TextHit, TopicHit } from "../api/bindings.ts";
 import type { Command } from "./commands.ts";
 
 /** Rows shown per group before "show all" (plan default; the SDD sets none). */
@@ -142,6 +142,55 @@ export function moveActive(current: number, count: number, move: Move): number {
   }
 }
 
+/**
+ * A number of matches for the status line (#521): what the back end found,
+ * never the rows listed. `capped`: there may be more.
+ */
+export interface Count {
+  n: number;
+  capped: boolean;
+}
+
+export const NO_COUNT: Count = { n: 0, capped: false };
+
+export function addCounts(...parts: readonly Count[]): Count {
+  return { n: parts.reduce((a, p) => a + p.n, 0), capped: parts.some((p) => p.capped) };
+}
+
+/** An answer's own count, never fewer than the hits it sent. */
+export function answerCount(a: { hits: readonly unknown[]; total: number; totalCapped: boolean }): Count {
+  return { n: Math.max(a.total, a.hits.length), capped: a.totalCapped };
+}
+
+/**
+ * Text matches after the kind chips: the back end's count with no chip
+ * pressed; otherwise the hits left, and more may exist when it sent fewer
+ * than it found.
+ */
+export function textCount(
+  a: { hits: readonly unknown[]; total: number; totalCapped: boolean; truncated: boolean },
+  shown: number,
+  filtered: boolean,
+): Count {
+  return filtered ? { n: shown, capped: a.truncated } : answerCount(a);
+}
+
+/**
+ * Topic matches after the strength chips (#521): the back end's count with
+ * no chip pressed; otherwise the matches listed, and more may exist when the
+ * back end counted more of those strengths than it sent.
+ */
+export function topicCount(
+  a: { hits: readonly unknown[]; total: number; totalCapped: boolean; counts: StrengthCounts },
+  chips: ReadonlySet<Strength>,
+  shown: number,
+): Count {
+  if (chips.size === 0) return answerCount(a);
+  let found = 0;
+  for (const s of chips) found += a.counts[s];
+  return { n: shown, capped: found > shown };
+}
+
 /** The node a row stands for, if any: what the map previews. */
 export function rowNode(row: Row | undefined): NameHit | null {
   return row?.type === "node" ? row.hit : null;
@@ -152,6 +201,21 @@ export function rowTarget(row: Row | undefined): string | null {
   if (row?.type === "text") return row.hit.id;
   if (row?.type === "topic") return row.hit.file;
   return null;
+}
+
+/**
+ * How far down the overlay box's open list may reach (#521): above the map
+ * corner (minimap and legend) when the box is over it side to side, with
+ * `gap` between; null when the corner is not under the box. CSS pixels.
+ */
+export function listBottom(
+  place: { left: number; width: number },
+  corner: { top: number; left: number; right: number } | null,
+  gap: number,
+): number | null {
+  if (corner == null || corner.right <= corner.left) return null;
+  const clear = place.left >= corner.right + gap || place.left + place.width <= corner.left - gap;
+  return clear ? null : Math.max(0, corner.top - gap);
 }
 
 /**

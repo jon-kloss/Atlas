@@ -57,11 +57,18 @@ export function ToolRail({ children, panel, onEscape }: Slot & { panel?: ReactNo
 }
 
 /** Top centre: the search and command box (#466). Wider while its list is open. */
-export function SearchRegion({ children, open, place }: Slot & { open: boolean; place?: { left: number; width: number } }) {
+export function SearchRegion({
+  children,
+  open,
+  place,
+  listBottom = null,
+}: Slot & { open: boolean; place?: { left: number; width: number }; listBottom?: number | null }) {
+  // The open list stops above the map corner when it is under the box (#521).
+  const style = { ...place, ...(listBottom != null ? { "--search-list-bottom": `${listBottom}px` } : {}) } as React.CSSProperties;
   return (
     <div
       className={`region region-search${open ? " is-open" : ""}`}
-      style={place}
+      style={style}
       data-region="search"
       data-panel
       role="search"

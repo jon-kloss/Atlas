@@ -60,9 +60,11 @@ test("a text hit at the first, a middle and the last line of a mock file opens w
   await page.setViewportSize({ width: 1280, height: 800 });
   await open("inspector");
   const seen = new Set<number>();
-  for (let i = 0; i < 4; i++) {
+  // "config" is on the first, middle and last lines of src/main.rs and src/lib.rs
+  // in the mock (#521): lines past a short file's end are kept on its last line.
+  for (let i = 0; i < 8; i++) {
     await page.keyboard.press("Control+K");
-    await page.keyboard.type("text:mock line for src/");
+    await page.keyboard.type("text:config");
     const options = page.getByRole("listbox", { name: "Search results" }).getByRole("option");
     await expect(options.nth(i)).toContainText("line");
     const label = (await options.nth(i).textContent()) ?? "";
@@ -72,4 +74,5 @@ test("a text hit at the first, a middle and the last line of a mock file opens w
     await expect(page.getByLabel("Inspector", { exact: true }).locator(".cm-jump-line")).toHaveCount(1);
   }
   expect(seen.size).toBeGreaterThanOrEqual(3);
+  expect(seen.has(1)).toBe(true);
 });
