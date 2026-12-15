@@ -184,6 +184,10 @@ export const commands = {
 	getFirstOpen: (options?: InvokeOptions) => typedError<FirstOpen, ApiError>(__TAURI_INVOKE("get_first_open", undefined, options)),
 	/** Records what the user has seen of the open repository's first open. */
 	setFirstOpen: (seen: FirstOpen, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_first_open", { seen }, options)),
+	/** The ids of the introductions the user has already seen. */
+	getIntrosSeen: (options?: InvokeOptions) => typedError<string[], ApiError>(__TAURI_INVOKE("get_intros_seen", undefined, options)),
+	/** Records introductions as seen. */
+	markIntrosSeen: (ids: string[], options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("mark_intros_seen", { ids }, options)),
 	/**
 	 * Files and symbols by part of their name, best first: on every
 	 * keystroke. At most `limit` hits (50 at most); an empty query gives the
@@ -1378,6 +1382,8 @@ export type ScipStatus = {
 	documents: number,
 	/**  Documents whose connections are used. */
 	used: number,
+	/**  Documents read and checked that gave no exact connection. */
+	empty: number,
 	/**
 	 *  Documents skipped because their file changed since the index was
 	 *  made.

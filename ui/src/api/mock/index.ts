@@ -17,6 +17,7 @@ import type {
   ScipStatus,
   Snapshot,
   ZoomLevel,
+  Overview,
 } from "../bindings.ts";
 import { ApiFailure, type ApiBackend } from "../backend.ts";
 import { applyEvent } from "../../state/reduce.ts";
@@ -40,7 +41,8 @@ import { createMockLinks } from "./links.ts";
 import { alignClassCounts, countsFromTools } from "./lensCounts.ts";
 import { mockLight, mockMarks } from "./highlight.ts";
 import { createMockBriefing } from "./briefing.ts";
-import { createMockSearch, searchSymbolOf } from "./search.ts";
+import { createMockIntros } from "./intros.ts";
+import { createMockSearch, searchFileText, searchSymbolOf } from "./search.ts";
 import { createMockExport } from "./export.ts";
 
 export { scenarios };
@@ -173,12 +175,17 @@ export function createMockBackend(
     () => scenario.nodes,
     () => current().repo != null,
     (event) => publish(event),
+    (n) => searchFileText(scenario.nodes, n, scenario.search),
   );
 
-  const links = createMockLinks(() => scenario.nodes, () => current().repo != null, () => scenario.manyImports === true);
+  const links = createMockLinks(() => scenario.nodes, () => current().repo != null, () => scenario.manyImports === true, () => {
+    const s = current().links.scip;
+    return s?.phase === "used" ? s.used : 0;
+  });
 
   return {
     ...links,
+    ...createMockIntros(),
     ...createMockBriefing(() => scenario.briefing, scenario.firstOpen, () => current().repo != null),
     async getMinimap() {
       requireRepo();
@@ -218,7 +225,21 @@ export function createMockBackend(
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
       }
       const known = scenario.nodes.find((n) => n.id === node);
-      const o = known ? mockContainerOverview(scenario.nodes, known) ?? mockOverview(known) : mockOverview(problemNodeOf(node));
+      // A symbol a search hit names (#521): selected, it opens its file's code at its line.
+      const sym = known ? undefined : searchSymbolOf(scenario.nodes, node, scenario.search?.generatedSymbols);
+      const o: Overview | undefined = known
+        ? mockContainerOverview(scenario.nodes, known) ?? mockOverview(known)
+        : (mockOverview(problemNodeOf(node)) ??
+          (sym && {
+            kind: "symbol",
+            node: sym.symbol,
+            subkind: "function",
+            signature: null,
+            file: sym.file,
+            parent: null,
+            startLine: sym.line,
+            endLine: sym.line,
+          }));
       if (!o) throw new ApiFailure({ code: "notFound", message: `mock: no overview for ${node}` });
       return structuredClone(o);
     },
@@ -227,7 +248,7 @@ export function createMockBackend(
       if (repo == null) {
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
       }
-      return structuredClone(mockRepoOverview(scenario.nodes, repo.name));
+      return structuredClone(mockRepoOverview(scenario.nodes, repo.name, scenario.units ?? 3));
     },
     async listRankedFiles(container, lens) {
       if (current().repo == null) {
@@ -374,8 +395,12 @@ export function createMockBackend(
     },
     async listLenses() {
       // Values only while a ready index is open, as in Rust.
-      const ready = current().repo != null && current().index.phase === "ready";
-      const lenses = structuredClone(mockLenses(ready ? (scenario.lensUnits ?? SMALL_UNITS) : null));
+      // The last good city stays on the map while it updates or fails, so
+      // the legend keeps its values (#489).
+      const phase = current().index.phase;
+      const shown = current().repo != null && (phase === "ready" || phase === "updating" || phase === "error");
+      const ready = current().repo != null && phase === "ready";
+      const lenses = structuredClone(mockLenses(shown ? (scenario.lensUnits ?? SMALL_UNITS) : null));
       if (ready && scenario.manyImports === true) {
         // links-many: the class counts come from the tools' answers and the
         // file count the status shows (#587). The other scenarios keep their
@@ -473,12 +498,13 @@ export function createMockBackend(
         path == null
           ? null
           : file.endsWith(".scip")
-            ? { phase: "used", file, documents: 10, used: 8, stale: 2, reason: null, replaced: 0 }
+            ? { phase: "used", file, documents: 10, used: 8, empty: 0, stale: 2, reason: null, replaced: 0 }
             : {
                 phase: "refused",
                 file,
                 documents: 0,
                 used: 0,
+                empty: 0,
                 stale: 0,
                 reason: "the SCIP index is refused: it was made for another repository",
                 replaced: 0,

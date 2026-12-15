@@ -50,6 +50,41 @@ test("the docked top page fits its window", async ({ page, open }) => {
 // The overlay page is 32 px too tall in the links scenario; that is #533 item 5
 // and its session adds the overlay check.
 
+// #606: the tool picker and the Depth row wrap inside the panel; no sideways scroll.
+for (const width of [240, 300, 360]) {
+  test(`docked Tools panel does not scroll sideways at ${width} px`, async ({ page, open }) => {
+    await page.setViewportSize({ width, height: 752 });
+    await as(page, "rail");
+    await open("links-many");
+    await page.getByRole("navigation", { name: "Tool rail" }).getByRole("button", { name: "Tools" }).click();
+    const panel = page.getByLabel("Tool panel");
+    for (const tool of ["Blast radius", "Path between", "Cycles", "Unused"]) {
+      await panel.getByRole("radio", { name: tool }).check({ force: true });
+      await panel.getByRole("radio", { name: tool }).focus();
+      const m = await panel.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+      expect(m.sw, tool).toBe(m.cw);
+      // The focused choice's whole box (ring included) sits inside the panel.
+      const box = await panel.locator("label:has(input:focus)").first().boundingBox();
+      const pb = await panel.boundingBox();
+      expect(box!.x - 2).toBeGreaterThanOrEqual(pb!.x);
+      expect(box!.x + box!.width + 2).toBeLessThanOrEqual(pb!.x + pb!.width);
+    }
+  });
+}
+
+test("Esc on another rail button leaves the Tools panel and the focus alone", async ({ page, open }) => {
+  await page.setViewportSize({ width: 360, height: 752 });
+  await as(page, "rail");
+  await open("links");
+  const rail = page.getByRole("navigation", { name: "Tool rail" });
+  await rail.getByRole("button", { name: "Tools" }).click();
+  const lenses = rail.getByRole("button", { name: "Lenses" });
+  await lenses.focus();
+  await page.keyboard.press("Escape");
+  await expect(page.getByLabel("Tool panel")).toBeVisible();
+  await expect(lenses).toBeFocused();
+});
+
 // #587: a short docked column with a notice keeps a useful inspector, and the
 // legend scrolls inside its box instead of being cut mid-line.
 for (const [scenario, size] of [

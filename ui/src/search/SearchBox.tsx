@@ -37,7 +37,7 @@ import {
   type Row,
 } from "./model";
 import { STRENGTHS, filterText, filterTopic, getKeptLabel, isTopicQuery, keptLabel, nameLight, searchOwns, setKeptLabel, textLight, topicLight, type Light } from "./kept";
-import { noteLit } from "../state/litSet";
+import { keptSet, noteLit, restoreKept } from "../state/litSet";
 import { TextChips, TextRow } from "./TextHits";
 import { TopicChips, TopicRow } from "./TopicHits";
 import { classify, matchRuns } from "./query";
@@ -632,12 +632,14 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
     inputRef.current?.blur();
     // The box closes where it is: the camera stays, the set stays lit.
     const previous = getKeptLabel();
+    const previousSet = keptSet();
     // The label is the search's before the set arrives, so the kept line
     // (KeptLine) knows the set as the search's the moment it shows (#521).
     void close(false)
       .then(() => {
         setKeptLabel(k.label);
-        noteLit(k.label);
+        // The search's kept set (#609): put back when a writer releases its own.
+        noteLit(k.label, k.light);
         announceKept = true;
         return api.setHighlight(k.label, k.light.nodes, k.light.tiers);
       })
@@ -646,6 +648,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
         setKeptLabel(previous);
         // The lit set's owner is whoever lit what is still on the map.
         noteLit(store.getState().mirror?.highlight?.label ?? null);
+        restoreKept(previousSet);
         announceKept = false;
         console.error("atlas: could not keep the results lit", e);
       });

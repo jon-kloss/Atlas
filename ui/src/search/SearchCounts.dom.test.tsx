@@ -11,6 +11,7 @@ import { applyEvent } from "../state/reduce";
 import { atlasStore, createAtlasStore, setSearchOpen } from "../state/store";
 import { forgetLastQuery, KeptLine, SearchBox, SearchKey } from "./SearchBox";
 import { getKeptLabel, setKeptLabel } from "./kept";
+import { keptSet } from "../state/litSet";
 import type { KeyValue } from "./recent";
 
 const held = vi.hoisted(() => ({ api: undefined as unknown as Api }));
@@ -319,6 +320,8 @@ test("a failed keep leaves the set kept before as the search's (#521 review)", a
   key("Enter", { shiftKey: true });
   await settle(50);
   expect(getKeptLabel()).toBe(before);
+  // The set a writer puts back is still the one kept before (#609).
+  expect(keptSet()?.label).toBe(before);
 });
 
 test("the kept read-out is said once, not again when the lit count changes", async () => {

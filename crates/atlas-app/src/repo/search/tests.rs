@@ -350,17 +350,21 @@ fn a_newer_request_makes_the_older_answer_stale() {
     let a = s.text_with(t, "really".into(), 10).unwrap();
     assert!(!a.cancelled && !a.hits.is_empty());
 
-    // Two text requests at once: the first stops during its pause.
+    // Two text requests at once: the first stops during its pause. Both
+    // tickets are taken here, in order, so which request is newer never
+    // depends on how fast a thread starts; the first one's wait for its
+    // pause is still what ends it.
     let slow = Arc::new(SearchService::new(Duration::from_millis(400)));
     slow.opening();
     slow.open(f.root.clone(), f.store.clone());
     slow.settle();
+    let old = slow.begin(Lane::Text);
     let first = {
         let slow = slow.clone();
-        std::thread::spawn(move || slow.search_text("really".into(), 10).unwrap())
+        std::thread::spawn(move || slow.text_with(old, "really".into(), 10).unwrap())
     };
-    std::thread::sleep(Duration::from_millis(50));
-    let second = slow.search_text("shape".into(), 10).unwrap();
+    let new = slow.begin(Lane::Text);
+    let second = slow.text_with(new, "shape".into(), 10).unwrap();
     let first = first.join().unwrap();
     assert!(first.cancelled && first.hits.is_empty());
     assert!(!second.cancelled);

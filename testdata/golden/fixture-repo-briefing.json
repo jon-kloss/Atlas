@@ -827,21 +827,6 @@
       ]
     },
     {
-      "kind": "outside_world",
-      "camera": [],
-      "focus": [],
-      "sentences": [],
-      "handoff": [],
-      "missing": {
-        "what": "packages",
-        "sentence": {
-          "template": "missing_packages",
-          "values": [],
-          "text": "No outside packages are declared in the manifests Atlas reads."
-        }
-      }
-    },
-    {
       "kind": "where_next",
       "camera": [],
       "focus": [],

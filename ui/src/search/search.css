@@ -47,6 +47,9 @@
 .search-input {
   flex: 1 1 auto;
   min-width: 0;
+  /* A narrowed box (a long breadcrumb, a small window) ends the placeholder
+     with an ellipsis instead of cutting a word (#609). */
+  text-overflow: ellipsis;
   font: inherit;
   color: var(--text);
   background: transparent;

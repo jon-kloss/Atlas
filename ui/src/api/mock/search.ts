@@ -13,6 +13,7 @@
 // every match while at most the cap is sent.
 
 import { ApiFailure } from "../backend.ts";
+import { mockText } from "./files.ts";
 import type {
   NameAnswer,
   NameHit,
@@ -128,7 +129,7 @@ export function searchSymbolOf(
   nodes: NodeRef[],
   id: string,
   generated = false,
-): { symbol: NodeRef; file: NodeRef } | undefined {
+): { symbol: NodeRef; file: NodeRef; line: number } | undefined {
   if (!/^[0-9a-f]{1,16}$/i.test(id)) return undefined;
   // Symbol ids carry their file's id: look in that file alone.
   const fileId = (BigInt(`0x${id}`) & ((1n << 60n) - 1n)) >> 4n;
@@ -136,7 +137,9 @@ export function searchSymbolOf(
   const e = entries(owner, generated).find((x) => x.kind === "symbol" && x.id === id);
   const file = e && nodes.find((n) => n.id === e.file);
   if (!e || !file) return undefined;
-  return { symbol: { id: e.id, kind: "symbol", name: e.qualified, path: e.path }, file };
+  // The line it starts on, inside the file the Code tab shows (#601).
+  const line = fittedLines(e, nodes, generated, new Map())[0]?.line ?? 1;
+  return { symbol: { id: e.id, kind: "symbol", name: e.qualified, path: e.path }, file, line };
 }
 
 /** As Rust: `noRepository` with none open, `notFound` until the first index is ready. */
@@ -161,6 +164,7 @@ export function createMockSearch(
     );
   const textIndex = options.textIndex !== false;
   const all = () => entries(nodes(), options.generatedSymbols === true);
+  const fitted = (e: Entry, counts: Map<string, number>) => fittedLines(e, nodes(), options.generatedSymbols === true, counts);
 
   return {
     async searchNames(query, limit) {
@@ -208,8 +212,9 @@ export function createMockSearch(
       const words = textWords(query);
       const found: { hit: TextHit; score: number; rank: number }[] = [];
       if (words.length > 0) {
+        const counts = new Map<string, number>();
         for (const e of all()) {
-          const lines = linesOf(e);
+          const lines = fitted(e, counts);
           const text = lines.map((l) => l.text.toLowerCase()).join("\n");
           if (!words.every((w) => text.includes(w))) continue;
           const matched = lines.filter((l) => words.some((w) => l.text.toLowerCase().includes(w)));
@@ -336,6 +341,45 @@ function linesOf(e: Entry): MockLine[] {
     { line: at + 4, text: `let msg = "${short} failed: no ${stem} found";`, column: "string" },
     { line: at + 6, text: `${e.qualified.replace(/::/g, "_").toLowerCase()}_inner(config)?;`, column: "ident" },
   ];
+}
+
+/**
+ * The text of a file in a scenario with generated symbols (#521, #601): every
+ * line the text search names sits at its number, the others are blank, so a
+ * hit opens on the line it quotes. `null` in other scenarios.
+ */
+export function searchFileText(nodes: NodeRef[], file: NodeRef, options: MockSearchOptions | undefined): string | null {
+  if (options?.generatedSymbols !== true || file.kind !== "file") return null;
+  const lines = entries(nodes.filter((n) => n.id === file.id), true).flatMap(linesOf);
+  if (lines.length === 0) return null;
+  const out = Array.from({ length: Math.max(...lines.map((l) => l.line)) }, () => "");
+  for (const l of lines) out[l.line - 1] = l.text;
+  return `${out.join("\n")}\n`;
+}
+
+/**
+ * An entry's lines, kept inside its file as the Code tab shows it (#601): in a
+ * scenario without generated symbols the mock file is short, so a line past
+ * its end moves to the last line, and two lines on one number become one.
+ */
+function fittedLines(e: Entry, nodes: NodeRef[], generated: boolean, counts: Map<string, number>): MockLine[] {
+  const lines = linesOf(e);
+  if (generated) return lines;
+  let count = counts.get(e.file);
+  if (count === undefined) {
+    const f = nodes.find((n) => n.id === e.file);
+    count = f ? Math.max(1, mockText(f).split("\n").length - 1) : 1;
+    counts.set(e.file, count);
+  }
+  const seen = new Set<number>();
+  const out: MockLine[] = [];
+  for (const l of lines) {
+    const line = Math.min(l.line, count);
+    if (seen.has(line)) continue;
+    seen.add(line);
+    out.push({ ...l, line });
+  }
+  return out;
 }
 
 /** The words of a text query, lowercased, quotes dropped, a trailing `*` dropped. */

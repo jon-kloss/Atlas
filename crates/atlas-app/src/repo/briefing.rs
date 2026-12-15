@@ -375,7 +375,8 @@ mod tests {
         assert_eq!(what.kind, BriefingRowKind::WhatThisIs);
         let q = what.quote.as_ref().expect("the README's first paragraph");
         assert_eq!(q.file.path.as_deref(), Some("README.md"));
-        assert_eq!(b.tour.len(), 6);
+        // The fixture declares no outside package: that stop is left out
+        // (#579).
         let kinds: Vec<StopKind> = b.tour.iter().map(|s| s.kind).collect();
         assert_eq!(
             kinds,
@@ -384,7 +385,6 @@ mod tests {
                 StopKind::FrontDoor,
                 StopKind::OnePathThrough,
                 StopKind::Heart,
-                StopKind::OutsideWorld,
                 StopKind::WhereNext
             ]
         );
@@ -403,7 +403,7 @@ mod tests {
         let nodes = super::super::nodes::RepoNodes::new(root, graph);
         let other = tempfile::tempdir().unwrap();
         let b = nodes.briefing_in(Some(other.path())).unwrap();
-        assert_eq!(b.tour.len(), 6);
+        assert_eq!(b.tour.len(), 5);
         assert!(!b.missing.is_empty(), "history is said to be missing");
     }
 
