@@ -172,6 +172,8 @@ pub(super) struct Main {
     index: Vec<IndexState>,
     stages: Vec<SceneStage>,
     batches: usize,
+    /// Lens sets the scene sent (a lens shown or its values changed).
+    lens_sets: usize,
     ready: Vec<OpenTiming>,
     branch_seen: bool,
     git: Option<atlas_api::GitState>,
@@ -188,6 +190,10 @@ pub(super) struct Main {
     links: Vec<LinksUpdate>,
     history: Vec<super::HistoryUpdate>,
     highlights: Vec<Option<crate::session::HighlightShown>>,
+    /// Highways handed to the map (#454), and whether any came before
+    /// the index was ready.
+    ribbons: Vec<super::ribbons::RibbonsShown>,
+    ribbons_before_ready: bool,
 }
 
 fn open(root: &Path, cache: &Path, pipeline: Arc<dyn Pipeline>) -> Main {
@@ -213,6 +219,7 @@ fn open_live(
         index: Vec::new(),
         stages: Vec::new(),
         batches: 0,
+        lens_sets: 0,
         ready: Vec::new(),
         branch_seen: false,
         git: None,
@@ -227,6 +234,8 @@ fn open_live(
         links: Vec::new(),
         history: Vec::new(),
         highlights: Vec::new(),
+        ribbons: Vec::new(),
+        ribbons_before_ready: false,
     }
 }
 
@@ -248,8 +257,10 @@ impl Main {
                 RepoUpdate::Scene(b) => {
                     self.batches += 1;
                     for d in &b.diffs {
-                        if let SceneDiff::Stage(s) = d {
-                            self.stages.push(*s);
+                        match d {
+                            SceneDiff::Stage(s) => self.stages.push(*s),
+                            SceneDiff::LensSet { .. } => self.lens_sets += 1,
+                            _ => {}
                         }
                     }
                 }
@@ -264,6 +275,10 @@ impl Main {
                 RepoUpdate::Links(l) => self.links.push(l),
                 RepoUpdate::History(h) => self.history.push(h),
                 RepoUpdate::Highlight(h) => self.highlights.push(h),
+                RepoUpdate::Ribbons(r) => {
+                    self.ribbons_before_ready |= self.ready.is_empty();
+                    self.ribbons.push(r);
+                }
             }
         }
     }
@@ -573,6 +588,7 @@ fn the_frame_budget_spreads_large_scenes() {
         held: None,
         lens: LensId::Structure,
         theme: atlas_api::Theme::Night,
+        grain: None,
         dead: false,
         timing: None,
         update_timing: None,
@@ -742,6 +758,19 @@ mod live_fake {
             self.inner.lock().unwrap().is_some()
         }
 
+        /// New outgoing edges for some files in the live graph, as a link
+        /// update applies them (#454), then the update's report.
+        pub fn set_edges(&self, delta: &atlas_graph::EdgeDelta) {
+            let files: Vec<NodeId> = delta.files.iter().map(|(f, _)| *f).collect();
+            {
+                let mut g = self.graph.lock().unwrap();
+                let mut next = (**g.as_ref().expect("live graph")).clone();
+                next.apply_edges(delta).unwrap();
+                *g = Some(Arc::new(next));
+            }
+            self.links(files, 0);
+        }
+
         /// One event of the history run as the index reports it (#443).
         pub fn history(&self, e: atlas_index::HistoryEvent) {
             let guard = self.inner.lock().unwrap();
@@ -762,6 +791,17 @@ mod live_fake {
                 },
                 files,
             });
+        }
+
+        /// The store written and the graph reloaded with no event, as the
+        /// measure stage does before it reports (#444).
+        pub fn quietly(&self, write: impl FnOnce(&mut WriteTx<'_>) -> atlas_core::Result<()>) {
+            let mut guard = self.inner.lock().unwrap();
+            let inner = guard.as_mut().expect("live index running");
+            let store = inner.session.current_mut().unwrap();
+            store.write(write).unwrap();
+            let g = Graph::load(store, Load::Structure).unwrap();
+            *self.graph.lock().unwrap() = Some(Arc::new(g));
         }
 
         /// One update as the watcher thread runs it: `Updating`, `delay`
@@ -1168,7 +1208,7 @@ fn shutdown_does_not_wait_for_a_live_index_still_opening() {
 }
 
 #[test]
-fn a_ready_index_publishes_both_lenses_with_real_scales() {
+fn a_ready_index_publishes_every_lens_with_real_scales() {
     use atlas_api::LensScale;
     let (_tmp, root, cache) = dirs();
     let fake = Fake::new(10, 0);
@@ -1176,13 +1216,37 @@ fn a_ready_index_publishes_both_lenses_with_real_scales() {
     m.until(LIMIT, |m| !m.ready.is_empty() && !m.lenses.is_empty());
     let l = m.lenses.last().unwrap();
     let ids: Vec<_> = l.iter().map(|i| i.id).collect();
-    assert_eq!(ids, [LensId::Structure, LensId::Size]);
+    assert_eq!(
+        ids,
+        [
+            LensId::Structure,
+            LensId::Size,
+            LensId::Dependencies,
+            LensId::Cycles,
+            LensId::Unused
+        ]
+    );
     assert!(
         matches!(&l[0].scale, LensScale::Categorical { entries, .. } if !entries.is_empty()),
         "{:?}",
         l[0].scale
     );
-    assert!(l[0].note.is_some());
+    assert!(l[0].note.is_none());
+    assert!(l[0].uses_connections && !l[1].uses_connections);
+    assert!(
+        matches!(&l[2].scale, LensScale::TwoHue { min, max, .. } if *min == 0.0 && *max == 0.0),
+        "{:?}",
+        l[2].scale
+    );
+    // No measures: every file is in the quiet class.
+    let LensScale::Classes { classes } = &l[3].scale else {
+        panic!("{:?}", l[3].scale);
+    };
+    assert_eq!(classes.len(), 2);
+    assert!(classes[0].files > 0 && classes[1].files == 0);
+    assert_eq!(classes[0].colour, None);
+    assert_eq!(classes[1].colour.as_deref(), Some("#D55E00"));
+    assert!(l[4].note.as_deref().is_some_and(|n| n.contains("M3")));
     let LensScale::Sequential { min, max, unit } = &l[1].scale else {
         panic!("{:?}", l[1].scale);
     };
@@ -1412,6 +1476,33 @@ fn link_changes_reach_the_interface_and_measures_wait_for_quiet() {
     );
 }
 
+/// #444: when a measure run lands, the shown lens is sent to the scene
+/// again with the new values and the legends carry the new ranges, with no
+/// file change needed.
+#[test]
+fn new_measures_reach_the_lenses() {
+    use atlas_api::LensScale;
+    let (_tmp, _root, _cache, mut m, ctl) = open_with_live(9);
+    let id = row(&fake_path(4)).id;
+    ctl.quietly(|w| {
+        w.set_metrics(&[
+            (id, atlas_core::MetricKey::FanOut, 4.0),
+            (id, atlas_core::MetricKey::Reach, 6.0),
+        ])
+    });
+    let before = m.lens_sets;
+    let c = ctl.clone();
+    let has_fan_out = |m: &Main| {
+        m.lenses
+            .last()
+            .is_some_and(|l| matches!(l[2].scale, LensScale::TwoHue { max, .. } if max == 4.0))
+    };
+    on_watcher(&mut m, move || c.links(Vec::new(), 0), has_fan_out);
+    assert!(m.links.last().unwrap().measures_current);
+    // Structure (shown) reads reach: the scene got the new values.
+    m.until(LIMIT, |m| m.lens_sets > before);
+}
+
 fn ask(label: &str, nodes: Vec<NodeId>) -> Option<crate::session::HighlightAsk> {
     Some(crate::session::HighlightAsk {
         label: label.into(),
@@ -1476,6 +1567,186 @@ fn a_highlight_lights_files_and_follows_changes() {
     let seen = m.highlights.len();
     m.until(LIMIT, |m| m.highlights.len() > seen);
     assert_eq!(m.highlights.last(), Some(&None));
+}
+
+// --------------------------------------------------------- highways (#454)
+
+/// An import from `from` to `to`, as the only outgoing edge of `from`.
+fn import(from: usize, to: usize) -> (NodeId, Vec<atlas_graph::FileEdge>) {
+    (
+        row(&fake_path(from)).id,
+        vec![atlas_graph::FileEdge {
+            dst: row(&fake_path(to)).id,
+            kind: atlas_core::EdgeKind::Imports,
+            confidence: atlas_core::Confidence::Exact,
+            count: 1,
+        }],
+    )
+}
+
+#[test]
+fn highways_follow_the_connections_and_the_zoom_level() {
+    use atlas_scene::ribbons::Grain;
+    let (_tmp, root, cache) = dirs();
+    let ctl = Arc::new(Ctl::default());
+    ctl.links_on.store(true, Ordering::SeqCst);
+    let mut m = open_live(
+        &root,
+        &cache,
+        Fake::new(9, 0),
+        Arc::new(Starter(ctl.clone())),
+    );
+    // The map is at Modules level from the start (the three folders of the
+    // fake are three modules of one district).
+    m.repo.set_grain(Some(Grain::Module));
+    m.until(LIMIT, |m| {
+        m.live.iter().any(|l| l.on) && m.phase() == Some(IndexPhase::Ready)
+    });
+    // A new index holds no connections: no highways yet.
+    assert!(m.ribbons.iter().all(|r| r.ribbons.is_empty()));
+    // The first pass finds an import between two modules: one highway.
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || {
+            c.set_edges(&atlas_graph::EdgeDelta {
+                files: vec![import(0, 1)],
+            })
+        },
+        |m| m.ribbons.last().is_some_and(|r| r.ribbons.len() == 1),
+    );
+    assert!(
+        !m.ribbons_before_ready,
+        "highways came before the buildings"
+    );
+    let last = m.ribbons.last().unwrap();
+    assert_eq!(last.grain, Some(Grain::Module));
+    assert_eq!(last.ribbons[0].count, 1);
+    assert_eq!(last.ribbons[0].kind, atlas_core::EdgeKind::Imports);
+    // A save adds an import between two other modules: a second highway.
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || {
+            c.set_edges(&atlas_graph::EdgeDelta {
+                files: vec![import(3, 2)],
+            })
+        },
+        |m| m.ribbons.last().is_some_and(|r| r.ribbons.len() == 2),
+    );
+    // One inside a module: no highway for it.
+    let c = ctl.clone();
+    let sent = m.ribbons.len();
+    on_watcher(
+        &mut m,
+        move || {
+            c.set_edges(&atlas_graph::EdgeDelta {
+                files: vec![import(4, 1)],
+            })
+        },
+        |m| m.links.last().is_some_and(|l| l.files.is_some()),
+    );
+    std::thread::sleep(Duration::from_millis(100));
+    m.frame();
+    assert_eq!(
+        m.ribbons.len(),
+        sent,
+        "an edge inside a module changed the highways"
+    );
+    // Files level and closer: cleared; back to Modules: shown again.
+    m.repo.set_grain(None);
+    m.until(LIMIT, |m| {
+        m.ribbons.last().is_some_and(|r| r.ribbons.is_empty())
+    });
+    m.repo.set_grain(Some(Grain::Module));
+    m.until(LIMIT, |m| {
+        m.ribbons.last().is_some_and(|r| r.ribbons.len() == 2)
+    });
+    // Systems level: one district, so no highway between districts.
+    m.repo.set_grain(Some(Grain::District));
+    m.until(LIMIT, |m| {
+        m.ribbons.last().is_some_and(|r| r.ribbons.is_empty())
+    });
+    // A save that removes the first import takes its highway away.
+    m.repo.set_grain(Some(Grain::Module));
+    m.until(LIMIT, |m| {
+        m.ribbons.last().is_some_and(|r| r.ribbons.len() == 2)
+    });
+    let c = ctl.clone();
+    let gone = row(&fake_path(0)).id;
+    on_watcher(
+        &mut m,
+        move || {
+            c.set_edges(&atlas_graph::EdgeDelta {
+                files: vec![(gone, Vec::new())],
+            })
+        },
+        |m| m.ribbons.last().is_some_and(|r| r.ribbons.len() == 1),
+    );
+    // The repository closes: the ribbon thread ends with the driver, so
+    // every sender of the updates is gone.
+    assert!(m.repo.session.shutdown(SHUTDOWN_LIMIT));
+    let end = Instant::now() + LIMIT;
+    loop {
+        match m.repo.rx.try_recv() {
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+            _ => {
+                assert!(
+                    Instant::now() < end,
+                    "the ribbon thread outlived the driver"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+}
+
+/// #454: the shell passes the zoom level's grain every frame; only a
+/// change reaches the driver, one message per change of level.
+#[test]
+fn the_grain_is_sent_once_per_change() {
+    use atlas_scene::ribbons::Grain;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (_out, out_rx) = std::sync::mpsc::channel();
+    let session = RepoSession {
+        tx: Some(tx),
+        stop: Arc::new(AtomicBool::new(false)),
+        cancel: Arc::new(Mutex::new(Arc::new(AtomicBool::new(false)))),
+        join: None,
+    };
+    let mut repo = OpenRepo {
+        session,
+        rx: out_rx,
+        held: None,
+        lens: LensId::Structure,
+        theme: atlas_api::Theme::Night,
+        grain: None,
+        dead: false,
+        timing: None,
+        update_timing: None,
+    };
+    // A camera move over many frames: Systems, then Modules, then closer.
+    let frames = [
+        None,
+        Some(Grain::District),
+        Some(Grain::District),
+        Some(Grain::District),
+        Some(Grain::Module),
+        Some(Grain::Module),
+        None,
+        None,
+    ];
+    for g in frames {
+        repo.set_grain(g);
+    }
+    let sent: Vec<Option<Grain>> = rx
+        .try_iter()
+        .filter_map(|m| match m {
+            driver::Msg::Grain(g) => Some(g),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, [Some(Grain::District), Some(Grain::Module), None]);
 }
 
 /// A tiered highlight (#449, blast radius by depth) lights and counts like

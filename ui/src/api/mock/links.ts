@@ -12,6 +12,11 @@
 //   from f0 (Resolved): not dependencies, so only the Connections tab lists
 //   them, enough rows there to need its window (#506).
 //
+// - in a scenario with `manyImports`, cycles lists four rings of files (12, 7,
+//   4 and 2; loops shorter than their members) and three of folders, and
+//   unused lists the file f(n-3), 22 unused symbols and 30 possibly unused
+//   ones, all nodes `select` knows, so each list needs "Show all" (#509, #549).
+//
 // A module, unit or region stands for every file; a symbol for the first file.
 // Rust's rules are in crates/atlas-app/src/repo/queries.rs.
 
@@ -177,7 +182,7 @@ export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean, 
       const perDistrict = rows.length > 0 ? [{ district, count: rows.length }] : [];
       return frame(rows, { query: "blastRadius", node, depth: d, perDepth, perDistrict }, includePossible, node.kind === "symbol" ? "symbol" : "file");
     },
-    async getPathsBetween(from, to, maxPaths) {
+    async getPathsBetween(from, to, maxPaths, includePossible = false) {
       const { f, edges } = ready();
       const a = find(f, from);
       const b = find(f, to);
@@ -188,7 +193,7 @@ export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean, 
           const next: number[] = [];
           for (const n of frontier) {
             for (const e of edges) {
-              if (e.src === n && accepts(e, false) && !prev.has(e.dst)) {
+              if (e.src === n && accepts(e, includePossible) && !prev.has(e.dst)) {
                 prev.set(e.dst, n);
                 next.push(e.dst);
               }
@@ -212,11 +217,30 @@ export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean, 
       } else if (!path) {
         direction = "none";
       }
-      const rows = (path ?? []).map((i, step) => ({ ...row(f[i]), count: step }));
-      return frame(rows, { query: "paths", from: a.node, to: b.node, direction, paths: path ? 1 : 0 }, false);
+      // As Rust: a step carries the strongest accepted edge from the step before, the first row the weakest link.
+      const link = (x: number, y: number): Confidence =>
+        edges.filter((e) => e.src === x && e.dst === y && accepts(e, includePossible)).map((e) => e.confidence).sort((p, q) => RANK.indexOf(q) - RANK.indexOf(p))[0] ?? "possible";
+      const links0 = (path ?? []).slice(1).map((i, k) => link(path![k]!, i));
+      const weakest = [...links0].sort((p, q) => RANK.indexOf(p) - RANK.indexOf(q))[0] ?? null;
+      const rows = (path ?? []).map((i, step) => ({ ...row(f[i]), count: step, confidence: step === 0 ? weakest : links0[step - 1]! }));
+      return frame(rows, { query: "paths", from: a.node, to: b.node, direction, paths: path ? 1 : 0 }, includePossible);
     },
     async listCycles(modules, includePossible) {
       const { f } = ready();
+      if (manyImports() && f.length >= 25) {
+        // Shapes the real index gives (#549): rings of different sizes, each
+        // with a loop that is a short subset of its members, and folder rings
+        // with full paths. They are independent of the edges above.
+        const pool = modules ? nodes().filter((n) => n.kind === "module" && (n.path ?? "").startsWith("crates/")) : f;
+        const spec = modules ? [{ size: 3, loop: 3 }, { size: 2, loop: 2 }, { size: 2, loop: 2 }] : [{ size: 12, loop: 9 }, { size: 7, loop: 5 }, { size: 4, loop: 4 }, { size: 2, loop: 2 }];
+        const rows: LinkRow[] = [];
+        let at = 0;
+        spec.forEach((r, group) => {
+          pool.slice(at, at + r.size).forEach((n, i) => rows.push({ ...row(n), group, count: i < r.loop ? i + 1 : 0 }));
+          at += r.size;
+        });
+        return frame(rows, { query: "cycles", modules, sizes: spec.map((r) => r.size) }, includePossible);
+      }
       const size = f.length - 1;
       if (modules || size < 2) return frame([], { query: "cycles", modules, sizes: [] }, includePossible);
       const rows = f.slice(0, size).map((n, i) => ({ ...row(n), count: i + 1 }));
@@ -226,16 +250,27 @@ export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean, 
     async listUnused(includePossible) {
       const { f } = ready();
       const last = f.length >= 2 ? f[f.length - 1] : undefined;
-      const rows = last && includePossible ? [{ ...row(last), level: "possiblyUnused" as const, count: 40 }] : [];
+      const sure: LinkRow[] = [];
+      const maybe: LinkRow[] = [];
+      if (manyImports() && f.length >= 25) {
+        sure.push({ ...row(f[f.length - 3]), level: "unused", count: 120 });
+        const symbols = nodes().filter((n) => n.kind === "symbol");
+        symbols.filter((n) => n.name.startsWith("util::helper_")).forEach((n, i) => sure.push({ ...row(n), level: "unused", line: 10 + 3 * i }));
+        if (includePossible)
+          symbols.filter((n) => n.name.startsWith("util::maybe_")).forEach((n, i) => maybe.push({ ...row(n), level: "possiblyUnused", line: 7 + 5 * i }));
+      }
+      const rows = [...sure, ...(last && includePossible ? [{ ...row(last), level: "possiblyUnused" as const, count: 40 }] : []), ...maybe];
       return frame(
         rows,
         {
           query: "unused",
-          files: 0,
+          files: sure.length > 0 ? 1 : 0,
           possiblyUnusedFiles: last ? 1 : 0,
-          symbols: 0,
-          possiblyUnusedSymbols: 0,
-          note: "Found by static analysis and provisional (mock).",
+          symbols: sure.length > 0 ? sure.length - 1 : 0,
+          possiblyUnusedSymbols: manyImports() && f.length >= 25 ? 30 : 0,
+          // As Rust words it (PROVISIONAL_NOTE in atlas-api).
+          note:
+            "Found by static analysis and provisional until entry points and adapters exist: main functions, test runners, framework handlers and scripts can look unused. Files with an exported symbol, entry-named files and test files are never listed.",
         },
         includePossible,
         "symbol",

@@ -38,6 +38,29 @@ export const statusStrings = {
     updating: "updating connections",
     measuring: "measuring connections",
   },
+  /**
+   * A SCIP index given for the repository (#457, SDD 18.3): what it gave,
+   * or why it is not used. `file` is the index file's name.
+   */
+  scip: {
+    reading: (file: string) => `SCIP: reading ${file}`,
+    importing: (file: string) => `SCIP: using ${file}`,
+    used: (used: string, documents: string, stale: string, n: number) =>
+      `SCIP: ${used} of ${documents} ${n === 1 ? "document" : "documents"} used, ${stale} stale`,
+    replaced: (files: string, n: number) =>
+      `${files} ${n === 1 ? "file" : "files"} changed since, found by static analysis`,
+    refused: (reason: string) => `SCIP not used: ${reason}`,
+    dropped: "SCIP: replaced after a large change; read again at the next open",
+    /** The hover text: where the numbers come from. */
+    title: (file: string) =>
+      `${file}: exact connections from a SCIP index for the files it covers; stale documents keep the connections found by static analysis.`,
+  },
+  /**
+   * Its introduction at first contact (decision 0039), shown by story 30's
+   * mechanism; nothing shows it yet.
+   */
+  scipIntro:
+    "Connections come from static analysis. Point Atlas at a SCIP index of this repository and the files it covers get exact connections; the status area says how many documents were used.",
   /** Ready, while the git history is read after the city is shown (#443). */
   history: {
     reading: (commits: string) => `reading history: ${commits} commits`,
@@ -161,9 +184,27 @@ export const inspectorStrings = {
   },
   badgesLabel: "Notes about this file",
   lensesLabel: "Lens values",
-  lensName: { structure: "Structure", size: "Size" },
+  lensName: {
+    structure: "Structure",
+    size: "Size",
+    dependencies: "Dependencies",
+    cycles: "Cycles",
+    unused: "Unused",
+  },
   lensSizeLines: (n: string) => `${n} lines of code`,
   lensSizeBytes: (n: string) => `${n} on disk`,
+  /** A graph lens's value (#444), e.g. "Structure: 12 files that depend on it". */
+  lensGraphValue: (lens: string, n: string, unit: string) => `${lens}: ${n} ${unit}`,
+  /** A class lens's value, e.g. "Unused: Possibly unused, 40 lines that could be removed". */
+  lensClassValue: (lens: string, cls: string, n: string, unit: string) => `${lens}: ${cls}, ${n} ${unit}`,
+  /** The height unit of each lens, as the lens table names it. */
+  lensHeightUnit: {
+    structure: "files that depend on it",
+    size: "lines",
+    dependencies: "files that need it",
+    cycles: "files in the cycle",
+    unused: "lines that could be removed",
+  },
   symbolsTitle: (n: string) => `Symbols (${n})`,
   symbolsLabel: "Symbols in source order",
   symbolsNone: "No symbols found.",
@@ -238,10 +279,12 @@ export const inspectorStrings = {
   rankedRowLabel: (path: string, value: string | null) =>
     value == null ? `${path}. Go to it` : `${path}, ${value}. Go to it`,
   rankedValueLines: (n: string) => `${n} lines`,
+  /** A ranked value in another lens's height unit, e.g. "12 files that depend on it". */
+  rankedValue: (n: string, unit: string) => `${n} ${unit}`,
   rankedNone: "No files here.",
   rankedFailed: "Could not load the files.",
   rankedPartial: (shown: string, total: string) => `Showing the first ${shown} of ${total}`,
-  rankedStructureNote: "The Structure lens has no height: files are in path order.",
+  rankedNotMeasured: "The connections are not measured yet: values may be 0 or out of date.",
   fileLink: (name: string) => `Select file ${name}`,
   parentLink: (name: string) => `Select ${name}`,
 } as const;
@@ -346,7 +389,34 @@ export const legend = {
   range: (min: string, max: string, unit: string): string => `${min} to ${max} ${unit}`,
   /** The bar's accessible name. */
   barLabel: (unit: string): string => `Colour scale in ${unit}, Fewer to More`,
+  /** The two-hue bar's accessible name (SDD 9: a good and a bad end). */
+  twoHueLabel: (unit: string): string => `Colour scale in ${unit}, from few (good) to many (bad)`,
+  classList: "Classes",
+  /** A class chip's count, e.g. "8 files". */
+  classFiles: (n: string, count: number): string => `${n} ${count === 1 ? "file" : "files"}`,
+  /** Notes for a lens whose values come from the connections (#444). */
+  connectionsOff: "Needs the connections between files, which are not available yet: every file shows 0.",
+  connectionsResolving: "The connections between files are being found: values appear when they are measured.",
+  connectionsStale: "Waiting for the connections to be measured: values may be missing or from before the last change.",
   shapes: "Shapes",
+};
+
+/**
+ * Introductions of the graph lenses (decision 0039, three levels), kept
+ * here until the shared introduction mechanism (M2 story 30) shows them.
+ * Level 1: found in the Lenses panel next to Structure and Size. Level 2:
+ * choosing one is a click; the legend explains colour and height. Level 3:
+ * the question each answers about this repository.
+ */
+export const lensIntro = {
+  dependencies:
+    "Which files does everything lean on, and which lean on many others? Tall towers are needed by many files; orange ones need many.",
+  cycles:
+    "Do files depend on each other in a loop? Coloured towers are in a cycle; the taller, the more files the loop takes in.",
+  unused:
+    "What could be deleted? Coloured towers have nothing that uses them; light ones only uncertain connections. Provisional until entry points exist.",
+  structure:
+    "How is this repository built, and what holds it up? Colour shows the unit, height how many files depend on each one.",
 };
 
 /** The legend's first line while a set is lit (#348, usability ideas 5.4). */
@@ -372,6 +442,17 @@ export const shapes = {
   drum: "Drum: assets",
   slab: "Slab: documentation",
   ghost: "Ghost: generated or vendored",
+};
+
+/** Highways on the map (#454, decision 0039). Introduction text only:
+ * nothing shows it until the shared teaching mechanism (story 30). */
+export const highways = {
+  /** Level 1: what they are, the first time they appear. */
+  intro: "Highways show which parts of the code use which. The wider the road, the more connections.",
+  /** Level 2: there is no control; the zoom level picks the detail. */
+  howTo: "Zoom out for highways between districts, in for highways between modules. Closer in they give way to the buildings.",
+  /** Level 3: the question about the repository they answer. */
+  question: "Which parts of this repository depend on each other, and how much?",
 };
 
 /** The Connections tab (#448, SDD 6.5, 17.1). Repository text is inserted as text. */
@@ -414,6 +495,71 @@ export const connectionsStrings = {
     `${path}, ${kind}, ${confidence}, ${refs}`,
   partial: (shown: string, total: string): string => `Showing ${shown} of ${total} connections.`,
   openFailed: "Could not open the code for this connection.",
+};
+
+/**
+ * First open (#367; SDD 11.1, 11.2; decision 0040): the briefing, the
+ * "Show me around" tour and its stops. The sentences inside rows and stops
+ * come from Rust (atlas-index's templates); only the frame is here.
+ */
+export const firstOpenStrings = {
+  briefingLabel: "Briefing",
+  briefingTitle: "Briefing",
+  linksPending: "Connections are still being found: landmarks, paths and boundaries fill in when they are.",
+  /** The fold that holds the rows after the short form. */
+  more: "More about this repository",
+  less: "Fewer details",
+  row: {
+    whatThisIs: "What this is",
+    parts: "Its parts",
+    frontDoor: "Front door",
+    landmarks: "Landmarks",
+    outsideWorld: "Outside world",
+    whereTheActionIs: "Where the action is",
+    watchOut: "Watch out",
+    bigPicture: "Big picture",
+    boundaries: "Boundaries",
+  },
+  /** Where a quote comes from: "README.md, lines 3 to 5". */
+  quotedFrom: (path: string, lines: [number, number] | null): string =>
+    lines == null ? `From ${path}` : lines[0] === lines[1] ? `From ${path}, line ${lines[0]}` : `From ${path}, lines ${lines[0]} to ${lines[1]}`,
+  quoteCut: "(cut short)",
+  /** A place link's accessible name: "Fly to core/src/lib.rs". */
+  flyTo: (place: string): string => `Fly to ${place}`,
+  purposesLabel: "What each part is for",
+  repositoryRoot: "the repository",
+  /** The tour offer. */
+  start: (stops: number, minutes: number): string => `Show me around (${stops} stops, about ${minutes} minutes)`,
+  skip: "Skip",
+  returnTo: (stop: number, stops: number): string => `Return to the tour (stop ${stop} of ${stops})`,
+  again: "Show me around again",
+  /** The tour card. */
+  tourLabel: "Tour",
+  stopOf: (stop: number, stops: number): string => `Stop ${stop} of ${stops}`,
+  stop: {
+    city: "The city",
+    frontDoor: "The front door",
+    onePathThrough: "One path through",
+    heart: "The heart",
+    outsideWorld: "The outside world",
+    whereNext: "Where to next",
+  },
+  /** The highlight set's label while a stop is lit: "Tour: The heart". */
+  litLabel: (title: string): string => `Tour: ${title}`,
+  back: "Back",
+  next: "Next",
+  finish: "Finish",
+  explore: "Explore from here",
+  close: "Close tour",
+  handoff: {
+    map: "Explore the map",
+    code: "Show this file",
+    readingOrder: "Reading order from here",
+    blastRadius: "What depends on this",
+    search: "Find something",
+    timeline: "See how it grew",
+    learningMode: "Turn on learning mode",
+  },
 };
 
 /**
@@ -536,6 +682,10 @@ export const search = {
     themeBlueprint: "Theme: Blueprint",
     lens: (name: string): string => `Lens: ${name}`,
     openLenses: "Open the Lenses panel",
+    /** A SCIP index (#457): the row before a path is typed, and with one. */
+    scipAsk: "Use a SCIP index (type scip and its path)",
+    scipUse: (path: string): string => `Use SCIP index: ${path}`,
+    scipForget: (file: string): string => `Stop using the SCIP index ${file}`,
   },
   commandFailed: "The command did not run.",
 };

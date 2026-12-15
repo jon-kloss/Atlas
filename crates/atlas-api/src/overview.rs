@@ -62,14 +62,18 @@ pub enum Badge {
     NotParsedTooLarge,
 }
 
-/// What the active lens reads from this file. In M1 the Structure lens has
-/// no value (height is flat) and the Size lens reads lines of code, or
-/// bytes for an asset.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Type)]
+/// What a lens reads from this file: its height value (Size: lines of
+/// code, or bytes for an asset). The lenses built on the connections are
+/// listed once the connections are measured (#444); a class lens also names
+/// the file's class, so colour is never the only signal.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LensValue {
     pub lens: LensId,
     pub value: f64,
+    /// The class the file is in, for a lens that colours by class (Cycles,
+    /// Unused).
+    pub class: Option<String>,
 }
 
 /// One symbol of a file, in source order. Methods follow their class with
@@ -289,6 +293,7 @@ mod tests {
             lens_values: vec![LensValue {
                 lens: LensId::Size,
                 value: 10.0,
+                class: None,
             }],
             symbols: vec![],
             symbols_total: 0,

@@ -4,7 +4,8 @@
 // Rust side: crates/atlas-app/src/api/binary.rs. Frame format: frame.ts.
 
 import { invoke } from "@tauri-apps/api/core";
-import type { ApiError, BytesMeta, EdgeKind, LensId, NodeId, SaveOutcome } from "./bindings.ts";
+import type { ApiError, Briefing, BytesMeta, EdgeKind, LensId, NodeId, SaveOutcome } from "./bindings.ts";
+import { briefingOf } from "./briefing.ts";
 import {
   decodeBytes,
   decodeFile,
@@ -54,6 +55,16 @@ export const debugEchoFrame = (bytes: Uint8Array, mediaType = "application/octet
   call("debug_echo_frame", bytes, { "x-atlas-media-type": mediaType }, decodeBytes) as Promise<
     Result<{ meta: BytesMeta; payload: Uint8Array }>
   >;
+
+/**
+ * The briefing and the six tour stops of the open repository (#367), as a
+ * `bytes` frame holding JSON (it can pass 8 KB).
+ */
+export const getBriefing = () =>
+  call("get_briefing", undefined, undefined, (buf) => {
+    const d = decodeBytes(buf);
+    return d.ok ? briefingOf(d.value.meta.mediaType, d.value.payload) : d;
+  }) as Promise<Result<Briefing>>;
 
 /** The files that parsed with errors, as a `nodeList` frame (#136). */
 export const listParseProblems = () =>
@@ -153,8 +164,8 @@ export const getBlastRadius = (node: NodeId, depth: number | null, includePossib
   call("get_blast_radius", { node, depth, includePossible }, undefined, decodeLinks) as Promise<Result<LinksFrame>>;
 
 /** The shortest dependency paths between two nodes (`null` or 0: at most 20). */
-export const getPathsBetween = (from: NodeId, to: NodeId, maxPaths: number | null) =>
-  call("get_paths_between", { from, to, maxPaths }, undefined, decodeLinks) as Promise<Result<LinksFrame>>;
+export const getPathsBetween = (from: NodeId, to: NodeId, maxPaths: number | null, includePossible = false) =>
+  call("get_paths_between", { from, to, maxPaths, includePossible }, undefined, decodeLinks) as Promise<Result<LinksFrame>>;
 
 /** Every dependency cycle between files, or between modules, largest first. */
 export const listCycles = (modules: boolean, includePossible: boolean) =>

@@ -124,6 +124,51 @@ pub struct ThreadCtx<'q> {
     /// pay for them. The words are never cached ([`FileParse::encode`]
     /// leaves them out); see [`extract_text`] for a cache hit.
     pub text: bool,
+    /// The deadline check of the last file's symbol query; `None` when the
+    /// file never reached the query.
+    #[cfg(test)]
+    pub(crate) last_query: Option<QueryDeadline>,
+}
+
+/// Progress check for a symbol query: halt at the first callback at or past
+/// the file's deadline. tree-sitter calls it only once every 1,000 cursor
+/// steps, and a step can scan every later sibling of the node it enters (on
+/// an error node with 200,000 punctuation children that is the whole row),
+/// so that first callback can come well after the deadline; it is still the
+/// earliest point at which a query can stop (#499).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct QueryDeadline {
+    deadline: Instant,
+    pub(crate) timed_out: bool,
+    /// Callbacks made, before and past the deadline.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) calls: u32,
+    /// How long after the deadline the halting callback came.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) late_by: Option<Duration>,
+}
+
+impl QueryDeadline {
+    pub(crate) fn new(deadline: Instant) -> Self {
+        Self {
+            deadline,
+            timed_out: false,
+            calls: 0,
+            late_by: None,
+        }
+    }
+
+    pub(crate) fn check(&mut self) -> ControlFlow<()> {
+        self.calls += 1;
+        let now = Instant::now();
+        if now >= self.deadline {
+            self.timed_out = true;
+            self.late_by.get_or_insert(now - self.deadline);
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    }
 }
 
 /// Default per-file parse limit.
@@ -141,6 +186,8 @@ impl<'q> ThreadCtx<'q> {
             count_lines: true,
             refs: false,
             text: false,
+            #[cfg(test)]
+            last_query: None,
         }
     }
 
@@ -206,6 +253,10 @@ impl<'q> ThreadCtx<'q> {
             bytes: bytes.len() as u64,
             ..ParseOutput::default()
         };
+        #[cfg(test)]
+        {
+            self.last_query = None;
+        }
         let queries = self.queries;
         let Some(support) = queries.get(lang) else {
             let p = problems.then(|| problems::outcome_problem(&out)).flatten();
@@ -219,15 +270,8 @@ impl<'q> ThreadCtx<'q> {
         let name = support.name_capture;
         // The query shares the file's deadline: on deeply nested input the
         // match search, not the parse, is where the time goes (issue #30).
-        let mut query_timed_out = false;
-        let mut query_progress = |_: &tree_sitter::QueryCursorState| {
-            if Instant::now() >= deadline {
-                query_timed_out = true;
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
-            }
-        };
+        let mut check = QueryDeadline::new(deadline);
+        let mut query_progress = |_: &tree_sitter::QueryCursorState| check.check();
         let mut matches = self.cursor.matches_with_options(
             &support.query,
             tree.root_node(),
@@ -241,7 +285,11 @@ impl<'q> ThreadCtx<'q> {
             }
         }
         drop(matches);
-        if query_timed_out {
+        #[cfg(test)]
+        {
+            self.last_query = Some(check);
+        }
+        if check.timed_out {
             // Halted early: the symbol list is incomplete, so report none.
             out.timed_out = true;
             out.symbols = 0;
@@ -281,4 +329,79 @@ pub fn parse_file_symbols(
         names.clear();
     }
     (out, names)
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+
+    /// One error node with 200,000 anonymous children: the parse is quick,
+    /// but the symbol query runs for minutes, so the deadline always passes
+    /// inside the query (#499).
+    fn flood() -> Vec<u8> {
+        "(".repeat(200_000).into_bytes()
+    }
+
+    /// A long limit, so the parse finishes before it even in a slow debug
+    /// build and the deadline is reached by the query.
+    fn ctx(q: &Queries) -> ThreadCtx<'_> {
+        let mut ctx = ThreadCtx::new(q);
+        ctx.timeout = Duration::from_secs(3);
+        ctx.max_nesting = usize::MAX;
+        ctx
+    }
+
+    /// The query reached the deadline and stopped at the first callback
+    /// past it. tree-sitter calls back once every 1,000 cursor steps; the
+    /// halting callback must come within the 5 s bound of the
+    /// `deep_nesting_honours_the_per_file_limit` test.
+    fn assert_halted_at_first_callback(check: Option<QueryDeadline>) {
+        let check = check.expect("the parse finished and the query ran");
+        assert!(check.timed_out, "{check:?}");
+        assert!(check.calls >= 1, "{check:?}");
+        let late = check.late_by.expect("halted past the deadline");
+        assert!(late < Duration::from_secs(5), "{check:?}");
+    }
+
+    #[test]
+    fn count_query_halts_at_the_first_callback_past_the_deadline() {
+        let q = Queries::new().unwrap();
+        let mut ctx = ctx(&q);
+        let out = parse_file(&mut ctx, Lang::JavaScript, &flood());
+        assert_halted_at_first_callback(ctx.last_query);
+        assert!(out.parsed && out.timed_out, "{out:?}");
+        assert_eq!(out.symbols, 0);
+        // The next file starts with a fresh check.
+        let out = parse_file(&mut ctx, Lang::C, b"int f(void){return 0;}");
+        assert!(!out.timed_out && out.symbols == 1);
+        let check = ctx.last_query.unwrap();
+        assert!(!check.timed_out && check.late_by.is_none());
+        // A file that never reaches the query leaves no check behind.
+        ctx.max_nesting = 1;
+        let out = parse_file(&mut ctx, Lang::C, b"int f(void){{return 0;}}");
+        assert!(out.too_deep);
+        assert!(ctx.last_query.is_none());
+    }
+
+    #[test]
+    fn extract_query_halts_at_the_first_callback_past_the_deadline() {
+        let q = Queries::new().unwrap();
+        let mut ctx = ctx(&q);
+        ctx.refs = true;
+        let f = extract_file(&mut ctx, Lang::JavaScript, &flood());
+        assert_halted_at_first_callback(ctx.last_query);
+        assert!(f.outcome.parsed && f.outcome.timed_out, "{:?}", f.outcome);
+        assert!(f.symbols.is_empty());
+        assert_eq!(f.problem, Some(ParseProblem::TimedOut));
+    }
+
+    #[test]
+    fn deadline_check_breaks_only_past_the_deadline() {
+        let mut check = QueryDeadline::new(Instant::now() + Duration::from_secs(60));
+        assert_eq!(check.check(), ControlFlow::Continue(()));
+        assert!(!check.timed_out && check.late_by.is_none() && check.calls == 1);
+        let mut check = QueryDeadline::new(Instant::now());
+        assert_eq!(check.check(), ControlFlow::Break(()));
+        assert!(check.timed_out && check.late_by.is_some() && check.calls == 1);
+    }
 }
