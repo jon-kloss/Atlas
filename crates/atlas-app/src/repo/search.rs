@@ -591,6 +591,9 @@ impl SearchService {
                 .take(MAX_TEXT_LINES)
                 .filter_map(|&l| files.line(path.as_bytes(), l))
                 .collect();
+            // Lines that cannot be read now are not shown and not counted.
+            let unread =
+                u32::try_from(h.lines.len().min(MAX_TEXT_LINES) - lines.len()).unwrap_or(0);
             let hit = api::TextHit {
                 id: NodeId::from(node.id),
                 kind: NodeKind::from(node.kind),
@@ -607,7 +610,7 @@ impl SearchService {
                 .map(|(_, t)| t)
                 .collect(),
                 lines,
-                matching_lines: h.matching_lines,
+                matching_lines: h.matching_lines.saturating_sub(unread),
             };
             let cost = text_cost(&hit.name)
                 + text_cost(&hit.path)

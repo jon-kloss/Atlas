@@ -376,7 +376,8 @@ fn word_lines(stream: &[(String, u32)], words: &Words) -> (Vec<u32>, u32) {
     p.done()
 }
 
-/// Lines where every phrase occurs, and how many there are in all; `None`
+/// Lines where any phrase occurs (every phrase must occur somewhere), and
+/// how many there are in all; `None`
 /// when a phrase does not occur.
 fn phrase_lines(stream: &[(String, u32)], phrases: &[Vec<String>]) -> Option<(Vec<u32>, u32)> {
     let mut p_ = Picked::default();
