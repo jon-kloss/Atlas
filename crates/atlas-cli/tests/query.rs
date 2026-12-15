@@ -151,6 +151,82 @@ fn path_tries_both_directions() {
     assert_eq!(none["paths"].as_array().unwrap().len(), 0);
 }
 
+fn path_fails(e: &Env, args: &[&str]) -> String {
+    let repo = e.repo.to_str().unwrap();
+    let mut all = vec!["path"];
+    all.extend_from_slice(args);
+    all.push(repo);
+    let out = query(e, &all);
+    assert_eq!(out.status.code(), Some(2), "{args:?}");
+    assert!(out.stdout.is_empty());
+    String::from_utf8(out.stderr).unwrap()
+}
+
+#[test]
+fn path_max_zero_means_the_default_like_the_app() {
+    let e = env();
+    index(&e, true);
+    let v = q(&e, "path", &["src/a.rs", "src/c.rs", "--max", "0"]);
+    assert_eq!(v["paths"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn path_refuses_folders_and_the_same_node() {
+    let e = env();
+    index(&e, true);
+    let m = path_fails(&e, &["src", "src/a.rs"]);
+    assert!(m.contains("folder is not supported"), "{m}");
+    let m = path_fails(&e, &["src/a.rs", "src"]);
+    assert!(m.contains("folder is not supported"), "{m}");
+    let m = path_fails(&e, &["src/a.rs", "src/a.rs"]);
+    assert!(m.contains("same node"), "{m}");
+    let m = path_fails(&e, &["src/a.rs#alpha", "src/a.rs#alpha"]);
+    assert!(m.contains("same node"), "{m}");
+}
+
+#[test]
+fn path_takes_symbols_like_the_app() {
+    let e = env();
+    index(&e, true);
+    // A symbol stands for its file.
+    let v = q(&e, "path", &["src/a.rs#alpha", "src/c.rs#gamma"]);
+    assert_eq!(v["direction"], "from_to");
+    assert_eq!(v["grain"], "file");
+    assert_eq!(v["paths"][0][0], "src/a.rs");
+    // Two ends in one file: a direct symbol edge, else none.
+    let same = q(&e, "path", &["src/c.rs#gamma", "src/c.rs#orphan"]);
+    assert_eq!(same["grain"], "symbol");
+    assert_eq!(same["direction"], "none");
+    let m = path_fails(&e, &["src/a.rs#nope", "src/c.rs"]);
+    assert!(m.contains("no symbol named nope"), "{m}");
+}
+
+#[test]
+fn path_carries_confidence_and_possible_flag() {
+    let e = env();
+    index(&e, true);
+    let v = q(&e, "path", &["src/a.rs", "src/c.rs"]);
+    assert_eq!(v["include_possible"], false);
+    assert_eq!(v["links"][0].as_array().unwrap().len(), 2);
+    assert!(v["weakest"][0].is_string());
+    let w = q(&e, "path", &["src/a.rs", "src/c.rs", "--possible"]);
+    assert_eq!(w["include_possible"], true);
+    assert_eq!(w["paths"], v["paths"]);
+}
+
+#[test]
+fn path_help_describes_its_ends() {
+    let out = Command::new(env!("CARGO_BIN_EXE_atlas"))
+        .args(["query", "path", "--help"])
+        .output()
+        .unwrap();
+    let h = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        h.contains("--possible") && h.contains("path#symbol") && h.contains("folder"),
+        "{h}"
+    );
+}
+
 #[test]
 fn cycles_lists_the_cycle() {
     let e = env();

@@ -14,14 +14,14 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use atlas_core::{MetricKey, NodeId, NodeKind, RepoPath};
-use atlas_graph::Store;
+use atlas_core::{Confidence, MetricKey, NodeId, NodeKind, RepoPath};
 use atlas_graph::location::{cache_root_from_env, index_path, repo_dir};
 use atlas_graph::memory::{Graph, Ix, Load};
 use atlas_graph::query::cycles::{file_cycles, module_cycles};
-use atlas_graph::query::path::{DEFAULT_MAX_PATHS, paths_between};
+use atlas_graph::query::path::{DEFAULT_MAX_PATHS, MAX_PATHS, paths_between, step_confidence};
 use atlas_graph::query::{EdgeFilter, Scratch, blast::blast_radius, district_of};
 use atlas_graph::schema::{SCHEMA_VERSION, meta_key};
+use atlas_graph::{NodeRow, Store};
 use atlas_index::measure;
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
@@ -68,13 +68,24 @@ pub enum Tool {
         #[command(flatten)]
         common: Common,
     },
-    /// Shortest dependency paths between two files or folders
+    /// Shortest dependency paths between two files
+    ///
+    /// Tries FROM to TO, then TO to FROM, and says which way it found.
+    /// A symbol (`path#symbol`) stands for its file, as in the app; two ends
+    /// in one file are answered from a direct symbol edge between them. A
+    /// folder is not supported: give files. Each path carries the
+    /// confidence of every link and its weakest link.
     Path {
+        /// Repository-relative file, `path` or `path#symbol`
         from: String,
+        /// Repository-relative file, `path` or `path#symbol`
         to: String,
-        /// Most paths to list
+        /// Most paths to list (0 means the default, 20; at most 200)
         #[arg(long, default_value_t = DEFAULT_MAX_PATHS)]
         max: usize,
+        /// Also follow Possible edges
+        #[arg(long)]
+        possible: bool,
         #[command(flatten)]
         common: Common,
     },
@@ -211,7 +222,13 @@ fn answer(tool: &Tool) -> Result<Value, Fail> {
             include_possible,
             ..
         } => blast(&idx, target, *depth, *include_possible),
-        Tool::Path { from, to, max, .. } => paths(&idx, from, to, *max),
+        Tool::Path {
+            from,
+            to,
+            max,
+            possible,
+            ..
+        } => paths(&idx, from, to, *max, *possible),
         Tool::Cycles { modules, .. } => cycles(&idx, *modules),
         Tool::Unused {
             symbols,
@@ -405,24 +422,150 @@ fn blast(idx: &Index, target: &str, depth: u32, possible: bool) -> Result<Value,
     Ok(out)
 }
 
-fn paths(idx: &Index, from: &str, to: &str, max: usize) -> Result<Value, Fail> {
+/// One end of a path query: its file, and the symbol when one was named.
+struct End {
+    file: Ix,
+    symbol: Option<NodeRow>,
+}
+
+/// Split `path#symbol` as `blast` does (a whole-target path wins), and
+/// find the file and symbol. Folders and other non-files are refused.
+fn end(idx: &Index, g: &Graph, map: &HashMap<Vec<u8>, Ix>, given: &str) -> Result<End, Fail> {
+    let whole = relative(idx, given)
+        .ok()
+        .is_some_and(|r| map.contains_key(&r));
+    let (path, name) = match given.rsplit_once('#') {
+        Some((p, s)) if !s.is_empty() && !whole => (p, Some(s)),
+        _ => (given, None),
+    };
+    let file = find(idx, g, map, path)?;
+    if g.kind(file) != NodeKind::File {
+        return Err(Fail::usage(format!(
+            "{}: a folder is not supported by `path`; give files (or path#symbol)",
+            clean(path)
+        )));
+    }
+    let Some(name) = name else {
+        return Ok(End { file, symbol: None });
+    };
+    let syms = idx
+        .store
+        .symbols_of(g.id(file))
+        .map_err(|e| Fail::failed(e.to_string()))?;
+    let mut same: Vec<NodeRow> = syms.into_iter().filter(|s| s.name == name).collect();
+    if same.is_empty() {
+        return Err(Fail::usage(format!(
+            "{}: no symbol named {} in the file",
+            clean(path),
+            clean(name)
+        )));
+    }
+    if same.len() > 1 {
+        eprintln!(
+            "atlas: note: {} symbols are named {} in {}; the first one is used",
+            same.len(),
+            clean(name),
+            clean(path)
+        );
+    }
+    Ok(End {
+        file,
+        symbol: Some(same.swap_remove(0)),
+    })
+}
+
+fn confidence_name(c: Confidence) -> String {
+    format!("{c:?}").to_lowercase()
+}
+
+fn paths(idx: &Index, from: &str, to: &str, max: usize, possible: bool) -> Result<Value, Fail> {
     let g = graph(idx)?;
     let map = by_path(&g);
-    let a = find(idx, &g, &map, from)?;
-    let b = find(idx, &g, &map, to)?;
-    let f = filter(false);
+    let a = end(idx, &g, &map, from)?;
+    let b = end(idx, &g, &map, to)?;
+    // As the app: 0 is the default, and the count is capped.
+    let max = if max == 0 {
+        DEFAULT_MAX_PATHS
+    } else {
+        max.min(MAX_PATHS)
+    };
+    let f = filter(possible);
+    let name = |e: &End| {
+        let p = text(g.path(e.file));
+        match &e.symbol {
+            Some(s) => format!("{p}#{}", s.name),
+            None => p,
+        }
+    };
+    if a.file == b.file {
+        let same = match (&a.symbol, &b.symbol) {
+            (None, None) => true,
+            (Some(x), Some(y)) => x.id == y.id,
+            _ => false,
+        };
+        if same {
+            return Err(Fail::usage("both ends are the same node"));
+        }
+        // One file: a direct edge between the two nodes, either way.
+        let id = |e: &End| e.symbol.as_ref().map_or(g.id(e.file), |s| s.id);
+        let linked = |x: &End, y: &End| -> Result<Option<Confidence>, Fail> {
+            Ok(idx
+                .store
+                .edges_from(id(x))
+                .map_err(|e| Fail::failed(e.to_string()))?
+                .iter()
+                .filter(|e| e.dst == id(y) && f.accepts(e.kind, e.confidence))
+                .map(|e| e.confidence)
+                .max())
+        };
+        let (direction, ends, link) = if let Some(c) = linked(&a, &b)? {
+            ("from_to", vec![name(&a), name(&b)], Some(c))
+        } else if let Some(c) = linked(&b, &a)? {
+            ("to_from", vec![name(&b), name(&a)], Some(c))
+        } else {
+            ("none", vec![], None)
+        };
+        let one = link.map(confidence_name);
+        return Ok(json!({
+            "direction": direction,
+            "include_possible": possible,
+            "grain": "symbol",
+            "paths": if ends.is_empty() { vec![] } else { vec![ends] },
+            "links": if one.is_some() { vec![vec![one.clone()]] } else { vec![] },
+            "weakest": if one.is_some() { vec![one] } else { vec![] },
+        }));
+    }
     let mut scratch = Scratch::new();
     let mut direction = "from_to";
-    let mut found = paths_between(&g, a, b, &f, max, &mut scratch);
+    let mut found = paths_between(&g, a.file, b.file, &f, max, &mut scratch);
     if found.is_empty() {
-        found = paths_between(&g, b, a, &f, max, &mut scratch);
+        found = paths_between(&g, b.file, a.file, &f, max, &mut scratch);
         direction = if found.is_empty() { "none" } else { "to_from" };
     }
+    // Each step is an edge in the direction found.
+    let links: Vec<Vec<Confidence>> = found
+        .iter()
+        .map(|p| {
+            p.windows(2)
+                .map(|w| step_confidence(&g, &f, w[0], w[1]))
+                .collect()
+        })
+        .collect();
     Ok(json!({
         "direction": direction,
+        "include_possible": possible,
+        "grain": "file",
         "paths": found
             .iter()
             .map(|p| p.iter().map(|&n| text(g.path(n))).collect::<Vec<_>>())
+            .collect::<Vec<_>>(),
+        "links": links
+            .iter()
+            .map(|l| l.iter().map(|&c| confidence_name(c)).collect::<Vec<_>>())
+            .collect::<Vec<_>>(),
+        "weakest": links
+            .iter()
+            .map(|l| l.iter().copied().min().map(confidence_name))
             .collect::<Vec<_>>(),
     }))
 }
