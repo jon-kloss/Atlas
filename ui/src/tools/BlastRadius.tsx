@@ -14,7 +14,8 @@ import { ApiFailure } from "../api/backend";
 import type { LinksFrame } from "../api/frame";
 import { useLinks, useSelection } from "../state/selectors";
 import * as text from "../strings";
-import { DEFAULT_DEPTH, MAX_DEPTH, MAX_LISTED, blastLight, blastSummary, rowsByDepth } from "./blast";
+import { ExportButton } from "../components/ExportButton";
+import { DEFAULT_DEPTH, MAX_DEPTH, MAX_LISTED, blastLight, blastSummary, blastTable, rowsByDepth } from "./blast";
 
 const number = new Intl.NumberFormat("en-US");
 
@@ -195,6 +196,7 @@ function BlastAnswer({ answer }: { answer: Answer }) {
               </li>
             ))}
           </ul>
+          <ExportButton table={() => blastTable(frame.rows)} />
           <h4 className="tool-subtitle">{text.tools.files}</h4>
           {groups.map((g) => (
             <ul key={g.depth} className="file-list" aria-label={text.tools.depthRow(g.depth)}>

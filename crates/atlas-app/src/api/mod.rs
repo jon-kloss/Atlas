@@ -11,6 +11,7 @@
 //! the API: they are a shell-private transport measured by decision 0006.
 
 mod binary;
+mod export;
 mod files;
 pub mod highlight;
 mod hub;
@@ -75,6 +76,7 @@ pub const API_COMMANDS: &[&str] = &[
     "search_names",
     "search_text",
     "search_topic",
+    "export_list",
 ];
 
 /// The tauri-specta builder holding every API command, for the invoke
@@ -117,6 +119,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             search::search_names::<R>,
             search::search_text::<R>,
             search::search_topic::<R>,
+            export::export_list::<R>,
         ])
         // Metadata of the binary frames (`atlas_api::frame`).
         .typ::<atlas_api::frame::BytesMeta>()
@@ -127,6 +130,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
         .typ::<atlas_api::links::LinksMeta>()
         .typ::<atlas_api::links::EdgeKind>()
         .typ::<atlas_api::links::UnusedLevel>()
+        .typ::<atlas_api::export::ExportFormat>()
         .typ::<atlas_api::SaveOutcome>()
         .typ::<atlas_api::DropNotice>()
         .typ::<atlas_api::overview::SymbolRow>()

@@ -361,6 +361,19 @@ export const shapes = {
  * 7.2). Repository text (names, paths) is never put in these strings as
  * HTML: the panel inserts it as text.
  */
+export const exporting = {
+  /** The group's accessible name. */
+  group: "Export this list",
+  csv: "Export CSV",
+  json: "Export JSON",
+  /** Under a list: what the file holds. */
+  note: "Saves the files listed, with paths from the repository root, to a place you choose.",
+  saving: "Saving…",
+  saved: (rows: string, rowCount: number, path: string): string =>
+    `Saved ${rows} ${rowCount === 1 ? "row" : "rows"} to ${path}.`,
+  failed: "The list could not be saved.",
+};
+
 export const tools = {
   rail: "Tools",
   panel: "Tools",
