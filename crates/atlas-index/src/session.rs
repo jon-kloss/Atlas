@@ -207,6 +207,8 @@ struct Shared {
     /// The text fill is wanted and has not ended: the history run waits
     /// for it (story #436).
     text_pending: AtomicBool,
+    /// The check made when the session opened, on a thread of its own.
+    text_check: Mutex<Option<JoinHandle<()>>>,
     /// What the session's SCIP index gave (story #457).
     scip: ScipShared,
     /// The git history run is on (story #443).
@@ -356,6 +358,7 @@ impl IndexSession {
             text_error: Mutex::new(None),
             text_fail_after: opts.text_fail_after,
             text_pending: AtomicBool::new(opts.text),
+            text_check: Mutex::new(None),
             scip,
             history_on: opts.history,
             on_history: opts.on_history.clone(),
@@ -381,7 +384,17 @@ impl IndexSession {
                 ..ChangeBatch::default()
             },
         )?;
-        Shared::start_text(&this.shared);
+        // Checked on a thread of its own: the check takes the store, which
+        // a link step may hold, and the open does not wait for it (#436).
+        if this.shared.text {
+            let shared = Arc::clone(&this.shared);
+            if let Ok(h) = std::thread::Builder::new()
+                .name("atlas-text-check".into())
+                .spawn(move || Shared::start_text(&shared))
+            {
+                *lock(&this.shared.text_check) = Some(h);
+            }
+        }
         // The catch-up is done and its link work queued: the history run
         // waits for the links, then reads the history in the background.
         Shared::start_deep_history(&this.shared);
@@ -504,6 +517,9 @@ impl IndexSession {
 
     /// Wait until the background text fill, if one started, has ended.
     pub fn wait_for_text(&self) {
+        if let Some(h) = lock(&self.shared.text_check).take() {
+            let _ = h.join();
+        }
         if let Some(h) = lock(&self.shared.text_thread).take() {
             let _ = h.join();
         }
@@ -576,6 +592,9 @@ impl IndexSession {
         }
         let pending: Vec<JoinHandle<()>> = std::mem::take(&mut *lock(&self.shared.link_threads));
         for h in pending {
+            let _ = h.join();
+        }
+        if let Some(h) = lock(&self.shared.text_check).take() {
             let _ = h.join();
         }
         if let Some(h) = lock(&self.shared.text_thread).take() {
