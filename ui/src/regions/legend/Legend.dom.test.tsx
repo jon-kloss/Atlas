@@ -105,6 +105,7 @@ test("lit: the line comes first and the lens, unit list and Shapes row are all s
   expect(within(legend as HTMLElement).getByText("Structure")).toBeTruthy();
   expect(legend.querySelector(".legend-chips")).toBeTruthy();
   expect(legend.querySelector(".shape-key")).toBeTruthy();
+});
 
 const links = (phase: Links["phase"], measuresCurrent: boolean): Links => ({
   phase,
