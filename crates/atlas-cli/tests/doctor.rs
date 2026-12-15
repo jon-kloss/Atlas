@@ -313,3 +313,50 @@ fn json_has_all_sections_and_no_host_or_user_names() {
         }
     }
 }
+
+#[test]
+fn parse_problems_are_named_by_kind_and_agree_with_index() {
+    let e = env();
+    // A known language with no grammar is a parse problem (SDD 17.3) but not
+    // a syntax error: doctor and `atlas index` must say which is which.
+    fs::write(e.repo.join("src/main.go"), "package main\nfunc main() {}\n").unwrap();
+    let idx = index(&e);
+    let d = doctor_json(&e);
+    let sections = &d["index"];
+    assert_eq!(sections["parse_problems"], idx["problem_files"]);
+    assert_eq!(
+        sections["files_with_syntax_errors"],
+        idx["files_with_errors"]
+    );
+    assert_eq!(sections["files_with_syntax_errors"], 0);
+    assert_eq!(sections["parse_problems"], 1);
+    assert_eq!(sections["parse_problems_by_kind"]["no grammar"], 1);
+    let text = String::from_utf8(doctor(&e, &[]).stdout).unwrap();
+    assert!(
+        text.contains(
+            "files with parse problems (any kind, not only syntax errors): 1 (no grammar 1)"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn index_size_leaves_out_the_parse_cache_and_shows_it_apart() {
+    let e = env();
+    let idx = index(&e);
+    let d = doctor_json(&e);
+    let s = &d["index"];
+    assert_eq!(s["parse_cache_bytes"], idx["parse_cache_bytes"]);
+    assert_eq!(
+        s["index_bytes_without_parse_cache"],
+        idx["index_bytes_without_parse_cache"]
+    );
+    // Under 100 MB of source the budget is an absolute ceiling (decision 0041).
+    assert_eq!(s["within_budget"], true);
+    let text = String::from_utf8(doctor(&e, &[]).stdout).unwrap();
+    assert!(
+        text.contains("without the parse cache, parse cache"),
+        "{text}"
+    );
+    assert!(text.contains("the budget is"), "{text}");
+}

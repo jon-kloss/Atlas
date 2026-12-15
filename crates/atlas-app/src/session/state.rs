@@ -104,6 +104,10 @@ impl SessionState {
         /// What is lit on the map (#348).
         set_highlight, highlight: Option<atlas_api::Highlight>, HighlightChanged
     );
+    setter!(
+        /// The focus and its Possible toggle (#536).
+        set_focus_links, focus_links: atlas_api::FocusLinks, FocusLinksChanged
+    );
 
     /// A request to show code at a line (#528). Always an event: `seq`
     /// rises with each, so the same line asked twice opens again.

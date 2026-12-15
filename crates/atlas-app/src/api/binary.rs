@@ -205,6 +205,14 @@ pub trait NodePaths: Send + Sync {
     ) -> Result<crate::repo::queries::Answer, ApiError> {
         Err(ApiError::new(ErrorCode::NotFound, "the index is not ready"))
     }
+    /// The History tab's data for a file, symbol, module, unit or region
+    /// (#503); `notFound` until an index is ready.
+    fn history(
+        &self,
+        _node: atlas_core::NodeId,
+    ) -> Result<atlas_api::history::HistoryInfo, ApiError> {
+        Err(ApiError::new(ErrorCode::NotFound, "the index is not ready"))
+    }
     /// The briefing and first tour (#367); `notFound` until an index is
     /// ready.
     fn briefing(&self) -> Result<atlas_api::briefing::Briefing, ApiError> {

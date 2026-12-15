@@ -109,7 +109,7 @@ function Panel({ mode }: { mode: "full" | "compact" }) {
   const rows = recent ?? [];
   return (
     <section
-      className={`first-panel${mode === "compact" ? " is-compact" : ""}`}
+      className={`first-panel${mode === "compact" ? " is-compact" : ""}${drop.hover ? " is-dropping" : ""}`}
       data-panel
       data-testid="first-launch"
       aria-label={t.panelLabel}
