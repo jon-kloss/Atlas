@@ -1,7 +1,7 @@
 // The legend's first line while a set is lit (#348, usability ideas 5.4).
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { Highlight, LensInfo } from "../../api/client";
+import type { Highlight, LensInfo, Links } from "../../api/client";
 import { api } from "../../api/client";
 import { SMALL_NODES, mockLenses, SMALL_UNITS } from "../../api/mock/fixture";
 import { atlasStore, connect } from "../../state/store";
@@ -103,4 +103,39 @@ test("without colours, the legend says why for the state of the index (#542)", (
   rerender(<LegendView lens={none} active="structure" phase="error" />);
   expect(screen.getByText(/^No colours: indexing stopped/)).toBeTruthy();
   expect(screen.queryByText("Colours appear when the index is ready.")).toBeNull();
+});
+
+const links = (phase: Links["phase"], measuresCurrent: boolean): Links => ({
+  phase,
+  measuresCurrent,
+  generation: 1,
+  nodes: [],
+  more: false,
+});
+
+test("a lens built on the connections says when they are missing or stale (#444)", () => {
+  const [, size, dependencies] = mockLenses(SMALL_UNITS);
+  const { rerender } = render(<LegendView lens={dependencies} active="dependencies" links={links("off", false)} />);
+  expect(screen.getByTestId("legend-connections").textContent).toMatch(/not available yet/);
+  rerender(<LegendView lens={dependencies} active="dependencies" links={links("resolving", false)} />);
+  expect(screen.getByTestId("legend-connections").textContent).toMatch(/being found/);
+  rerender(<LegendView lens={dependencies} active="dependencies" links={links("updating", false)} />);
+  expect(screen.getByTestId("legend-connections").textContent).toMatch(/before the last change/);
+  rerender(<LegendView lens={dependencies} active="dependencies" links={links("ready", true)} />);
+  expect(screen.queryByTestId("legend-connections")).toBeNull();
+  // Size does not read the connections.
+  rerender(<LegendView lens={size} active="size" links={links("off", false)} />);
+  expect(screen.queryByTestId("legend-connections")).toBeNull();
+});
+
+test("class chips carry the class name and file count; the quiet class takes the theme's quiet colour", () => {
+  const unused = mockLenses(SMALL_UNITS)[4];
+  render(<LegendView lens={unused} active="unused" links={links("ready", true)} />);
+  const list = screen.getByRole("list", { name: "Classes" });
+  const items = within(list).getAllByRole("listitem");
+  expect(items.map((li) => li.textContent)).toEqual(["In use109 files", "Possibly unused7 files", "Unused4 files"]);
+  const swatches = items.map((li) => (li.querySelector(".legend-swatch") as HTMLElement).style.background);
+  expect(swatches[0]).toBe("var(--ramp-low)");
+  expect(swatches[2]).toMatch(/rgb\(213, 94, 0\)|#D55E00/i);
+  expect(screen.getByText("Provisional until entry points exist (M3).")).toBeTruthy();
 });

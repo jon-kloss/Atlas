@@ -2,12 +2,14 @@
 // lens, what colour and height mean, and the colour scale with real units.
 // Nothing is told by colour alone: every category chip carries its name.
 // The lens words come from Rust as it words them. While a set is lit
-// (#348) a first line says what is lit and what is dimmed.
+// (#348) a first line says what is lit and what is dimmed. A lens whose
+// values come from the connections (#444) says when they are missing or
+// from before the last change (`Snapshot.links`).
 
-import { api, type Highlight, type LensInfo, type LensScale } from "../../api/client";
+import { api, type Highlight, type LensInfo, type LensScale, type Links } from "../../api/client";
 import type { IndexPhase } from "../../api/bindings.ts";
 import { categoryColour } from "../../theme";
-import { useHighlight, useIndex, useLens } from "../../state/selectors";
+import { useHighlight, useIndex, useLens, useLinks } from "../../state/selectors";
 import * as text from "../../strings";
 import { legendNoValuesStrings } from "../../strings/wording.ts";
 import { useLensInfos } from "../lensInfo";
@@ -28,15 +30,21 @@ function ScaleView({ scale, lens, phase }: { scale: LensScale; lens: LensInfo; p
   switch (scale.kind) {
     case "none":
       return <p className="quiet legend-note">{noValuesText(phase)}</p>;
-    case "sequential": {
+    case "sequential":
+    case "twoHue": {
       const range = text.legend.range(
         scale.min == null ? "?" : number.format(scale.min),
         scale.max == null ? "?" : number.format(scale.max),
         scale.unit,
       );
+      const two = scale.kind === "twoHue";
       return (
         <div className="legend-scale">
-          <div className="legend-bar" role="img" aria-label={text.legend.barLabel(scale.unit)} />
+          <div
+            className={`legend-bar${two ? " is-two-hue" : ""}`}
+            role="img"
+            aria-label={two ? text.legend.twoHueLabel(scale.unit) : text.legend.barLabel(scale.unit)}
+          />
           <div className="legend-bar-ends quiet" aria-hidden="true">
             <span>{text.legend.scaleLow}</span>
             <span>{text.legend.scaleHigh}</span>
@@ -47,6 +55,23 @@ function ScaleView({ scale, lens, phase }: { scale: LensScale; lens: LensInfo; p
         </div>
       );
     }
+    case "classes":
+      // Every class carries its name and count: never colour alone.
+      return (
+        <ul className="legend-chips legend-classes" aria-label={text.legend.classList} data-lens={lens.id}>
+          {scale.classes.map((c) => (
+            <li key={c.name} className="legend-chip">
+              <span
+                className="legend-swatch"
+                style={{ background: c.colour ?? "var(--ramp-low)" }}
+                aria-hidden="true"
+              />
+              <span className="legend-chip-name">{c.name}</span>
+              <span className="quiet">{text.legend.classFiles(number.format(c.files), c.files)}</span>
+            </li>
+          ))}
+        </ul>
+      );
     case "categorical": {
       const shown = scale.entries.slice(0, MAX_CHIPS);
       const more = scale.entries.length - shown.length + scale.more;
@@ -67,6 +92,24 @@ function ScaleView({ scale, lens, phase }: { scale: LensScale; lens: LensInfo; p
         </ul>
       );
     }
+  }
+}
+
+/**
+ * What the legend says about a lens's connections (#444): `null` when its
+ * values do not come from them or are current.
+ */
+export function connectionsNote(lens: LensInfo, links: Links | undefined): string | null {
+  // No values at all yet: the legend already says colours come with the index.
+  if (!lens.usesConnections || links == null || lens.scale.kind === "none") return null;
+  switch (links.phase) {
+    case "off":
+      return text.legend.connectionsOff;
+    case "resolving":
+      return text.legend.connectionsResolving;
+    case "ready":
+    case "updating":
+      return links.measuresCurrent ? null : text.legend.connectionsStale;
   }
 }
 
@@ -120,6 +163,7 @@ export function LegendView({
   active,
   highlight = null,
   phase = "ready",
+  links,
   onClearHighlight = clearHighlight,
 }: {
   lens: LensInfo | undefined;
@@ -127,8 +171,11 @@ export function LegendView({
   highlight?: Highlight | null;
   /** The index state: it says why there are no colours. */
   phase?: IndexPhase;
+  /** The connections' state; without it no connection note is shown. */
+  links?: Links;
   onClearHighlight?: () => void;
 }) {
+  const connections = lens ? connectionsNote(lens, links) : null;
   return (
     <div className="legend" aria-label={text.legend.label} role="group">
       <HighlightLine highlight={highlight} onClear={onClearHighlight} />
@@ -141,6 +188,11 @@ export function LegendView({
           <p className="legend-means">{lens.colourMeans}</p>
           <p className="legend-means">{lens.heightMeans}</p>
           {lens.note != null && <p className="quiet legend-note">{lens.note}</p>}
+          {connections != null && (
+            <p className="quiet legend-note" data-testid="legend-connections">
+              {connections}
+            </p>
+          )}
           <ScaleView scale={lens.scale} lens={lens} phase={phase} />
         </>
       ) : (
@@ -158,6 +210,15 @@ export function Legend() {
   const active = useLens();
   const highlight = useHighlight();
   const phase = useIndex().phase;
+  const links = useLinks();
   const { lenses } = useLensInfos();
-  return <LegendView lens={lenses.find((l) => l.id === active)} active={active} highlight={highlight} phase={phase} />;
+  return (
+    <LegendView
+      lens={lenses.find((l) => l.id === active)}
+      active={active}
+      highlight={highlight}
+      phase={phase}
+      links={links}
+    />
+  );
 }

@@ -6,11 +6,17 @@ import { useState } from "react";
 import * as text from "../strings";
 import { toolsStartStrings } from "../strings/wording.ts";
 import { BlastRadius } from "./BlastRadius";
+import { CyclesTool } from "./CyclesTool";
+import { UnusedTool } from "./UnusedTool";
+import { cyclesTool, unusedTool } from "../strings/cycles";
 import "./tools.css";
 
-type ToolKind = "blast";
+type ToolKind = "blast" | "cycles" | "unused";
 
-const KINDS: { id: ToolKind; label: string }[] = [{ id: "blast", label: text.tools.blast }];
+const KINDS: { id: ToolKind; label: string }[] = [{ id: "blast", label: text.tools.blast },
+  { id: "cycles", label: cyclesTool.name },
+  { id: "unused", label: unusedTool.name },
+];
 
 export function ToolsPanel() {
   // No tool is picked when the panel opens: a tool runs when the user picks it (#542).
@@ -29,6 +35,8 @@ export function ToolsPanel() {
       </div>
       {tool == null && <p className="quiet tool-note" data-testid="tools-choose">{toolsStartStrings.choose}</p>}
       {tool === "blast" && <BlastRadius />}
+      {tool === "cycles" && <CyclesTool />}
+      {tool === "unused" && <UnusedTool />}
     </div>
   );
 }

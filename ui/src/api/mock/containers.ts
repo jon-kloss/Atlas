@@ -121,13 +121,25 @@ export function mockRepoOverview(all: readonly NodeRef[], name: string, units: n
   };
 }
 
-/** Rows as Rust sends them: most lines first for Size, ties by path. */
+/** The height unit of each lens, as the lens table names it. */
+const HEIGHT_UNIT: Record<LensId, string> = {
+  structure: "files that depend on it",
+  size: "lines",
+  dependencies: "files that need it",
+  cycles: "files in the cycle",
+  unused: "lines that could be removed",
+};
+
+/**
+ * Rows as Rust sends them: most lines first for Size, ties by path. The mock
+ * has no connections, so the graph lenses' values are 0.
+ */
 export function mockRankedFiles(all: readonly NodeRef[], node: NodeRef, lens: LensId): NodeListFrame {
   const files = filesOf(all, node)
     .map((f) => ({ ...f, value: lens === "size" ? f.lines : 0 }))
     .sort((a, b) => b.value - a.value || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return {
-    meta: { total: files.length, valueUnit: lens === "size" ? "lines" : "" },
+    meta: { total: files.length, valueUnit: HEIGHT_UNIT[lens] },
     rows: files.slice(0, 10_000).map((f) => ({ id: f.id, kind: "file" as const, flags: 0, value: f.value, name: f.path })),
   };
 }

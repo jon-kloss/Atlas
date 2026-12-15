@@ -215,6 +215,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.search-more {
+  font-style: italic;
+}
 .search-chips {
   display: flex;
   gap: var(--space-3);

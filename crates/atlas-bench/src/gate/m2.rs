@@ -1020,6 +1020,10 @@ fn open_row(inputs: &Inputs, g: &mut Gate) {
                 r.status = Status::NotValid;
                 r.source = l.file.clone();
                 r.detail = "the report has no warm open (`--times 2` or more, and the second open must find the index)".into();
+                if l.report.params.get("links").and_then(Value::as_bool) != Some(true) {
+                    r.detail
+                        .push_str("; links were off or not recorded (no `--links`), and the row is with links on");
+                }
             }
             Some(m) => {
                 fill(&mut r, l, m);
