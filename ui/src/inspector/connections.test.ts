@@ -67,3 +67,32 @@ test("the same input gives the same items and the input is not reordered", () =>
 test("nothing in, nothing out", () => {
   assert.deepEqual(buildItems([], true), { items: [], shown: 0, hiddenPossible: 0 });
 });
+
+test("a file in two groups counts once in its direction (#506)", () => {
+  const rows = [
+    row(1, { direction: "in", edgeKind: "calls" }),
+    row(1, { direction: "in", edgeKind: "imports" }),
+    row(2, { direction: "in", edgeKind: "imports" }),
+  ];
+  const d = buildItems(rows, false).items.find((i) => i.type === "direction");
+  assert.ok(d && d.type === "direction");
+  assert.equal(d.files, 2);
+});
+
+test("changes together stands apart from the directions, one row per file (#506)", () => {
+  const rows = [
+    row(1, { direction: "in", edgeKind: "changesWith", count: 2 }),
+    row(1, { direction: "out", edgeKind: "changesWith", count: 4 }),
+    row(2, { direction: "out", edgeKind: "imports" }),
+  ];
+  const { items, shown } = buildItems(rows, false);
+  assert.equal(shown, 2);
+  assert.deepEqual(items.map((i) => i.type), ["direction", "group", "row", "together", "group", "row"]);
+  const t = items[3];
+  assert.ok(t.type === "together");
+  assert.equal(t.files, 1);
+  const g = items[4];
+  assert.ok(g.type === "group" && g.direction === null);
+  assert.equal(g.references, 4);
+  assert.ok(!items.some((i) => i.type === "direction" && i.direction === "in"));
+});

@@ -112,3 +112,18 @@ test("an empty answer and a failed answer", async () => {
   render(<ConnectionsTab selection={sel} onOpenCode={() => {}} />);
   expect(await screen.findByText("Could not load the connections.")).toBeTruthy();
 });
+
+test("Esc in the list puts focus on the tab, not the page body (#506)", async () => {
+  ready();
+  held.connections = async () => frame([row(1)]);
+  render(
+    <div role="tabpanel" aria-labelledby="t1">
+      <button id="t1" role="tab">Connections</button>
+      <ConnectionsTab selection={sel} onOpenCode={() => {}} />
+    </div>,
+  );
+  const r = await screen.findByTestId("connections-row");
+  r.focus();
+  fireEvent.keyDown(r, { key: "Escape" });
+  expect(document.activeElement).toBe(screen.getByRole("tab"));
+});

@@ -25,8 +25,9 @@ const KINDS: readonly EdgeKind[] = [
 
 export type ConnectionItem =
   | { type: "direction"; key: string; direction: Direction; files: number }
-  | { type: "group"; key: string; direction: Direction; kind: EdgeKind; files: number; references: number }
-  | { type: "row"; key: string; direction: Direction; row: LinkRow };
+  | { type: "together"; key: string; files: number }
+  | { type: "group"; key: string; direction: Direction | null; kind: EdgeKind; files: number; references: number }
+  | { type: "row"; key: string; direction: Direction | null; row: LinkRow };
 
 export interface Built {
   items: ConnectionItem[];
@@ -35,6 +36,9 @@ export interface Built {
   /** Possible rows left out by the filter. */
   hiddenPossible: number;
 }
+
+/** The kinds with a direction; changing together has none (#506). */
+const DIRECTED: readonly EdgeKind[] = KINDS.filter((k) => k !== "changesWith");
 
 const byPath = (a: LinkRow, b: LinkRow) => (a.path || a.name).localeCompare(b.path || b.name);
 
@@ -48,7 +52,8 @@ export function buildItems(rows: readonly LinkRow[], includePossible: boolean): 
       hiddenPossible += 1;
       continue;
     }
-    const k = `${r.direction}/${r.edgeKind}`;
+    // Changing together has no direction: both ends are one bucket, one row per file (#506).
+    const k = r.edgeKind === "changesWith" ? "together" : `${r.direction}/${r.edgeKind}`;
     const b = buckets.get(k);
     if (b) b.push(r);
     else buckets.set(k, [r]);
@@ -56,11 +61,12 @@ export function buildItems(rows: readonly LinkRow[], includePossible: boolean): 
   const items: ConnectionItem[] = [];
   let shown = 0;
   for (const direction of ["out", "in"] as const) {
-    const groups = KINDS.map((kind) => ({ kind, rows: buckets.get(`${direction}/${kind}`) })).filter(
+    const groups = DIRECTED.map((kind) => ({ kind, rows: buckets.get(`${direction}/${kind}`) })).filter(
       (g): g is { kind: EdgeKind; rows: LinkRow[] } => g.rows != null,
     );
     if (groups.length === 0) continue;
-    const files = groups.reduce((n, g) => n + g.rows.length, 0);
+    // Distinct files: one file can be in several groups (#506).
+    const files = new Set(groups.flatMap((g) => g.rows.map((r) => r.id))).size;
     items.push({ type: "direction", key: direction, direction, files });
     for (const g of groups) {
       g.rows.sort((a, b) => b.count - a.count || byPath(a, b));
@@ -77,6 +83,25 @@ export function buildItems(rows: readonly LinkRow[], includePossible: boolean): 
       }
       shown += g.rows.length;
     }
+  }
+  const together = buckets.get("together");
+  if (together) {
+    const rows = [...together.reduce((m, r) => {
+      const old = m.get(r.id);
+      if (!old || r.count > old.count) m.set(r.id, r);
+      return m;
+    }, new Map<string, LinkRow>()).values()].sort((a, b) => b.count - a.count || byPath(a, b));
+    items.push({ type: "together", key: "together", files: rows.length });
+    items.push({
+      type: "group",
+      key: "together/changesWith",
+      direction: null,
+      kind: "changesWith",
+      files: rows.length,
+      references: rows.reduce((n, r) => n + r.count, 0),
+    });
+    for (const row of rows) items.push({ type: "row", key: `together/${row.id}/${row.confidence}/${items.length}`, direction: null, row });
+    shown += rows.length;
   }
   return { items, shown, hiddenPossible };
 }

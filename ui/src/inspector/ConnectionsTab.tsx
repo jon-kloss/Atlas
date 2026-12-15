@@ -11,6 +11,7 @@ import { visibleWindow } from "../regions/status/status.ts";
 import { useLinks } from "../state/selectors.ts";
 import { connectionsStrings as t } from "../strings.ts";
 import type { CodeTarget } from "../code/CodeTab.tsx";
+import { connectionsTogetherStrings as together } from "../strings/connections.ts";
 import { buildItems, type ConnectionItem } from "./connections.ts";
 import { formatCount } from "./overview.ts";
 
@@ -83,6 +84,14 @@ function Item({ item, style, onPick }: { item: ConnectionItem; style?: React.CSS
       </div>
     );
   }
+  if (item.type === "together") {
+    return (
+      <div role="listitem" className="connections-direction" style={style} data-testid="connections-together">
+        <h3>{together.together}</h3>
+        <span className="quiet">{t.files(formatCount(item.files), item.files)}</span>
+      </div>
+    );
+  }
   if (item.type === "group") {
     return (
       <div role="listitem" className="connections-group" style={style} data-testid="connections-group">
@@ -143,7 +152,21 @@ export function ConnectionsTab({ selection, onOpenCode }: Props) {
   const total = state?.frame.meta.total ?? 0;
   const sent = state?.frame.rows.length ?? 0;
   return (
-    <section className="connections" aria-label={t.regionLabel} aria-busy={pending} data-stale={stale ? "true" : undefined}>
+    <section
+      className="connections"
+      aria-label={t.regionLabel}
+      aria-busy={pending}
+      data-stale={stale ? "true" : undefined}
+      onKeyDown={(e) => {
+        // Esc in the list returns focus to the tab, never to the page body (#506).
+        if (e.key !== "Escape" || e.defaultPrevented) return;
+        const tabId = e.currentTarget.closest('[role="tabpanel"]')?.getAttribute("aria-labelledby");
+        const tab = tabId ? document.getElementById(tabId) : null;
+        if (!tab) return;
+        e.preventDefault();
+        tab.focus();
+      }}
+    >
       <div className="connections-bar">
         <label className="connections-toggle">
           <input
