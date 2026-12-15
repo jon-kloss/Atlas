@@ -29,8 +29,8 @@ struct Cli {
     /// Repository folder to measure (`index`, `layout-replay`, `accuracy`).
     #[arg(long)]
     repo: Option<PathBuf>,
-    /// Worker threads (`index`). 0 (the default) means cores minus one, at least
-    /// one; above 256 is an error.
+    /// Worker threads (`index`, `index-links`). Left out, or 0 for `index`, means
+    /// cores minus one, at least one; `index-links` refuses 0; above 256 is an error.
     #[arg(long)]
     threads: Option<usize>,
     /// Declare that the file cache was cold for this run (`index`): the first

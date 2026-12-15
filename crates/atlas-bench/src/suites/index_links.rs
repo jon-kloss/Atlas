@@ -193,10 +193,11 @@ pub fn measure_at(repo: &Path, threads: usize, path: &Path) -> Result<Run> {
         }
     };
     let parse_cache = parse_cache_bytes(&store)?;
-    store
+    // Best effort: closing the store checkpoints too; a failure here must not
+    // throw away a finished run.
+    let _ = store
         .raw_connection()
-        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
-        .context("cannot checkpoint the index")?;
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
     drop(store);
     Ok(Run {
         repo_name: String::new(),

@@ -190,6 +190,9 @@ fn main() {
             .ok()
             .map(|kb| kb / 1024.0);
     }
+    if report.is_some() && !links {
+        eprintln!("open: warning: no --links; the gate's Warm start row will say NOT VALID");
+    }
     if report.is_some() && input.warm.is_none() {
         eprintln!(
             "open: warning: no warm open was timed (needs --times 2 or more and an existing index); the gate will say NOT VALID"
