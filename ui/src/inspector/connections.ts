@@ -25,7 +25,7 @@ const KINDS: readonly EdgeKind[] = [
 
 export type ConnectionItem =
   | { type: "direction"; key: string; direction: Direction; files: number }
-  | { type: "together"; key: string; files: number }
+  | { type: "together"; key: string; files: number; times: number }
   | { type: "group"; key: string; direction: Direction | null; kind: EdgeKind; files: number; references: number }
   | { type: "row"; key: string; direction: Direction | null; row: LinkRow };
 
@@ -96,15 +96,8 @@ export function buildItems(rows: readonly LinkRow[], includePossible: boolean): 
       if (!old || RANK.indexOf(r.confidence!) > RANK.indexOf(old.confidence!) || (r.confidence === old.confidence && r.count > old.count)) m.set(r.id, r);
       return m;
     }, new Map<string, LinkRow>()).values()].sort((a, b) => b.count - a.count || byPath(a, b));
-    items.push({ type: "together", key: "together", files: rows.length });
-    items.push({
-      type: "group",
-      key: "together/changesWith",
-      direction: null,
-      kind: "changesWith",
-      files: rows.length,
-      references: rows.reduce((n, r) => n + r.count, 0),
-    });
+    items.push({ type: "together", key: "together", files: rows.length, times: rows.reduce((n, r) => n + r.count, 0) });
+    // The "Changes together with" heading is the group header; it is shown once (#533).
     for (const row of rows) items.push({ type: "row", key: `together/${row.id}/${row.confidence}/${items.length}`, direction: null, row });
     shown += rows.length;
   }
