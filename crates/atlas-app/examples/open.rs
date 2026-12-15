@@ -48,6 +48,9 @@ fn main() {
                     .next()
                     .and_then(|v| v.to_str().and_then(|v| v.parse().ok()))
                     .unwrap_or_else(|| fail("--times needs a whole number"));
+                if times == 0 {
+                    fail("--times must be at least 1");
+                }
             }
             Some("--links") => links = true,
             Some("--report") => {

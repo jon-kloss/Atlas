@@ -98,6 +98,27 @@ fn shape_and_flags(graph: &Graph, ix: Ix) -> (Shape, BuildingFlags) {
     (shape, flags)
 }
 
+/// Landmarks per city (SDD 4.1).
+const LANDMARKS: usize = 10;
+
+/// Whether file `ix` is a hub: the measure stage stored a `Hub` value
+/// (SDD 6.3).
+fn is_hub(graph: &Graph, ix: Ix) -> bool {
+    graph.metric(MetricKey::Hub, ix).is_some_and(|v| v > 0.0)
+}
+
+/// The hub files of `input`, by graph index, for
+/// [`crate::ribbons::graph::table_from_graph`].
+#[must_use]
+pub fn hubs_of(graph: &Graph, input: &OwnedSceneInput) -> Vec<Ix> {
+    input
+        .graph_ix
+        .iter()
+        .copied()
+        .filter(|&ix| is_hub(graph, ix))
+        .collect()
+}
+
 /// Builds the scene input of `layout` over `graph`.
 ///
 /// A plot whose node is not a live file in the graph is dropped from the
@@ -135,10 +156,17 @@ pub fn scene_input(graph: &Graph, layout: &Layout) -> OwnedSceneInput {
 
     let mut files = Vec::with_capacity(city.buildings.len());
     let mut graph_ix = Vec::with_capacity(city.buildings.len());
+    let mut reach: Vec<(f64, Ix)> = Vec::new();
     for (b, &node) in city.buildings.iter().zip(&city.building_nodes) {
         // Every plot kept above is a file, so the lookup succeeds.
         let ix = graph.ix(node).unwrap_or(NONE);
-        let (shape, flags) = shape_and_flags(graph, ix);
+        let (shape, mut flags) = shape_and_flags(graph, ix);
+        if is_hub(graph, ix) {
+            flags |= BuildingFlags::HUB;
+        }
+        if let Some(r) = graph.metric(MetricKey::Reach, ix).filter(|&r| r > 0.0) {
+            reach.push((r, ix));
+        }
         // A file whose module is unknown goes to the first district.
         let unit = city
             .modules
@@ -153,6 +181,25 @@ pub fn scene_input(graph: &Graph, layout: &Layout) -> OwnedSceneInput {
             unit,
         });
         graph_ix.push(ix);
+    }
+    // The ten landmarks (SDD 10): highest reach, ties by path bytes, as
+    // `atlas_graph::query::reach::landmarks` orders them. The measure stage
+    // stores that order; the reach column gives it back without the store.
+    let order = |a: &(f64, Ix), b: &(f64, Ix)| {
+        b.0.total_cmp(&a.0)
+            .then_with(|| graph.path(a.1).cmp(graph.path(b.1)))
+    };
+    if reach.len() > LANDMARKS {
+        reach.select_nth_unstable_by(LANDMARKS - 1, order);
+        reach.truncate(LANDMARKS);
+    }
+    if !reach.is_empty() {
+        let top: std::collections::HashSet<Ix> = reach.iter().map(|&(_, ix)| ix).collect();
+        for (f, &ix) in files.iter_mut().zip(&graph_ix) {
+            if top.contains(&ix) {
+                f.flags |= BuildingFlags::LANDMARK;
+            }
+        }
     }
     let file_count = graph
         .nodes()

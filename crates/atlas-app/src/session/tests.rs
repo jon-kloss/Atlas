@@ -463,6 +463,16 @@ fn generate_fixture() -> Fixture {
     )
     .unwrap();
     assert!(!s.request_close());
+    // Code asked for at a line (#528).
+    call(
+        &mut s,
+        &h,
+        SessionCommand::ShowCode {
+            node: id(43),
+            line: 12,
+        },
+    )
+    .unwrap();
     // A highlight set lit by the repository thread (#348).
     hub.publish(atlas_api::ApiEvent::HighlightChanged {
         highlight: Some(atlas_api::Highlight {
@@ -564,6 +574,51 @@ fn unsaved_needs_a_repository() {
     .unwrap_err();
     assert_eq!(err.code, ErrorCode::NoRepository);
     assert!(s.request_close());
+}
+
+/// `show_code` (#528): sets the field, bumps `seq` for the same line asked
+/// twice, and a bad request changes nothing.
+#[test]
+fn show_code_sets_the_request_and_refuses_bad_input() {
+    let (mut s, h, hub) = session();
+    let (snap, log) = subscribe(&hub, "main");
+    let show = |node: u64, line: u32| SessionCommand::ShowCode {
+        node: id(node),
+        line,
+    };
+    call(&mut s, &h, show(7, 12)).unwrap();
+    call(&mut s, &h, show(7, 12)).unwrap();
+    hub.flush();
+    let now = hub.snapshot().unwrap().code_request.unwrap();
+    assert_eq!(
+        (now.node.clone(), now.file.name.as_str(), now.line, now.seq),
+        (id(7), "file7.rs", 12, 2)
+    );
+    assert_eq!(mirror(&snap, &log), hub.snapshot().unwrap());
+    // Refused, unknown: the state stays as it was and nothing is published.
+    let before = events(&hub, &log).len();
+    let zero = call(&mut s, &h, show(7, 0)).unwrap_err();
+    assert_eq!(zero.code, ErrorCode::Refused);
+    let unknown = call(&mut s, &h, show(500, 3)).unwrap_err();
+    assert_eq!(unknown.code, ErrorCode::NotFound);
+    assert_eq!(events(&hub, &log).len(), before);
+    assert_eq!(hub.snapshot().unwrap().code_request.unwrap().seq, 2);
+}
+
+#[test]
+fn show_code_needs_a_repository() {
+    let hub = spawn_hub().unwrap();
+    let (mut s, h) = Session::new(hub, Arc::new(|| {}));
+    let err = call(
+        &mut s,
+        &h,
+        SessionCommand::ShowCode {
+            node: id(1),
+            line: 1,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NoRepository);
 }
 
 #[test]

@@ -437,3 +437,47 @@ fn building_twice_is_identical() {
         }
     }
 }
+
+/// #557: the Hub metric flags a hub; the ten files of highest reach (ties by
+/// path) are landmarks; with no reach measured there are none.
+#[test]
+fn hubs_and_landmarks_become_building_flags() {
+    let mut f = fixture();
+    let out = scene_input(&Graph::load(&f.store, Load::Structure).unwrap(), &f.layout);
+    assert!(out.source.files.iter().all(|x| {
+        !x.flags.contains(BuildingFlags::HUB) && !x.flags.contains(BuildingFlags::LANDMARK)
+    }));
+    let ids: Vec<NodeId> = f.files.iter().map(|x| x.0).collect();
+    // Eleven files with reach (all but the first has reach i), file 2 a hub.
+    let mut rows: Vec<(NodeId, MetricKey, f64)> = ids
+        .iter()
+        .enumerate()
+        .take(11)
+        .map(|(i, &id)| (id, MetricKey::Reach, i as f64))
+        .collect();
+    rows.push((ids[2], MetricKey::Hub, 1.0));
+    f.store.write(|w| w.set_metrics(&rows)).unwrap();
+    let g = Graph::load(&f.store, Load::Structure).unwrap();
+    let out = scene_input(&g, &f.layout);
+    let has = |id: NodeId, flag: BuildingFlags| {
+        out.source
+            .files
+            .iter()
+            .find(|x| x.node == id)
+            .unwrap()
+            .flags
+            .contains(flag)
+    };
+    // Reach 0 (file 0) is not a landmark; reach 1..=10 are the ten.
+    assert!(!has(ids[0], BuildingFlags::LANDMARK));
+    for &id in &ids[1..11] {
+        assert!(has(id, BuildingFlags::LANDMARK));
+    }
+    assert!(!has(ids[11], BuildingFlags::LANDMARK));
+    assert!(has(ids[2], BuildingFlags::HUB) && !has(ids[3], BuildingFlags::HUB));
+    let hubs = atlas_scene::from_graph::hubs_of(&g, &out);
+    assert_eq!(hubs.len(), 1);
+    // The ribbon table holds that hub as a building, ready to leave out.
+    let table = atlas_scene::ribbons::graph::table_from_graph(&g, &out, &hubs);
+    assert_eq!(table.hubs().len(), 1);
+}

@@ -15,8 +15,8 @@ use atlas_render::{
     RenderError, RenderQuality, RenderTarget, Renderer, RendererOptions, ThemeId,
 };
 use atlas_scene::{
-    LabelStats, LensColour, LensId, LensInput, SceneMsg, SceneSource, SceneStage, SceneWorker,
-    Shape, WorkerConfig, ZoomLevel, synthetic_input, synthetic_unit_count,
+    BuildingFlags, LabelStats, LensColour, LensId, LensInput, SceneMsg, SceneSource, SceneStage,
+    SceneWorker, Shape, WorkerConfig, ZoomLevel, synthetic_input, synthetic_unit_count,
 };
 use glam::DVec2;
 
@@ -40,6 +40,9 @@ pub enum City {
     /// away the map draws region blocks. The synthetic generator makes no
     /// regions, so they are added here.
     Million,
+    /// The demo city with ten landmarks and three hubs marked (#557): the
+    /// flags the graph gives a real repository, set by a fixed rule here.
+    Marked,
 }
 
 impl City {
@@ -48,6 +51,7 @@ impl City {
         match self {
             City::Demo => 100_000,
             City::Small => 300,
+            City::Marked => 100_000,
             City::Million => 1_000_000,
         }
     }
@@ -56,6 +60,10 @@ impl City {
     #[must_use]
     pub fn source(self) -> SceneSource {
         let (mut source, _) = synthetic_source(self.buildings(), SEED);
+        if self == City::Marked {
+            mark(&mut source);
+            return source;
+        }
         if self != City::Million {
             return source;
         }
@@ -116,6 +124,56 @@ impl City {
         source.city = Arc::new(city);
         source
     }
+}
+
+/// Marks ten landmarks and three hubs on `source`'s files by a fixed rule:
+/// the tallest towers (three of them within a third of the city's width of
+/// the district view's centre, so that view shows some) are landmarks, and
+/// the widest towers (two near that centre) are hubs.
+fn mark(source: &mut SceneSource) {
+    let city = &source.city;
+    let (w, h) = (f64::from(city.extent.0), f64::from(city.extent.1));
+    let near = DVec2::new(w * 0.6, -h * 0.55);
+    let is_near = |b: &atlas_layout::Building| {
+        DVec2::new(f64::from(b.col), -f64::from(b.row)).distance(near) < w * 0.12
+    };
+    let towers = |near_only: bool| -> Vec<usize> {
+        (0..city.buildings.len())
+            .filter(|&i| {
+                source.files[i].shape == Shape::Tower && is_near(&city.buildings[i]) == near_only
+            })
+            .collect()
+    };
+    let top = |mut v: Vec<usize>, key: &dyn Fn(usize) -> (u32, u32), n: usize| {
+        v.sort_by_key(|&i| (std::cmp::Reverse(key(i)), i));
+        v.truncate(n);
+        v
+    };
+    let tall = |i: usize| (city.buildings[i].height as u32, 0);
+    let wide = |i: usize| {
+        (
+            u32::from(city.buildings[i].bucket),
+            city.buildings[i].height as u32,
+        )
+    };
+    let mut landmarks = top(towers(true), &tall, 3);
+    landmarks.extend(top(towers(false), &tall, 7));
+    let mut hubs = top(towers(true), &wide, 2);
+    hubs.retain(|i| !landmarks.contains(i));
+    hubs.extend(
+        top(towers(false), &wide, 3)
+            .into_iter()
+            .filter(|i| !landmarks.contains(i))
+            .take(1),
+    );
+    let mut files = source.files.to_vec();
+    for i in landmarks {
+        files[i].flags |= BuildingFlags::LANDMARK;
+    }
+    for i in hubs {
+        files[i].flags |= BuildingFlags::HUB;
+    }
+    source.files = files.into();
 }
 
 /// Where the camera is, relative to the city.
@@ -667,6 +725,32 @@ pub const SCENES: &[Scene] = &[
         ribbons: Ribbons::Focus,
         rung: QualityLevel::Full,
         min_cover: 0.2,
+    },
+    Scene {
+        name: "night-landmarks-whole",
+        title: "Marked city, whole (Systems level): ten landmark names and hub marks, Night",
+        city: City::Marked,
+        theme: ThemeId::Night,
+        lens: None,
+        view: View::Whole,
+        labels: true,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.15,
+    },
+    Scene {
+        name: "night-landmarks-district",
+        title: "Marked city, a district (Modules level): landmark names stay beside module names, Night",
+        city: City::Marked,
+        theme: ThemeId::Night,
+        lens: None,
+        view: View::District,
+        labels: true,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
     },
 ];
 
@@ -1232,7 +1316,7 @@ mod tests {
         for l in LensId::ALL {
             assert!(SCENES.iter().any(|s| s.lens == Some(l)), "{l:?}");
         }
-        for c in [City::Demo, City::Small, City::Million] {
+        for c in [City::Demo, City::Small, City::Million, City::Marked] {
             assert!(SCENES.iter().any(|s| s.city == c), "{c:?}");
         }
         assert!(SCENES.iter().any(|s| s.labels));
