@@ -57,7 +57,7 @@ pub struct ClassDef {
 }
 
 /// The most classes one scale has.
-pub const MAX_CLASSES: usize = 8;
+pub const MAX_CLASSES: usize = 10;
 
 /// What colours a file.
 #[derive(Clone, Copy, Debug)]

@@ -738,7 +738,7 @@ export type LegendEntry = {
  *  A lens: what the map's colour and height show (SDD 9). The lens table
  *  is `atlas_scene::lens::defs`; a new lens adds its variant here too.
  */
-export type LensId = "structure" | "size" | "dependencies" | "cycles" | "unused";
+export type LensId = "structure" | "size" | "dependencies" | "cycles" | "unused" | "complexity" | "language" | "publicApi";
 
 /**  A lens as the legend and the lens panel describe it. */
 export type LensInfo = {

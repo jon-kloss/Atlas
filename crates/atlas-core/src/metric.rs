@@ -27,6 +27,12 @@ numbered_enum! {
         /// the decision points outside any function. Absent for a language
         /// that is not measured.
         FileComplexity = 9,
+        /// Number of exported symbols the file declares (SDD 9, Public API
+        /// lens). 0 for a parsed file with none.
+        ExportedCount = 10,
+        /// Complexity of the file's most complex function or method (SDD 9,
+        /// Complexity lens height). Absent when the file has none measured.
+        MaxComplexity = 11,
         /// Nodes reachable through dependency edges (SDD 9.1, Structure lens).
         Reach = 100,
         /// Distinct nodes with a dependency edge into this one.
@@ -74,6 +80,8 @@ mod tests {
             (MetricKey::FirstErrorLine, 7),
             (MetricKey::Complexity, 8),
             (MetricKey::FileComplexity, 9),
+            (MetricKey::ExportedCount, 10),
+            (MetricKey::MaxComplexity, 11),
             (MetricKey::Reach, 100),
             (MetricKey::FanIn, 101),
             (MetricKey::FanOut, 102),
@@ -93,7 +101,7 @@ mod tests {
             assert_eq!(MetricKey::from_value(v), Some(k));
         }
         assert_eq!(MetricKey::from_value(0), None);
-        assert_eq!(MetricKey::from_value(10), None);
+        assert_eq!(MetricKey::from_value(12), None);
         assert_eq!(MetricKey::from_value(107), None);
         assert_eq!(MetricKey::from_value(125), None);
         assert_eq!(

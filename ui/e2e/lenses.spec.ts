@@ -94,7 +94,7 @@ test("the graph lenses explain their scales, and say when the connections are st
   const rail = page.getByRole("navigation", { name: "Tool rail" });
   await rail.getByRole("button", { name: "Lenses" }).click();
   const panel = page.getByLabel("Tool panel");
-  await expect(panel.getByRole("radio")).toHaveCount(5);
+  await expect(panel.getByRole("radio")).toHaveCount(8);
 
   await panel.getByRole("radio", { name: /Dependencies/ }).click();
   await expect(panel.getByRole("radio", { name: /Dependencies/ })).toBeChecked();
@@ -117,6 +117,19 @@ test("the graph lenses explain their scales, and say when the connections are st
   await expect(classes).toHaveText(["In use109 files", "Possibly unused7 files", "Unused4 files"]);
   await expect(legend(page).getByText("Provisional until entry points exist (M3).")).toBeVisible();
   await shot("lenses-unused-night");
+
+  // The parser lenses (#559): complexity on a two-hue ramp, language and
+  // public API as classes. No connections are needed, so no note about them.
+  await page.keyboard.press("ArrowDown");
+  await expect(panel.getByRole("radio", { name: /Complexity/ })).toBeChecked();
+  await expect(legend(page).getByTestId("legend-range")).toHaveText("1 to 48 complexity");
+  await page.keyboard.press("ArrowDown");
+  await expect(panel.getByRole("radio", { name: /Language/ })).toBeChecked();
+  await expect(classes).toHaveText(["Rust70 files", "Python30 files", "TypeScript12 files", "Other8 files"]);
+  await page.keyboard.press("ArrowDown");
+  await expect(panel.getByRole("radio", { name: /Public API/ })).toBeChecked();
+  await expect(classes).toHaveText(["Internal84 files", "Exports symbols36 files"]);
+  await expect(legend(page).getByTestId("legend-connections")).toHaveCount(0);
 });
 
 test("while connections are followed after a change, a graph lens says its values are from before it", async ({

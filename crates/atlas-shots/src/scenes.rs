@@ -377,6 +377,32 @@ pub const SCENES: &[Scene] = &[
         min_cover: 0.3,
     },
     Scene {
+        name: "night-complexity-district",
+        title: "Demo city, district, Night, Complexity lens (synthetic values)",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: Some(LensId::Complexity),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
+        name: "blueprint-language-district",
+        title: "Demo city, district, Blueprint, Language lens (synthetic languages)",
+        city: City::Demo,
+        theme: ThemeId::Blueprint,
+        lens: Some(LensId::Language),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
         name: "million-whole",
         title: "1,000,000 buildings in regions, whole, Night, labels: region blocks",
         city: City::Million,
@@ -870,6 +896,33 @@ fn lens_input(source: &SceneSource, id: LensId) -> LensInput {
                 LensColour::Classes(
                     (0..b.len()).map(class).collect(),
                     &atlas_scene::lens::defs::UNUSED_CLASSES,
+                ),
+            )
+        }
+        LensId::Complexity => (
+            b.iter()
+                .enumerate()
+                .map(|(i, b)| b.height * (0.3 + (i % 5) as f32 * 0.15))
+                .collect(),
+            LensColour::TwoHue(b.iter().enumerate().map(|(i, _)| (i % 31) as f32).collect()),
+        ),
+        LensId::Language => (
+            height,
+            LensColour::Classes(
+                b.iter().map(|b| (b.module % 10) as u8).collect(),
+                &atlas_scene::lens::defs::LANGUAGE_CLASSES,
+            ),
+        ),
+        LensId::PublicApi => {
+            let class = |i: usize| u8::from(i.is_multiple_of(3));
+            (
+                b.iter()
+                    .enumerate()
+                    .map(|(i, b)| if class(i) > 0 { b.height } else { 0.0 })
+                    .collect(),
+                LensColour::Classes(
+                    (0..b.len()).map(class).collect(),
+                    &atlas_scene::lens::defs::PUBLIC_API_CLASSES,
                 ),
             )
         }

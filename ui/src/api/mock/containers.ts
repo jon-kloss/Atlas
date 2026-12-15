@@ -127,6 +127,9 @@ const HEIGHT_UNIT: Record<LensId, string> = {
   dependencies: "files that need it",
   cycles: "files in the cycle",
   unused: "lines that could be removed",
+  complexity: "complexity of its worst function",
+  language: "lines",
+  publicApi: "exported symbols",
 };
 
 /**
@@ -135,7 +138,7 @@ const HEIGHT_UNIT: Record<LensId, string> = {
  */
 export function mockRankedFiles(all: readonly NodeRef[], node: NodeRef, lens: LensId): NodeListFrame {
   const files = filesOf(all, node)
-    .map((f) => ({ ...f, value: lens === "size" ? f.lines : 0 }))
+    .map((f) => ({ ...f, value: lens === "size" || lens === "language" ? f.lines : 0 }))
     .sort((a, b) => b.value - a.value || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return {
     meta: { total: files.length, valueUnit: HEIGHT_UNIT[lens] },

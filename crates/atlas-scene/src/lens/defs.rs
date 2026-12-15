@@ -30,7 +30,7 @@
 //!   and a bad end.
 //! - Constants and statics are never marked unused (QUESTIONS 45, #390).
 
-use atlas_core::MetricKey;
+use atlas_core::{Lang, MetricKey};
 
 use super::{ClassColour, ClassDef};
 
@@ -48,15 +48,25 @@ pub enum LensId {
     /// Colour = how sure Atlas is the file is dead, height = lines that
     /// could be removed.
     Unused,
+    /// Colour = cyclomatic complexity of the file, height = its most
+    /// complex function.
+    Complexity,
+    /// Colour = programming language, height = lines of code.
+    Language,
+    /// Colour = whether the file exports symbols, height = how many.
+    PublicApi,
 }
 
 impl LensId {
-    pub const ALL: [LensId; 5] = [
+    pub const ALL: [LensId; 8] = [
         LensId::Structure,
         LensId::Size,
         LensId::Dependencies,
         LensId::Cycles,
         LensId::Unused,
+        LensId::Complexity,
+        LensId::Language,
+        LensId::PublicApi,
     ];
 
     /// The lens's row in [`DEFS`].
@@ -75,6 +85,11 @@ impl LensId {
 /// desktop reads them from the graph, `crate::from_graph`).
 pub trait FileMetrics {
     fn metric(&self, key: MetricKey) -> Option<f64>;
+
+    /// The file's language (`Other` when the source has none).
+    fn lang(&self) -> Lang {
+        Lang::Other
+    }
 }
 
 /// The value functions of a row.
@@ -173,6 +188,38 @@ fn removable_lines(m: &dyn FileMetrics) -> f32 {
     if unused_class(m) > 0 { lines(m) } else { 0.0 }
 }
 
+fn file_complexity(m: &dyn FileMetrics) -> f32 {
+    metric(m, MetricKey::FileComplexity)
+}
+
+fn max_complexity(m: &dyn FileMetrics) -> f32 {
+    metric(m, MetricKey::MaxComplexity)
+}
+
+fn exported(m: &dyn FileMetrics) -> f32 {
+    metric(m, MetricKey::ExportedCount)
+}
+
+fn exports_any(m: &dyn FileMetrics) -> u8 {
+    u8::from(exported(m) > 0.0)
+}
+
+/// Index in [`LANGUAGE_CLASSES`].
+fn language_class(m: &dyn FileMetrics) -> u8 {
+    match m.lang() {
+        Lang::Rust => 0,
+        Lang::Python => 1,
+        Lang::TypeScript | Lang::Tsx => 2,
+        Lang::JavaScript => 3,
+        Lang::Go => 4,
+        Lang::C => 5,
+        Lang::Cpp => 6,
+        Lang::CSharp => 7,
+        Lang::Java => 8,
+        Lang::Other => 9,
+    }
+}
+
 /// Okabe-Ito vermilion: the colour of a finding (a cycle, dead code).
 pub const FINDING: [u8; 3] = [0xD5, 0x5E, 0x00];
 /// [`FINDING`] mixed half way to white: the weaker finding.
@@ -207,8 +254,45 @@ pub static UNUSED_CLASSES: [ClassDef; 3] = [
     },
 ];
 
+/// Public API: nothing exported, exports symbols.
+pub static PUBLIC_API_CLASSES: [ClassDef; 2] = [
+    ClassDef {
+        name: "Internal",
+        colour: ClassColour::Quiet,
+    },
+    ClassDef {
+        name: "Exports symbols",
+        colour: ClassColour::Fixed([0x00, 0x72, 0xB2]),
+    },
+];
+
+const fn lang_class(name: &'static str, rgb: [u8; 3]) -> ClassDef {
+    ClassDef {
+        name,
+        colour: ClassColour::Fixed(rgb),
+    }
+}
+
+/// Language: one class per language Atlas parses, then everything else.
+/// The first seven colours are Okabe-Ito; the rest are darker mixes.
+pub static LANGUAGE_CLASSES: [ClassDef; 10] = [
+    lang_class("Rust", [0xE6, 0x9F, 0x00]),
+    lang_class("Python", [0x00, 0x72, 0xB2]),
+    lang_class("TypeScript", [0x56, 0xB4, 0xE9]),
+    lang_class("JavaScript", [0xF0, 0xE4, 0x42]),
+    lang_class("Go", [0x00, 0x9E, 0x73]),
+    lang_class("C", [0xCC, 0x79, 0xA7]),
+    lang_class("C++", [0x8A, 0x4F, 0x70]),
+    lang_class("C#", [0x6A, 0x5A, 0xA8]),
+    lang_class("Java", [0xA8, 0x4A, 0x1E]),
+    ClassDef {
+        name: "Other",
+        colour: ClassColour::Quiet,
+    },
+];
+
 /// Every lens, in [`LensId`] order.
-pub static DEFS: [LensDef; 5] = [
+pub static DEFS: [LensDef; 8] = [
     LensDef {
         id: LensId::Structure,
         name: "Structure",
@@ -274,6 +358,49 @@ pub static DEFS: [LensDef; 5] = [
         uses_connections: true,
         note: Some("Provisional until entry points exist (M3)."),
     },
+    LensDef {
+        id: LensId::Complexity,
+        name: "Complexity",
+        colour_means: "Colour shows the cyclomatic complexity of a file, from low to high.",
+        height_means: "Height shows the complexity of the most complex function in the file.",
+        height_unit: "complexity of its worst function",
+        colour: ColourDef::Ramp {
+            unit: "complexity",
+            hues: Hues::Two,
+            value: file_complexity,
+        },
+        height: max_complexity,
+        uses_connections: false,
+        note: Some("Counted for the languages Atlas reads functions in; others show zero."),
+    },
+    LensDef {
+        id: LensId::Language,
+        name: "Language",
+        colour_means: "Colour shows the programming language of a file.",
+        height_means: "Height shows lines of code.",
+        height_unit: "lines",
+        colour: ColourDef::Classes {
+            classes: &LANGUAGE_CLASSES,
+            class: language_class,
+        },
+        height: lines,
+        uses_connections: false,
+        note: None,
+    },
+    LensDef {
+        id: LensId::PublicApi,
+        name: "Public API",
+        colour_means: "Colour shows whether a file exports symbols others can use.",
+        height_means: "Height shows how many symbols a file exports.",
+        height_unit: "exported symbols",
+        colour: ColourDef::Classes {
+            classes: &PUBLIC_API_CLASSES,
+            class: exports_any,
+        },
+        height: exported,
+        uses_connections: false,
+        note: Some("What counts as exported depends on the language."),
+    },
 ];
 
 #[cfg(test)]
@@ -329,6 +456,49 @@ mod tests {
             panic!()
         };
         assert_eq!((class(&m), class(&none)), (2, 0));
+    }
+
+    #[test]
+    fn parser_lenses_read_their_metrics() {
+        let m = M(vec![
+            (MetricKey::FileComplexity, 20.0),
+            (MetricKey::MaxComplexity, 9.0),
+            (MetricKey::ExportedCount, 3.0),
+            (MetricKey::Loc, 40.0),
+        ]);
+        assert_eq!((LensId::Complexity.def().height)(&m), 9.0);
+        let ColourDef::Ramp { value, .. } = LensId::Complexity.def().colour else {
+            panic!()
+        };
+        assert_eq!(value(&m), 20.0);
+        assert_eq!((LensId::PublicApi.def().height)(&m), 3.0);
+        let ColourDef::Classes { class, .. } = LensId::PublicApi.def().colour else {
+            panic!()
+        };
+        assert_eq!(class(&m), 1);
+        assert_eq!(class(&M(vec![(MetricKey::ExportedCount, 0.0)])), 0);
+        assert_eq!(class(&M(vec![])), 0);
+        assert_eq!((LensId::Language.def().height)(&m), 40.0);
+    }
+
+    #[test]
+    fn language_classes_cover_every_language() {
+        struct L(Lang);
+        impl FileMetrics for L {
+            fn metric(&self, _: MetricKey) -> Option<f64> {
+                None
+            }
+            fn lang(&self) -> Lang {
+                self.0
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        for l in Lang::ALL {
+            let c = usize::from(language_class(&L(l)));
+            assert!(c < LANGUAGE_CLASSES.len(), "{l:?}");
+            seen.insert(c);
+        }
+        assert_eq!(seen.len(), LANGUAGE_CLASSES.len(), "{seen:?}");
     }
 
     #[test]

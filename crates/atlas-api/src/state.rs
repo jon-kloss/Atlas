@@ -468,6 +468,9 @@ pub enum LensId {
     Dependencies,
     Cycles,
     Unused,
+    Complexity,
+    Language,
+    PublicApi,
 }
 
 /// The map seen in perspective or as a flat plan.

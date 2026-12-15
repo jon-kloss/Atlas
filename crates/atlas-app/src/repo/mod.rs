@@ -103,6 +103,9 @@ pub fn scene_lens(lens: LensId) -> atlas_scene::LensId {
         LensId::Dependencies => atlas_scene::LensId::Dependencies,
         LensId::Cycles => atlas_scene::LensId::Cycles,
         LensId::Unused => atlas_scene::LensId::Unused,
+        LensId::Complexity => atlas_scene::LensId::Complexity,
+        LensId::Language => atlas_scene::LensId::Language,
+        LensId::PublicApi => atlas_scene::LensId::PublicApi,
     }
 }
 

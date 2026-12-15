@@ -11,12 +11,15 @@ use atlas_scene::{ClassColour, LegendScale};
 use super::{scene_lens, theme_ramps};
 
 /// Every interface lens, in the lens table's order.
-pub const LENSES: [atlas_api::LensId; 5] = [
+pub const LENSES: [atlas_api::LensId; 8] = [
     atlas_api::LensId::Structure,
     atlas_api::LensId::Size,
     atlas_api::LensId::Dependencies,
     atlas_api::LensId::Cycles,
     atlas_api::LensId::Unused,
+    atlas_api::LensId::Complexity,
+    atlas_api::LensId::Language,
+    atlas_api::LensId::PublicApi,
 ];
 
 /// Every lens's words, with no values: what `list_lenses` answers until a

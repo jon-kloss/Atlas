@@ -8,12 +8,12 @@ meta scip_tool "scip-python 0.6.8"
 node 7821df9c85dadf0a File/Asset path="index.scip" name="index.scip" parent=- file=- lines=0-0 lang=Other flags=- hash=be377fd9e2e045ff0c669e682800983be984617721670d2935e48d846514fb71
   metrics Loc=0 Bytes=6256 TotalLines=0 SymbolCount=0 Reach=0 TestsReaching=0
 node 469bbe930ad910f1 File/Source path="main.py" name="main.py" parent=- file=- lines=0-0 lang=Python flags=- hash=7dbf21a297561d654080569936ae4fd8063ac3e55790c2bb2e3c5ee10931c7a8
-  metrics Loc=4 Bytes=95 TotalLines=5 SymbolCount=0 FileComplexity=0 Reach=0 FanOut=2 Unused=2 TestsReaching=0
+  metrics Loc=4 Bytes=95 TotalLines=5 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 FanOut=2 Unused=2 TestsReaching=0
 node 773984c8c2274b2d Module/0 path="shapes" name="shapes" parent=- file=- lines=0-0 lang=Other flags=- hash=-
 node 7c4bc0b6833305c2 File/Source path="shapes/__init__.py" name="__init__.py" parent=773984c8c2274b2d file=- lines=0-0 lang=Python flags=- hash=44aa619aa7c6dc5a0c35781b7aa97a79392b75f8ab71a555d22dfef4863cd8dd
-  metrics Loc=2 Bytes=67 TotalLines=3 SymbolCount=0 FileComplexity=0 Reach=1 FanIn=1 FanOut=1 TestsReaching=0
+  metrics Loc=2 Bytes=67 TotalLines=3 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=1 FanIn=1 FanOut=1 TestsReaching=0
 node 99993bbb8bd1ea45 File/Source path="shapes/base.py" name="base.py" parent=773984c8c2274b2d file=- lines=0-0 lang=Python flags=- hash=adee9a0e45672de9fc89a2638ef06835c8f33e1e5b250014cfdc48375af8823f
-  metrics Loc=11 Bytes=364 TotalLines=18 SymbolCount=6 FileComplexity=4 Reach=2 FanIn=2 TestsReaching=0
+  metrics Loc=11 Bytes=364 TotalLines=18 SymbolCount=6 FileComplexity=4 ExportedCount=6 MaxComplexity=1 Reach=2 FanIn=2 TestsReaching=0
 node ed2b4c6e9607d49c Symbol/Class path="shapes/base.py" name="Shape" parent=99993bbb8bd1ea45 file=99993bbb8bd1ea45 lines=4-6 lang=Python flags=EXPORTED hash=-
 node ed90a2d101df5254 Symbol/Method path="shapes/base.py" name="Shape.area" parent=ed2b4c6e9607d49c file=99993bbb8bd1ea45 lines=5-6 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
