@@ -112,8 +112,10 @@ pub struct TextHit {
     /// Matching lines, 1-based, filled by a caller that reads the file
     /// (`atlas-index`); empty from [`Store::search_text`].
     pub lines: Vec<u32>,
-    /// All distinct matching lines of the hit, those in `lines` included;
-    /// filled with `lines`, 0 from [`Store::search_text`].
+    /// How many distinct lines match in this hit, those in `lines` included:
+    /// for a symbol hit the lines inside the symbol's own range (without
+    /// the symbols nested in it), for a file hit the lines of the file
+    /// outside its symbols. Filled with `lines`, 0 from [`Store::search_text`].
     pub matching_lines: u32,
 }
 

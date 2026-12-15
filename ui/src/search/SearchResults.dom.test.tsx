@@ -107,7 +107,9 @@ test("text: rows say how many more lines match only when there are more than are
   await openBox("search");
   await type("text:config");
   await settle(250);
-  expect(options().some((r) => /1 more line/.test(r.textContent ?? ""))).toBe(true);
+  expect(options().some((r) => /1 more line$/.test(r.textContent ?? ""))).toBe(true);
+  // One line more is said in the singular (#562).
+  expect(options().some((r) => /1 more lines/.test(r.textContent ?? ""))).toBe(false);
   // "reads" is on one line of each file: no row says more.
   await type("text:reads");
   await settle(250);
