@@ -182,6 +182,12 @@ export const commands = {
 	 */
 	searchTopic: (query: string, limit: number, options?: InvokeOptions) => typedError<TopicAnswer, ApiError>(__TAURI_INVOKE("search_topic", { query, limit }, options)),
 	/**
+	 * Asks where to save `table` in a save dialog, then writes it there
+	 * ([`write_export`]). `null` when the user cancels. `refused` for a table
+	 * whose rows do not match its columns or a place that is not a file.
+	 */
+	exportList: (table: ExportTable, format: ExportFormat, options?: InvokeOptions) => typedError<ExportOutcome | null, ApiError>(__TAURI_INVOKE("export_list", { table, format }, options)),
+	/**
 	 * The search box's preview (#466): lights `node` with the hover highlight
 	 * and brings it on screen; `None` ends it, `restore` flying the camera back
 	 * to where it was before the preview.
@@ -465,6 +471,27 @@ export type ErrorCode =
 "refused" | 
 /**  A fault in Atlas itself. */
 "internal";
+
+/**  One cell: text (repository text, never markup) or a count. */
+export type ExportCell = number | string;
+
+/**  The file format of an export. */
+export type ExportFormat = "csv" | "json";
+
+/**  What an export wrote. */
+export type ExportOutcome = {
+	path: string,
+	bytes: number,
+	rows: number,
+};
+
+/**  A list to export. */
+export type ExportTable = {
+	/**  What the list is, such as `blast-radius`; also the suggested file name. */
+	name: string,
+	columns: string[],
+	rows: ExportCell[][],
+};
 
 /**  Kind of file (SDD 4.1), which also names the building's shape. */
 export type FileKind = "source" | "test" | "data" | "config" | "asset" | "doc" | "generated" | "vendored";
