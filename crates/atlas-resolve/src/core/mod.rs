@@ -251,7 +251,7 @@ pub fn resolve_file_as(
             };
         }
         if answer.is_none() {
-            answer = match fallback::by_name(repo, table, file, r, lang.map(|_| &bindings)) {
+            answer = match fallback::by_name(repo, table, file, r, lang.map(|_| &bindings), lang) {
                 NameMatch::Nothing => None,
                 NameMatch::Unique(s) => {
                     let own_method = lang.is_some_and(|p| p.value_receiver(f, r))
