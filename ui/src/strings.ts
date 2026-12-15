@@ -325,6 +325,8 @@ export const codeStrings = {
   saving: "Saving…",
   editHelp: "Ctrl+S or Cmd+S saves. Ctrl+F or Cmd+F finds and replaces. Esc then Tab leaves the editor.",
   saved: "Saved.",
+  /** The line a search hit or a connection asked for, read out when it is marked (#601). */
+  jumpedTo: (line: number): string => `Line ${line}.`,
   reloaded: "The file changed on disk and was reloaded.",
   deletedOnDisk: "The file was deleted on disk. Save writes it again.",
   saveFailed: "Could not save the file.",
