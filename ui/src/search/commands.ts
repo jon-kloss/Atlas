@@ -103,7 +103,7 @@ export function commandScore(query: string, cmd: Command): number {
   if (name.startsWith(q)) return 3;
   const words = [...name.split(/[\s:]+/), ...(cmd.keywords ?? []).map((k) => k.toLowerCase())];
   if (words.some((w) => w.startsWith(q))) return 2;
-  // Anywhere inside the name, contiguous: "tmap" finds "Fit the whole map".
+  // Anywhere inside the name, contiguous: "thing" finds "Fit everything".
   // Never a scattered subsequence: "blue" must not list "Blast radius".
   if (q.length >= 3 && name.includes(q)) return 1;
   return 0;

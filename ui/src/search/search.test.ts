@@ -143,7 +143,7 @@ test("commands match by name start, word or keyword start, then inside the name"
   const c = ctx();
   for (const cmd of allCommands(c)) await cmd.run(c);
   assert.deepEqual(c.calls, ["mode 2d", "fit", "lens structure", "lens size", "tool lenses", "theme blueprint", "tool tools"]);
-  assert.deepEqual(matchCommands("blue", all).map((x) => x.id), ["theme-blueprint"].filter((id) => all.some((a) => a.id === id)));
+  assert.deepEqual(matchCommands("blue", all).map((x) => x.id), ["theme-blueprint"]);
   assert.ok(!matchCommands("blue", all).some((x) => x.id === "tool-tools"));
   assert.deepEqual(matchCommands("blast", all).map((x) => x.id), ["tool-tools"]);
 });
@@ -200,6 +200,8 @@ test("the box sits at the window's centre when it fits, else in the span left fr
   assert.deepEqual(searchPlace(1280, 260, 36, 12, false), { left: 380, width: 520 });
   // An open tool panel (right edge 416) clears the left side too (#492).
   assert.deepEqual(searchPlace(1280, 260, 420, 12, false, 416), { left: 428, width: 420 });
+  // Too narrow to clear it: the panel is ignored.
+  assert.deepEqual(searchPlace(900, 260, 420, 12, false, 416), searchPlace(900, 260, 420, 12, false));
   assert.deepEqual(searchPlace(1280, 260, 420, 12, false, 0), searchPlace(1280, 260, 420, 12, false));
   // 1024 wide: the span 272..592 is narrower than the box: it takes the span.
   assert.deepEqual(searchPlace(1024, 260, 420, 12, false), { left: 272, width: 320 });

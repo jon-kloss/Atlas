@@ -142,6 +142,9 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
   const giveFocusBack = useCallback(() => {
     const back = opener.current;
     opener.current = null;
+    // Something else took the focus meanwhile (a command's own panel): leave it.
+    const now = document.activeElement;
+    if (now !== inputRef.current && now !== document.body) return;
     if (back?.isConnected) back.focus();
     else inputRef.current?.blur();
   }, []);
@@ -335,17 +338,16 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
           inputRef.current?.focus();
           return;
         case "command":
-          giveFocusBack();
           void close(false)
             .then(() => row.command.run(ctx))
             .catch((e: unknown) => {
               console.error("atlas: a search command failed", e);
-            });
+            })
+            .finally(giveFocusBack);
           return;
         case "node": {
           const id = row.hit.id;
           if (recentKey && !empty) setRecent(rememberRecent(keyValue, recentKey, query));
-          giveFocusBack();
           // Enter commits: the preview ends where it is, then the selection
           // and one flight (one place in the history).
           void close(false)
@@ -353,7 +355,8 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
             .then(() => api.flyTo({ node: id }))
             .catch((e: unknown) => {
               console.error("atlas: could not fly to the search result", e);
-            });
+            })
+            .finally(giveFocusBack);
           return;
         }
       }
@@ -439,8 +442,8 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
           }}
           onFocus={(e) => {
             const from = e.relatedTarget;
-            // Focus coming from outside the box is the opener; from inside (a row), keep it.
-            if (!rootRef.current?.contains(from as Node | null)) opener.current = from instanceof HTMLElement ? from : null;
+                        // Only a fresh opening names the opener: a refocus while open (alt-tab) keeps it.
+            if (!open) opener.current = from instanceof HTMLElement ? from : null;
             setSearchOpen(true, store);
           }}
           onKeyDown={onKeyDown}

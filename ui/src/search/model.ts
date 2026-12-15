@@ -127,8 +127,10 @@ export function searchPlace(
   open: boolean,
   panelRight = 0,
 ): { left: number; width: number } {
-  const from = Math.max(identityRight, panelRight) + gap;
   const to = windowWidth - inspectorWidth - gap;
+  let from = Math.max(identityRight, panelRight) + gap;
+  // Too narrow to clear the panel: overlay it rather than push the box under the inspector.
+  if (to - from < BOX_WIDTH.min) from = identityRight + gap;
   const wanted = open ? BOX_WIDTH.open : BOX_WIDTH.closed;
   const width = Math.max(BOX_WIDTH.min, Math.min(wanted, to - from));
   const centred = windowWidth / 2 - width / 2;
