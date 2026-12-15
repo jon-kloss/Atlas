@@ -129,8 +129,11 @@ pub(crate) fn insert(tx: &mut WriteTx<'_>, b: &Batch) -> Result<()> {
     tx.replace_text(&rows, &[])
 }
 
-/// A file read for a query: its bytes and the row of each line.
-type OpenFile = (Vec<u8>, FileRows);
+/// Files a query parses at most for their doc ranges when the parse cache
+/// has no entry for them (the cache off, an entry dropped, a file changed
+/// since it was indexed): about 3 ms each (0.2 s for 64), and the search cannot be
+/// stopped meanwhile. Past it, a file's symbols are taken without docs.
+pub const MAX_PARSES: u32 = 64;
 
 /// Files a query keeps read at once.
 const OPEN_FILES: usize = 32;
@@ -165,9 +168,12 @@ pub fn search(store: &Store, root: &Path, q: &TextQuery) -> Result<Vec<TextHit>>
     }
     let words = query_words(&q.text, q.prefix_last);
     let mut out = Vec::new();
-    // Files read for this query, the latest last: hits of one file are not
-    // always next to one another, and a file is parsed again for its rows.
-    let mut files: Vec<(NodeId, OpenFile)> = Vec::new();
+    // Files read for this query, least recently used first: hits of one
+    // file are not always next to one another. Their rows are kept for the
+    // whole query (one number a line), so no file is parsed twice.
+    let mut files: Vec<(NodeId, Vec<u8>)> = Vec::new();
+    let mut rows_of: HashMap<NodeId, FileRows> = HashMap::new();
+    let mut parses = MAX_PARSES;
     for mut hit in store.search_text(&asked)? {
         if out.len() == wanted {
             break;
@@ -177,22 +183,32 @@ pub fn search(store: &Store, root: &Path, q: &TextQuery) -> Result<Vec<TextHit>>
         };
         let file = node.file.unwrap_or(node.id);
         let at = match files.iter().position(|f| f.0 == file) {
-            Some(i) => i,
+            Some(i) => {
+                // Least recently used goes first.
+                let f = files.remove(i);
+                files.push(f);
+                files.len() - 1
+            }
             None => {
                 let Some(frow) = store.node(file)? else {
                     continue;
                 };
                 let bytes = read_regular(&frow.path.to_os(root));
-                let rows = FileRows::new(store, &frow, &bytes)?;
+                if let std::collections::hash_map::Entry::Vacant(e) = rows_of.entry(file) {
+                    e.insert(FileRows::new(store, &frow, &bytes, &mut parses)?);
+                }
                 if files.len() == OPEN_FILES {
                     files.remove(0);
                 }
-                files.push((file, (bytes, rows)));
+                files.push((file, bytes));
                 files.len() - 1
             }
         };
-        let (bytes, rows) = &files[at].1;
-        let own = rows.own_lines(node.id);
+        let bytes = &files[at].1;
+        let Some(rows) = rows_of.get(&file) else {
+            continue;
+        };
+        let own = rows.own_lines(&node);
         let stream = word_stream(bytes, &own);
         let (lines, total) = if phrases.is_empty() {
             word_lines(&stream, &words)
@@ -290,11 +306,17 @@ pub(crate) struct FileRows {
 
 impl FileRows {
     /// The rows of `file`'s lines, its current contents being `bytes`.
-    pub(crate) fn new(store: &Store, file: &atlas_graph::NodeRow, bytes: &[u8]) -> Result<Self> {
+    /// `parses` is how many files may still be parsed ([`MAX_PARSES`]).
+    pub(crate) fn new(
+        store: &Store,
+        file: &atlas_graph::NodeRow,
+        bytes: &[u8],
+        parses: &mut u32,
+    ) -> Result<Self> {
         let mut stored = store.symbols_of(file.id)?;
         // The parser's order: source order, outer before inner.
         stored.sort_by_key(|s| (s.start_line, std::cmp::Reverse(s.end_line), s.id.as_i64()));
-        let docs = parsed_docs(store, file.lang, bytes, &stored);
+        let docs = parsed_docs(store, file.lang, bytes, &stored, parses);
         let spans: Vec<RowSpan> = stored
             .iter()
             .zip(docs)
@@ -311,14 +333,16 @@ impl FileRows {
         })
     }
 
-    /// The 1-based line ranges that belong to `node`'s row.
-    pub(crate) fn own_lines(&self, node: NodeId) -> Vec<(u32, u32)> {
-        let want = if node == self.file {
+    /// The 1-based line ranges that belong to `node`'s row. A symbol the
+    /// file's rows were not built with (stored after they were read) has
+    /// its definition's lines.
+    pub(crate) fn own_lines(&self, node: &atlas_graph::NodeRow) -> Vec<(u32, u32)> {
+        let want = if node.id == self.file {
             None
         } else {
-            match self.ids.iter().position(|&i| i == node) {
+            match self.ids.iter().position(|&i| i == node.id) {
                 Some(i) => u32::try_from(i).ok(),
-                None => return Vec::new(),
+                None => return vec![(node.start_line, node.end_line)],
             }
         };
         let mut out: Vec<(u32, u32)> = Vec::new();
@@ -350,12 +374,13 @@ fn parsed_docs(
     lang: Lang,
     bytes: &[u8],
     stored: &[atlas_graph::NodeRow],
+    parses: &mut u32,
 ) -> Vec<Option<(u32, u32)>> {
     let mut out = vec![None; stored.len()];
     if stored.is_empty() || !may_have_docs(lang, bytes) {
         return out;
     }
-    let parsed = parsed_symbols(store, lang, bytes);
+    let parsed = parsed_symbols(store, lang, bytes, parses);
     let mut by_key: HashMap<SymbolKey<'_>, Vec<Option<(u32, u32)>>> = HashMap::new();
     for s in parsed.iter().rev() {
         by_key
@@ -378,10 +403,10 @@ fn parsed_docs(
 
 /// The symbols the parser gives for `bytes`: the parse cache's entry for
 /// them when the index left one (the parse whose symbols the words were
-/// given by), else a parse now. Reading the entry takes well under a
+/// given by), else a parse now while `parses` allows, else none. Reading the entry takes well under a
 /// millisecond; a parse about 3 ms for an 18 KB Rust file, and the first
 /// compiles the queries (about 0.2 s), on a 4 vCPU Xeon.
-fn parsed_symbols(store: &Store, lang: Lang, bytes: &[u8]) -> Vec<Symbol> {
+fn parsed_symbols(store: &Store, lang: Lang, bytes: &[u8], parses: &mut u32) -> Vec<Symbol> {
     if let Some((plain, refs)) = fingerprints(lang) {
         let hash = *blake3::hash(bytes).as_bytes();
         for fp in [refs, plain] {
@@ -392,6 +417,10 @@ fn parsed_symbols(store: &Store, lang: Lang, bytes: &[u8]) -> Vec<Symbol> {
             }
         }
     }
+    if *parses == 0 {
+        return Vec::new();
+    }
+    *parses -= 1;
     PARSER.with(|p| {
         let mut p = p.borrow_mut();
         let Some(ctx) = p.get_or_insert_with(|| queries().map(ThreadCtx::new)) else {
@@ -643,6 +672,20 @@ mod tests {
 
     #[test]
     fn rows_of_lines_follow_the_parser_doc_range() {
+        let node = |id: u64, start_line: u32, end_line: u32| atlas_graph::NodeRow {
+            id: NodeId(id),
+            parent: None,
+            kind: atlas_core::NodeKind::Symbol,
+            subkind: Subkind(0),
+            name: String::new(),
+            path: atlas_core::RepoPath::root(),
+            file: Some(NodeId(9)),
+            start_line,
+            end_line,
+            lang: Lang::Rust,
+            flags: atlas_core::NodeFlags::default(),
+            content_hash: None,
+        };
         let spans = [
             RowSpan {
                 lines: (5, 12),
@@ -660,11 +703,12 @@ mod tests {
         };
         // Lines 3 and 4 (an attribute, a blank line) are the file's.
         assert_eq!(
-            rows.own_lines(NodeId(1)),
+            rows.own_lines(&node(1, 5, 12)),
             [(1, 2), (5, 6), (8, 8), (11, 12)]
         );
-        assert_eq!(rows.own_lines(NodeId(2)), [(7, 7), (9, 10)]);
-        assert_eq!(rows.own_lines(NodeId(9)), [(3, 4), (13, 14)]);
-        assert!(rows.own_lines(NodeId(4)).is_empty());
+        assert_eq!(rows.own_lines(&node(2, 9, 10)), [(7, 7), (9, 10)]);
+        assert_eq!(rows.own_lines(&node(9, 1, 14)), [(3, 4), (13, 14)]);
+        // A symbol stored after the rows were built: its definition.
+        assert_eq!(rows.own_lines(&node(4, 2, 3)), [(2, 3)]);
     }
 }

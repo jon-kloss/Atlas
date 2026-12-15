@@ -524,6 +524,7 @@ fn word_line(bytes: &[u8], ranges: &[(u32, u32)], word: &str, place: Place) -> O
 /// of the reason's own lines holding the word ([`word_line`]). One read
 /// per file.
 fn fill_lines(store: &Store, root: &Path, result: &mut TopicResult) -> Result<()> {
+    let mut parses = crate::text::MAX_PARSES;
     for m in &mut result.matches {
         let wants_file = m.reasons.iter().any(|r| {
             r.line.is_none()
@@ -552,14 +553,14 @@ fn fill_lines(store: &Store, root: &Path, result: &mut TopicResult) -> Result<()
                             break;
                         };
                         let bytes = read_regular(&frow.path.to_os(root));
-                        let rows = FileRows::new(store, &frow, &bytes)?;
+                        let rows = FileRows::new(store, &frow, &bytes, &mut parses)?;
                         file = Some((bytes, rows));
                     }
                     let Some((bytes, rows)) = &file else { break };
                     let Some(node) = store.node(r.node)? else {
                         continue;
                     };
-                    let own = rows.own_lines(node.id);
+                    let own = rows.own_lines(&node);
                     // A comment just above a nested symbol may belong to
                     // the outer row: then look in the node's whole range.
                     r.line = word_line(bytes, &own, w, place).or_else(|| {
