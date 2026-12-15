@@ -127,6 +127,11 @@ const HEIGHT_UNIT: Record<LensId, string> = {
   dependencies: "files that need it",
   cycles: "files in the cycle",
   unused: "lines that could be removed",
+  churn: "lines changed",
+  age: "days since added",
+  owners: "authors",
+  knowledgeRisk: "lines by one person",
+  custom: "your units",
 };
 
 /**

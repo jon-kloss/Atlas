@@ -160,6 +160,14 @@
   background: var(--hover);
 }
 
+/* The handle is 8 px wide at the column's left edge, and in the docked
+   layout the webview ends there, so an outer ring is clipped to a strip:
+   the ring is drawn inside the handle's box (#520). */
+.inspector-handle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
 /* Tool rail buttons and the Lenses panel (#135). */
 .rail-tool {
   display: flex;
@@ -269,6 +277,24 @@
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+/* The focus line (#536): its text, then the Possible toggle. */
+.legend .legend-focus-text {
+  margin: 0;
+}
+
+.legend-focus-possible {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.legend-focus-possible:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .legend-clear {

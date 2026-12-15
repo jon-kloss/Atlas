@@ -30,6 +30,8 @@ pub struct Snapshot {
     pub location: Location,
     pub camera: CameraSummary,
     pub lens: LensId,
+    /// The time window of the windowed Git lenses (#558).
+    pub time_window: TimeWindow,
     pub mode: MapMode,
     pub theme: Theme,
     /// Low-power mode is on (#116): lower frame-rate cap, fewer effects.
@@ -76,6 +78,9 @@ pub struct Snapshot {
     /// inspector opens the code panel on `file` and scrolls to `line` when
     /// `seq` moves. `None` until the first request.
     pub code_request: Option<CodeRequest>,
+    /// The focus (#536, SDD 6.5): a selection lights its connections and
+    /// dims the rest, and the Possible toggle that goes with it.
+    pub focus_links: FocusLinks,
 }
 
 /// A request to show a file's code at a line (#528), made by `show_code`.
@@ -92,6 +97,40 @@ pub struct CodeRequest {
     pub line: u32,
     /// Rises with every request, so the same line asked twice opens again.
     pub seq: u32,
+}
+
+/// The focus (#536, SDD 6.5): selecting anything lights what it uses and
+/// what uses it, with exact ribbons to them, and dims the rest.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FocusLinks {
+    /// Possible connections are lit and drawn too (off by default, SDD
+    /// 6.2); `set_focus_possible` turns it on and off.
+    pub include_possible: bool,
+    /// What the focus lights now; `None` when nothing is selected, the
+    /// connections are not found yet, or another set (search, a tool) was
+    /// lit after the selection.
+    pub lit: Option<FocusLit>,
+}
+
+/// What one focus lights (#536). Counts are files at file grain.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FocusLit {
+    /// The node in focus (the selection).
+    pub node: NodeId,
+    /// Files the focus uses (edges out of it).
+    pub uses: u32,
+    /// Files that use the focus (edges into it).
+    pub used_by: u32,
+    /// Ribbons drawn, at most 150.
+    pub ribbons: u32,
+    /// Over 150: weaker connections were grouped by the far end's
+    /// container.
+    pub grouped: bool,
+    /// The connections are a symbol's own, read from the index; `false`
+    /// while a symbol's file stands in for it, and for every other node.
+    pub symbol: bool,
 }
 
 /// The most nodes one `set_highlight` may name (#348): more than the
@@ -352,6 +391,7 @@ impl Snapshot {
             ApiEvent::LocationChanged { location } => self.location = (**location).clone(),
             ApiEvent::CameraChanged { camera } => self.camera = *camera,
             ApiEvent::LensChanged { lens } => self.lens = *lens,
+            ApiEvent::TimeWindowChanged { time_window } => self.time_window = *time_window,
             ApiEvent::ModeChanged { mode } => self.mode = *mode,
             ApiEvent::ThemeChanged { theme } => self.theme = *theme,
             ApiEvent::LowPowerChanged { low_power } => self.low_power = *low_power,
@@ -375,6 +415,7 @@ impl Snapshot {
             ApiEvent::CloseRequested { close_request } => self.close_request = *close_request,
             ApiEvent::HighlightChanged { highlight } => self.highlight = highlight.clone(),
             ApiEvent::CodeRequested { code_request } => self.code_request = code_request.clone(),
+            ApiEvent::FocusLinksChanged { focus_links } => self.focus_links = focus_links.clone(),
         }
     }
 }
@@ -539,6 +580,28 @@ pub enum LensId {
     Dependencies,
     Cycles,
     Unused,
+    /// Commits and lines changed in the time window (#558).
+    Churn,
+    /// Time since the last change and since creation (#558).
+    Age,
+    /// Who has the most lines by blame, and how many authors (#558).
+    Owners,
+    /// Share of lines by one person, and lines at risk (#558).
+    KnowledgeRisk,
+    /// Values from a file the user loads (#561).
+    Custom,
+}
+
+/// The time window of the windowed Git lenses (SDD 9 "Time window", #558):
+/// Churn counts the commits inside it. The legend switches it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum TimeWindow {
+    Days30,
+    #[default]
+    Days90,
+    Days365,
+    All,
 }
 
 /// The map seen in perspective or as a flat plan.
@@ -593,6 +656,7 @@ mod tests {
                 "camera": {"centre": [0.0, 0.0], "heading": 0.0, "tilt": 0.0,
                            "frame": [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]},
                 "lens": "structure",
+                "timeWindow": "days90",
                 "mode": "3d",
                 "theme": "night",
                 "lowPower": false,
@@ -611,7 +675,8 @@ mod tests {
                 "unsaved": [],
                 "closeRequest": 0,
                 "highlight": null,
-                "codeRequest": null
+                "codeRequest": null,
+                "focusLinks": {"includePossible": false, "lit": null}
             })
         );
         assert_eq!(
@@ -803,6 +868,9 @@ mod tests {
                 },
             },
             ApiEvent::LensChanged { lens: LensId::Size },
+            ApiEvent::TimeWindowChanged {
+                time_window: TimeWindow::All,
+            },
             ApiEvent::ModeChanged {
                 mode: MapMode::TwoD,
             },
@@ -861,6 +929,12 @@ mod tests {
                     line: 12,
                     seq: 1,
                 }),
+            },
+            ApiEvent::FocusLinksChanged {
+                focus_links: FocusLinks {
+                    include_possible: true,
+                    lit: None,
+                },
             },
         ];
         let base = serde_json::to_value(Snapshot::default()).unwrap();

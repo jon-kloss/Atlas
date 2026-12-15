@@ -4,15 +4,28 @@
 // The lens words come from Rust as it words them. While a set is lit
 // (#348) a first line says what is lit and what is dimmed. A lens whose
 // values come from the connections (#444) says when they are missing or
-// from before the last change (`Snapshot.links`).
+// from before the last change (`Snapshot.links`). A Git lens (#558) says
+// when there is no history, while it is read, and how far back a shallow
+// clone goes.
 
-import { api, type Highlight, type LensInfo, type LensScale, type Links } from "../../api/client";
+import type { ReactNode } from "react";
+import { api, type GitState, type Highlight, type History, type LensInfo, type LensScale, type Links } from "../../api/client";
 import { categoryColour } from "../../theme";
-import { useHighlight, useLens, useLinks } from "../../state/selectors";
+import {
+  useFocusLinks,
+  useHighlight,
+  useHistory,
+  useLens,
+  useLinks,
+  useRepo,
+  useSelection,
+} from "../../state/selectors";
 import { noteLit } from "../../state/litSet";
 import * as text from "../../strings";
 import { useLensInfos } from "../lensInfo";
+import { FocusLine } from "./FocusLine";
 import { ShapeKey } from "./ShapeKey";
+import { historyNote } from "./historyNote";
 
 /** Category chips shown before "and N more". */
 export const MAX_CHIPS = 8;
@@ -165,21 +178,32 @@ export function LegendView({
   active,
   highlight = null,
   links,
+  history,
+  git = null,
   onClearHighlight = clearHighlight,
+  focus = null,
 }: {
   lens: LensInfo | undefined;
   active: string;
   highlight?: Highlight | null;
   /** The connections' state; without it no connection note is shown. */
   links?: Links;
+  /** The git history's state (#558); without it no history note is shown. */
+  history?: History;
+  git?: GitState | null;
   onClearHighlight?: () => void;
+  /** A focus lit (#536) takes the first line's place. */
+  focus?: ReactNode;
 }) {
   const connections = lens ? connectionsNote(lens, links) : null;
   // Counts and ranges from missing connections would be zeros dressed as facts (#564).
   const measured = lens == null || links == null || !lens.usesConnections || (links.phase !== "off" && links.phase !== "resolving");
+  const historyLine = lens ? historyNote(lens, history, git) : null;
   return (
     <div className="legend" aria-label={text.legend.label} role="group">
-      <HighlightLine highlight={highlight} onClear={onClearHighlight} />
+      {/* A focus lit (#536) says what it lights itself; the set's live region stays, empty. */}
+      <HighlightLine highlight={focus ? null : highlight} onClear={onClearHighlight} />
+      {focus}
       {lens ? (
         <>
           <p className="legend-title">
@@ -208,12 +232,13 @@ export function LegendView({
               {connections}
             </p>
           )}
+          {historyLine != null && (
+            <p className="quiet legend-note" data-testid="legend-history">
+              {historyLine}
+            </p>
+          )}
           {/* Counts that come from missing connections would be zeros dressed as facts (#564). */}
-          <ScaleView
-            scale={lens.scale}
-            lens={lens}
-            showCounts={measured}
-          />
+          <ScaleView scale={lens.scale} lens={lens} showCounts={measured} />
         </>
       ) : (
         <p className="legend-title">
@@ -230,8 +255,21 @@ export function Legend() {
   const active = useLens();
   const highlight = useHighlight();
   const links = useLinks();
+  const history = useHistory();
+  const git = useRepo()?.git ?? null;
+  const focusLinks = useFocusLinks();
+  const selection = useSelection();
   const { lenses } = useLensInfos();
+  const focus = focusLinks.lit ? <FocusLine focus={focusLinks} selection={selection} /> : null;
   return (
-    <LegendView lens={lenses.find((l) => l.id === active)} active={active} highlight={highlight} links={links} />
+    <LegendView
+      lens={lenses.find((l) => l.id === active)}
+      active={active}
+      highlight={highlight}
+      links={links}
+      history={history}
+      git={git}
+      focus={focus}
+    />
   );
 }

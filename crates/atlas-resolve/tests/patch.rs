@@ -1014,3 +1014,25 @@ fn python_locals_are_no_fallback_target_from_any_language() {
     assert!(!dsts.contains(&handler), "local class reached");
     assert!(dsts.contains(&run), "a local class's method stays a target");
 }
+
+/// Issue #502: fields typed in `setUp` and other methods patch on a kept
+/// state like a fresh build: the field's class changes, a second method
+/// makes it unknown, and the base class holding it moves to another file.
+#[test]
+fn python_fields_from_set_up_hold_on_a_kept_state() {
+    let m = "class A:\n    def get(self):\n        pass\n\n\nclass B:\n    def get(self):\n        pass\n";
+    let base_a =
+        "from m import A, B\n\n\nclass Base:\n    def setUp(self):\n        self.c = A()\n";
+    let base_b =
+        "from m import A, B\n\n\nclass Base:\n    def setUp(self):\n        self.c = B()\n";
+    let base_both = "from m import A, B\n\n\nclass Base:\n    def setUp(self):\n        self.c = A()\n\n    def other(self):\n        self.c = B()\n";
+    let t =
+        "from base import Base\n\n\nclass T(Base):\n    def test(self):\n        self.c.get()\n";
+    let t_own = "from m import A\n\n\nclass T:\n    @classmethod\n    def setUpClass(cls):\n        cls.c = A()\n\n    def test(self):\n        self.c.get()\n";
+    let a = [("m.py", m), ("base.py", base_a), ("t.py", t)];
+    let b = [("m.py", m), ("base.py", base_b), ("t.py", t)];
+    let c = [("m.py", m), ("base.py", base_both), ("t.py", t)];
+    let d = [("m.py", m), ("t.py", t_own)];
+    let steps = sequence("py-setup-fields", &[&a, &b, &c, &a, &d, &a]);
+    assert!(steps.iter().all(|&in_place| in_place), "{steps:?}");
+}

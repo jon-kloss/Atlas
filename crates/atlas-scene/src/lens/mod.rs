@@ -13,7 +13,9 @@
 //! which may differ in the last bit between platforms: they are display data
 //! and never reach the lock file, so compare them with a tolerance.
 
+pub mod custom;
 pub mod defs;
+pub mod git;
 
 use std::sync::Arc;
 
@@ -26,7 +28,9 @@ use crate::data::{
 use crate::ids::BuildingIds;
 use crate::input::{SHAPE_COUNT, SceneInput, Shape};
 
+pub use custom::{CustomRow, CustomValues};
 pub use defs::{ColourDef, DEFS, FileMetrics, Hues, LensDef, LensId};
+pub use git::{GitValue, GitValues, LensHistory, TimeWindow};
 
 /// The colour of one class of a class scale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,8 +60,9 @@ pub struct ClassDef {
     pub colour: ClassColour,
 }
 
-/// The most classes one scale has.
-pub const MAX_CLASSES: usize = 8;
+/// The most classes one scale has (Owners: eight authors, others and not
+/// blamed).
+pub const MAX_CLASSES: usize = 10;
 
 /// What colours a file.
 #[derive(Clone, Copy, Debug)]

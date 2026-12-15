@@ -91,6 +91,7 @@ export function mockLenses(units: MockUnits | null, connected = true): LensInfo[
       heightRange: height(connected ? 21 : 0, "files that depend on it"),
       note: null,
       usesConnections: true,
+      history: "none",
       scale: units
         ? { kind: "categorical", entries: units.names.map((name) => ({ name })), more: 0 }
         : { kind: "none" },
@@ -103,6 +104,7 @@ export function mockLenses(units: MockUnits | null, connected = true): LensInfo[
       heightRange: units ? { min: units.minLines, max: units.maxLines, unit: "lines" } : null,
       note: null,
       usesConnections: false,
+      history: "none",
       scale: units
         ? { kind: "sequential", min: units.minLines, max: units.maxLines, unit: "lines" }
         : { kind: "none" },
@@ -115,6 +117,7 @@ export function mockLenses(units: MockUnits | null, connected = true): LensInfo[
       heightRange: height(connected ? 21 : 0, "files that depend on it"),
       note: null,
       usesConnections: true,
+      history: "none",
       scale: units ? { kind: "twoHue", min: 0, max: maxFan, unit: "files it depends on" } : { kind: "none" },
     },
     {
@@ -125,6 +128,7 @@ export function mockLenses(units: MockUnits | null, connected = true): LensInfo[
       heightRange: height(connected ? 5 : 0, "files in the cycle"),
       note: null,
       usesConnections: true,
+      history: "none",
       scale: units
         ? {
             kind: "classes",
@@ -143,6 +147,7 @@ export function mockLenses(units: MockUnits | null, connected = true): LensInfo[
       heightRange: height(connected ? 640 : 0, "lines that could be removed"),
       note: "Provisional until entry points exist (M3).",
       usesConnections: true,
+      history: "none",
       scale: units
         ? {
             kind: "classes",
@@ -153,6 +158,81 @@ export function mockLenses(units: MockUnits | null, connected = true): LensInfo[
             ],
           }
         : { kind: "none" },
+    },
+    ...mockGitLenses(units != null),
+    {
+      id: "custom",
+      name: "Custom",
+      colourMeans: "Colour shows the value your file gives a file, from low to high.",
+      heightMeans: "Height shows the height your file gives a file, or its value when there is no height column.",
+      note: 'No file loaded. Type "custom lens" in the search box to load a CSV or JSON file.',
+      usesConnections: false,
+      history: "none",
+      scale: units ? { kind: "sequential", min: 0, max: 100, unit: "your units" } : { kind: "none" },
+    },
+  ];
+}
+
+/**
+ * The Git lenses (#558) as Rust words them. Owners names invented authors
+ * only (personal data: docs/plan/m2-interface.md); the counts are made up.
+ */
+export function mockGitLenses(values: boolean): LensInfo[] {
+  const blameNote = "Uses every line as it is now; the time window does not apply.";
+  return [
+    {
+      id: "churn",
+      name: "Churn",
+      colourMeans: "Colour shows how many commits changed a file in the time window.",
+      heightMeans: "Height shows the lines added and removed in the time window.",
+      note: "The time window counts back from today.",
+      usesConnections: false,
+      history: "window",
+      scale: values ? { kind: "sequential", min: 0, max: 23, unit: "commits" } : { kind: "none" },
+    },
+    {
+      id: "age",
+      name: "Age",
+      colourMeans: "Colour shows the days since a file last changed.",
+      heightMeans: "Height shows the days since a file was added.",
+      note: "Days are counted back from today.",
+      usesConnections: false,
+      history: "commits",
+      scale: values
+        ? { kind: "sequential", min: 2, max: 1460, unit: "days since the last change" }
+        : { kind: "none" },
+    },
+    {
+      id: "owners",
+      name: "Owners",
+      colourMeans: "Colour shows the person with the most lines in a file, by blame.",
+      heightMeans: "Height shows how many people have changed a file.",
+      note: blameNote,
+      usesConnections: false,
+      history: "blame",
+      scale: values
+        ? {
+            kind: "classes",
+            classes: [
+              { name: "Author A", colour: "#E69F00", files: 61 },
+              { name: "Author B", colour: "#56B4E9", files: 37 },
+              { name: "Author C", colour: "#009E73", files: 15 },
+              { name: "Others", colour: null, files: 5 },
+              { name: "Not blamed", colour: "#5A6270", files: 2 },
+            ],
+          }
+        : { kind: "none" },
+    },
+    {
+      id: "knowledgeRisk",
+      name: "Knowledge risk",
+      colourMeans:
+        "Colour shows the share of a file's lines written by one person, from shared to one person.",
+      heightMeans: "Height shows the lines at risk if that person leaves.",
+      note: blameNote,
+      usesConnections: false,
+      history: "blame",
+      scale: values ? { kind: "twoHue", min: 22, max: 100, unit: "% of lines by one person" } : { kind: "none" },
     },
   ];
 }
@@ -496,6 +576,9 @@ export const scenarios: Record<string, Scenario> = {
     },
     script: [],
     nodes: SMALL_NODES,
+    // A first open that fails builds no city (crates/atlas-app/src/repo/tests.rs,
+    // a_first_open_that_fails_reports_an_error): the minimap is empty (#520).
+    units: 0,
   },
   nogit: {
     snapshot: {
@@ -631,5 +714,20 @@ export const scenarios: Record<string, Scenario> = {
     script: [],
     nodes: SMALL_NODES,
     lensUnits: MANY_UNITS,
+  },
+  // Connections measured and current (#492): the empty search box lists
+  // Landmarks.
+  linksMeasured: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      location: { level: "files" },
+      repo: repo("small"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
+      links: { phase: "ready", measuresCurrent: true, generation: 3, nodes: [], more: false },
+    },
+    script: [],
+    nodes: SMALL_NODES,
+    lensUnits: SMALL_UNITS,
   },
 };

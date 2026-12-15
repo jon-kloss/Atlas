@@ -158,6 +158,27 @@ test("Shift+Enter keeps the topic set lit with a tier per strength, and closes t
   expect(highlight()?.label).toBe("main (topic)");
   expect(getKeptLabel()).toBe("main (topic)");
   expect(atlasStore.getState().local.searchOpen).toBe(false);
+  // The pill shows the query while its results are lit (#492)...
+  expect((field() as HTMLInputElement).value).toBe("main");
+  // ...and the placeholder once they are put out.
+  await api.clearHighlight();
+  await settle(50);
+  expect((field() as HTMLInputElement).value).toBe("");
+});
+
+test("Esc and Enter on a result leave the placeholder, not the old query (#492)", async () => {
+  await openBox();
+  await type("ma");
+  await settle(100);
+  key("Escape");
+  await settle(50);
+  expect((field() as HTMLInputElement).value).toBe("");
+  await type("ma");
+  await settle(100);
+  key("ArrowDown");
+  key("Enter");
+  await settle(50);
+  expect((field() as HTMLInputElement).value).toBe("");
 });
 
 test("Shift+Enter on text: keeps the files of the hits at one tier", async () => {

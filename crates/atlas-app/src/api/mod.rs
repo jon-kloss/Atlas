@@ -54,6 +54,8 @@ pub const API_COMMANDS: &[&str] = &[
     "select",
     "clear_selection",
     "set_lens",
+    "set_time_window",
+    "load_custom_lens",
     "list_lenses",
     "set_mode",
     "set_theme",
@@ -66,6 +68,7 @@ pub const API_COMMANDS: &[&str] = &[
     "rebuild_index",
     "use_scip_index",
     "clear_highlight",
+    "set_focus_possible",
     "fly_to",
     "jump_to_level",
     "go_up",
@@ -79,6 +82,7 @@ pub const API_COMMANDS: &[&str] = &[
     "close_file",
     "get_overview",
     "get_repo_overview",
+    "get_history",
     "set_unsaved",
     "confirm_close",
     "show_code",
@@ -104,6 +108,8 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             select::<R>,
             clear_selection::<R>,
             set_lens::<R>,
+            set_time_window::<R>,
+            load_custom_lens::<R>,
             lenses::list_lenses::<R>,
             set_mode::<R>,
             set_theme::<R>,
@@ -116,6 +122,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             rebuild_index::<R>,
             use_scip_index::<R>,
             clear_highlight::<R>,
+            set_focus_possible::<R>,
             fly_to::<R>,
             jump_to_level::<R>,
             go_up::<R>,
@@ -129,6 +136,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             files::close_file::<R>,
             get_overview::<R>,
             get_repo_overview::<R>,
+            get_history::<R>,
             set_unsaved::<R>,
             confirm_close::<R>,
             files::show_code::<R>,
@@ -229,6 +237,29 @@ impl Backend for AppBackend {
     fn set_lens(&self, lens: LensId) -> Result<(), ApiError> {
         self.session.call(SessionCommand::SetLens(lens))
     }
+    fn set_time_window(&self, window: atlas_api::TimeWindow) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::SetTimeWindow(window))
+    }
+    fn load_custom_lens(&self, path: String) -> Result<atlas_api::CustomLensLoaded, ApiError> {
+        if self.hub.snapshot()?.repo.is_none() {
+            return Err(ApiError::new(
+                ErrorCode::NoRepository,
+                "no repository is open",
+            ));
+        }
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(std::path::PathBuf::from);
+        let parsed = crate::repo::custom_lens::read_file(&path, home.as_deref())
+            .map_err(|m| ApiError::new(ErrorCode::Refused, m))?;
+        let loaded = atlas_api::CustomLensLoaded {
+            rows: u32::try_from(parsed.values.len()).unwrap_or(u32::MAX),
+            has_height: parsed.has_height,
+        };
+        self.session
+            .call(SessionCommand::LoadCustomLens(Arc::new(parsed.values)))?;
+        Ok(loaded)
+    }
     fn set_mode(&self, mode: MapMode) -> Result<(), ApiError> {
         self.session.call(SessionCommand::SetMode(mode))
     }
@@ -283,6 +314,9 @@ impl Backend for AppBackend {
     }
     fn clear_highlight(&self) -> Result<(), ApiError> {
         self.session.call(SessionCommand::SetHighlight(None))
+    }
+    fn set_focus_possible(&self, include: bool) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::SetFocusPossible(include))
     }
     fn fly_to(&self, target: NavTarget) -> Result<(), ApiError> {
         self.nav(NavCommand::FlyTo(target))
@@ -427,6 +461,27 @@ pub async fn set_lens<R: Runtime>(app: AppHandle<R>, lens: LensId) -> Result<(),
     on_backend(&app, move |b| b.set_lens(lens)).await
 }
 
+/// Sets the time window of the windowed Git lenses (#558).
+#[tauri::command]
+pub async fn set_time_window<R: Runtime>(
+    app: AppHandle<R>,
+    window: atlas_api::TimeWindow,
+) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.set_time_window(window)).await
+}
+
+/// Loads a CSV or JSON lens file as the values of the Custom lens and shows
+/// that lens (#561). The answer says how many rows it held; paths the
+/// repository does not have are counted in the lens's `note`. `refused` with
+/// a plain message for a file that cannot be used.
+#[tauri::command]
+pub async fn load_custom_lens<R: Runtime>(
+    app: AppHandle<R>,
+    path: String,
+) -> Result<atlas_api::CustomLensLoaded, ApiError> {
+    on_backend(&app, move |b| b.load_custom_lens(path)).await
+}
+
 /// Switches between the 3D map and the flat 2D plan.
 #[tauri::command]
 pub async fn set_mode<R: Runtime>(app: AppHandle<R>, mode: MapMode) -> Result<(), ApiError> {
@@ -520,6 +575,16 @@ pub async fn use_scip_index<R: Runtime>(
 #[tauri::command]
 pub async fn clear_highlight<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiError> {
     on_backend(&app, |b| b.clear_highlight()).await
+}
+
+/// Whether the focus (#536) lights and draws Possible connections too
+/// (off by default, SDD 6.2). The change arrives as `focusLinksChanged`.
+#[tauri::command]
+pub async fn set_focus_possible<R: Runtime>(
+    app: AppHandle<R>,
+    include: bool,
+) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.set_focus_possible(include)).await
 }
 
 /// Flies to a node (`target.level` to arrive at a given zoom level).
@@ -628,6 +693,22 @@ pub async fn get_repo_overview<R: Runtime>(
 ) -> Result<atlas_api::overview::Overview, ApiError> {
     let paths = node_paths(&app)?;
     blocking(move || paths.repo_overview()).await
+}
+
+/// The History tab's data (#503, SDD 17.1): for a file (or a symbol, which
+/// answers for its file) the commits, first commit, last change, authors by
+/// lines and the files that usually change with it; for a module, unit or
+/// region the same totals below it and its busiest files. Author names, no
+/// e-mails, no commit messages. `noRepository` before the first open,
+/// `notFound` while the index is not ready or for another kind of node.
+#[tauri::command]
+pub async fn get_history<R: Runtime>(
+    app: AppHandle<R>,
+    node: NodeId,
+) -> Result<atlas_api::history::HistoryInfo, ApiError> {
+    let id = node.parse()?;
+    let paths = node_paths(&app)?;
+    blocking(move || paths.history(id)).await
 }
 
 /// Opens a file or symbol in the editor (#146, SDD 13.2): VS Code unless
