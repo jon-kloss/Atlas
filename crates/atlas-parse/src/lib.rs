@@ -171,7 +171,11 @@ impl QueryDeadline {
     }
 }
 
-/// Default per-file parse limit.
+/// Default per-file parse limit. Every stage stops within a few
+/// milliseconds of it; what can follow is freeing memory, which cannot be
+/// interrupted: `Parser::reset` after a cancelled parse and the tree drop
+/// took up to about 0.3 s together on 2 MB inputs (the walk's parse size
+/// limit) in release on a 4 vCPU Xeon (#553).
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl<'q> ThreadCtx<'q> {
