@@ -4,6 +4,7 @@
 // chunk and never loads inside the shell.
 
 import type {
+  CustomLensLoaded,
   Envelope,
   FileMeta,
   ExportFormat,
@@ -127,6 +128,12 @@ export interface Api extends LinksApi {
    */
   previewNode(node: NodeId | null, restore: boolean): Promise<void>;
   setLens(lens: LensId): Promise<void>;
+  /**
+   * Loads a CSV or JSON lens file as the values of the Custom lens and shows
+   * that lens (#561). Rejects with `refused` and a plain message (with the
+   * line) for a file that cannot be used.
+   */
+  loadCustomLens(path: string): Promise<CustomLensLoaded>;
   /** The lenses, with what colour and height mean and the real scale (#135). */
   listLenses(): Promise<LensInfo[]>;
   setMode(mode: MapMode): Promise<void>;
@@ -264,6 +271,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     clearSelection: async () => (await backend).clearSelection(),
     previewNode: async (node, restore) => (await backend).previewNode(node, restore),
     setLens: async (lens) => (await backend).setLens(lens),
+    loadCustomLens: async (path) => (await backend).loadCustomLens(path),
     listLenses: async () => (await backend).listLenses(),
     setMode: async (mode) => (await backend).setMode(mode),
     setTheme: async (theme) => (await backend).setTheme(theme),
@@ -327,6 +335,7 @@ export const api: Api = createApi({
   clearSelection: async () => (await backend()).clearSelection(),
   previewNode: async (node, restore) => (await backend()).previewNode(node, restore),
   setLens: async (lens) => (await backend()).setLens(lens),
+  loadCustomLens: async (path) => (await backend()).loadCustomLens(path),
   listLenses: async () => (await backend()).listLenses(),
   setMode: async (mode) => (await backend()).setMode(mode),
   setTheme: async (theme) => (await backend()).setTheme(theme),

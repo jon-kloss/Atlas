@@ -468,6 +468,8 @@ pub enum LensId {
     Dependencies,
     Cycles,
     Unused,
+    /// Values from a file the user loads (#561).
+    Custom,
 }
 
 /// The map seen in perspective or as a flat plan.

@@ -8,6 +8,7 @@
 
 import type {
   ApiError,
+  CustomLensLoaded,
   Envelope,
   ExportFormat,
   ExportOutcome,
@@ -64,6 +65,8 @@ export interface ApiBackend extends LinksApi {
   clearSelection(): Promise<void>;
   previewNode(node: NodeId | null, restore: boolean): Promise<void>;
   setLens(lens: LensId): Promise<void>;
+  /** Loads a CSV or JSON lens file as the Custom lens and shows it (#561). */
+  loadCustomLens(path: string): Promise<CustomLensLoaded>;
   /** The lenses with what colour and height mean and the real scale (#135). */
   listLenses(): Promise<LensInfo[]>;
   setMode(mode: MapMode): Promise<void>;

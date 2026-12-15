@@ -79,6 +79,18 @@ pub struct LensInfo {
     pub scale: LensScale,
 }
 
+/// What loading a Custom lens file found (#561). The unknown paths are
+/// counted against the open repository when the lens is built, and shown
+/// in the lens's `note`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomLensLoaded {
+    /// Rows read.
+    pub rows: u32,
+    /// The file has a height column.
+    pub has_height: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

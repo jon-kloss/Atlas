@@ -127,6 +127,7 @@ const HEIGHT_UNIT: Record<LensId, string> = {
   dependencies: "files that need it",
   cycles: "files in the cycle",
   unused: "lines that could be removed",
+  custom: "your units",
 };
 
 /**

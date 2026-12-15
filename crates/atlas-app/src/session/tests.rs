@@ -622,6 +622,29 @@ fn open_and_rebuild_are_queued_for_the_shell() {
     assert!(hub.snapshot().unwrap().repo.is_some());
 }
 
+/// The Custom lens file (#561): refused with no repository; with one, the
+/// values are queued for the shell and the lens is shown.
+#[test]
+fn a_custom_lens_file_is_queued_and_shows_the_lens() {
+    let hub = spawn_hub().unwrap();
+    let (mut s, h) = Session::new(hub.clone(), Arc::new(|| {}));
+    let values = Arc::new(atlas_scene::CustomValues::default());
+    let err = call(&mut s, &h, SessionCommand::LoadCustomLens(values.clone())).unwrap_err();
+    assert_eq!(err.code, ErrorCode::NoRepository);
+    assert!(s.take_repo_requests().is_empty());
+    assert!(s.set_repo(Some(atlas_api::RepoInfo {
+        name: "r".into(),
+        branch: None,
+        root_label: "~/r".into(),
+        levels: atlas_api::RepoInfo::all_levels(),
+        git: atlas_api::GitState::None,
+    })));
+    call(&mut s, &h, SessionCommand::LoadCustomLens(values.clone())).unwrap();
+    assert_eq!(s.take_repo_requests(), [RepoRequest::CustomLens(values)]);
+    hub.flush();
+    assert_eq!(hub.snapshot().unwrap().lens, LensId::Custom);
+}
+
 /// A highlight (#348): refused with no repository, queued for the shell
 /// with one; what the repository thread lit is published with its marks in
 /// the slot first, and a closed repository clears it.

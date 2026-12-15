@@ -184,6 +184,11 @@ impl MainThreadState {
                         r.session.rebuild();
                     }
                 }
+                crate::session::RepoRequest::CustomLens(values) => {
+                    if let Some(r) = &self.repo.open {
+                        r.session.set_custom_lens(values);
+                    }
+                }
                 crate::session::RepoRequest::Highlight(ask) => {
                     if let Some(r) = &self.repo.open {
                         r.session.set_highlight(ask);
