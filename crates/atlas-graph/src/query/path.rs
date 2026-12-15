@@ -1,11 +1,28 @@
 //! Path between: the shortest dependency paths that link two nodes
 //! (SDD 6.5).
 
+use atlas_core::Confidence;
+
 use super::{EdgeFilter, Scratch, walkable};
 use crate::memory::{Graph, Ix};
 
 /// The default for `max_paths` (open question Q15).
 pub const DEFAULT_MAX_PATHS: usize = 20;
+
+/// The most paths a caller may ask for.
+pub const MAX_PATHS: usize = 200;
+
+/// The confidence of the step from `a` to `b`: the strongest edge between
+/// them that `f` accepts (edges of several kinds make one step). A step of a
+/// found path always has one; `Possible` is the fallback otherwise.
+pub fn step_confidence(g: &Graph, f: &EdgeFilter, a: Ix, b: Ix) -> Confidence {
+    g.out
+        .row(a)
+        .filter(|&i| g.out.target[i] == b && f.accepts(g.out.kind[i], g.out.confidence[i]))
+        .map(|i| g.out.confidence[i])
+        .max()
+        .unwrap_or(Confidence::Possible)
+}
 
 /// The shortest directed paths from `a` to `b` along dependency edges, so
 /// that `a` depends on each node after it and the last depends on `b`: each

@@ -149,3 +149,12 @@
 .tour-leave {
   justify-content: space-between;
 }
+
+/* The offers' slot adds no box of its own (#578). */
+.tour-slot {
+  display: contents;
+}
+
+.tour-return-bar {
+  margin: 0 0 var(--space-4);
+}
