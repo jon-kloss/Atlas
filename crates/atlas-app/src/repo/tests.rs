@@ -1299,7 +1299,16 @@ fn a_custom_lens_file_gives_the_lens_its_range_and_note() {
     let seen = m.lenses.len();
     m.repo.session.set_custom_lens(Arc::new(values));
     m.repo.set_lens(LensId::Custom);
-    m.until(LIMIT, |m| m.lenses.len() > seen);
+    // Wait for the list the file brings: a list from the Git lens values
+    // (#558), read on their own thread after the city is shown, can land
+    // first.
+    m.until(LIMIT, |m| {
+        m.lenses.len() > seen
+            && m.lenses.last().unwrap()[9]
+                .note
+                .as_deref()
+                .is_some_and(|n| !n.contains("No file loaded"))
+    });
     let after = m.lenses.last().unwrap()[9].clone();
     assert!(
         after
