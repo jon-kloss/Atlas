@@ -235,6 +235,9 @@ pub struct Ranked {
     pub value: f32,
 }
 
+/// Rows kept for the whole-repository list (the interface shows 20).
+pub const TOP_LIST_MAX: usize = 20;
+
 /// The files below the container `id` (every file when `None`), most valuable first for `lens`,
 /// ties by path; at most [`RANKED_MAX`] rows, and the number of files there
 /// are. The value is the lens's height value from the lens table (#444): a
@@ -276,9 +279,16 @@ pub fn ranked_files(
             .then_with(|| g.path(a.1).cmp(g.path(b.1)))
             .then_with(|| g.id(a.1).0.cmp(&g.id(b.1).0))
     };
-    if files.len() > RANKED_MAX {
-        files.select_nth_unstable_by(RANKED_MAX, order);
-        files.truncate(RANKED_MAX);
+    // The whole-repository list is a top list: keep only its rows, so a save
+    // on a huge index does not sort and send thousands of discarded rows.
+    let cap = if id.is_none() {
+        TOP_LIST_MAX
+    } else {
+        RANKED_MAX
+    };
+    if files.len() > cap {
+        files.select_nth_unstable_by(cap, order);
+        files.truncate(cap);
     }
     files.sort_by(order);
     let rows = files

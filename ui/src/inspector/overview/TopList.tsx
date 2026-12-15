@@ -16,7 +16,7 @@ export function TopList() {
     <RankedFiles
       container={null}
       limit={TOP_LIST_ROWS}
-      title={() => t.title(TOP_LIST_ROWS, inspector.lensName[lens])}
+      title={() => t.title(inspector.lensName[lens])}
     />
   );
 }

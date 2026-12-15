@@ -15,8 +15,8 @@ export const windowControl = {
 };
 
 export const topList = {
-  /** "Top 20 by Size" under the briefing. */
-  title: (n: number, lens: string): string => `Top ${n} by ${lens}`,
+  /** "Top files by Size" under the briefing. */
+  title: (lens: string): string => `Top files by ${lens}`,
   label: (lens: string): string => `The highest ranked files for the ${lens} lens`,
   /** Level 3: the question the list answers. */
   question: "Which files stand out for this lens? Choose one to fly to it.",

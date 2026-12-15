@@ -16,7 +16,7 @@ test("nothing selected: the top list follows the lens and a row flies to its fil
   await setLens(page, "size");
   const shape = page.locator('[data-region="inspector"]').getByTestId("repo-overview");
   const list = shape.locator(".overview-ranked");
-  await expect(list.getByRole("heading")).toHaveText("Top 20 by Size");
+  await expect(list.getByRole("heading")).toHaveText("Top files by Size");
   const rows = list.getByTestId("ranked-row");
   await expect(rows.first()).toContainText("lines");
   expect(await rows.count()).toBeLessThanOrEqual(20);
@@ -24,7 +24,7 @@ test("nothing selected: the top list follows the lens and a row flies to its fil
   await shot("legend-top-list-size-night");
 
   await setLens(page, "structure");
-  await expect(list.getByRole("heading")).toHaveText("Top 20 by Structure");
+  await expect(list.getByRole("heading")).toHaveText("Top files by Structure");
   await rows.first().click();
   await expect(page.getByTestId("inspector-name")).toHaveText(/\.\w+$/);
 });
@@ -37,7 +37,7 @@ test("the legend and top list in Blueprint at 1024 by 640", async ({ page, open,
   await open("inspector");
   await setLens(page, "unused");
   await expect(legend(page).getByRole("list", { name: "Classes" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Top 20 by Unused" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Top files by Unused" })).toBeVisible();
   await shot("legend-top-list-unused-blueprint");
 });
 
@@ -54,6 +54,6 @@ test("docked: the legend sits with the inspector and the list is there", async (
   await page.setViewportSize({ width: 1280, height: 800 });
   await open("inspector");
   await expect(legend(page)).toBeVisible();
-  await expect(page.getByTestId("repo-overview").getByRole("heading", { name: /^Top 20 by/ })).toBeVisible();
+  await expect(page.getByTestId("repo-overview").getByRole("heading", { name: /^Top files by/ })).toBeVisible();
   await shot("legend-top-list-docked");
 });

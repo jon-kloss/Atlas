@@ -483,10 +483,15 @@ mod containers_tests {
     fn ranked_without_a_container_covers_every_file() {
         let g = graph();
         let (rows, total) = ranked_files(&g, None, LensId::Size).unwrap();
+        let (below, below_total) = ranked_files(&g, Some(NodeId(2)), LensId::Size).unwrap();
+        // The fixture is small: the top list holds all of it, ordered as a container's list.
         assert_eq!(total as usize, rows.len());
-        let (below, _) = ranked_files(&g, Some(NodeId(2)), LensId::Size).unwrap();
-        assert!(rows.len() >= below.len());
-        assert!(rows.windows(2).all(|w| w[0].value >= w[1].value));
+        assert!(total >= below_total);
+        assert!(rows.len() >= 5);
+        assert!(below.iter().all(|b| rows.iter().any(|r| r.id == b.id)));
+        assert!(rows.windows(2).all(
+            |w| w[0].value > w[1].value || (w[0].value == w[1].value && w[0].path <= w[1].path)
+        ));
     }
 
     #[test]

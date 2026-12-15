@@ -61,7 +61,7 @@ test("nothing selected: the top list is a section under the facts, at most 20 ro
   await open();
   const shape = await screen.findByTestId("repo-overview");
   const list = await within(shape).findByRole("region", { name: /ranked by the/ });
-  expect(within(list).getByRole("heading").textContent).toBe("Top 20 by Structure");
+  expect(within(list).getByRole("heading").textContent).toBe("Top files by Structure");
   await waitFor(() => expect(within(list).getAllByTestId("ranked-row").length).toBeGreaterThan(0));
   expect(within(list).getAllByTestId("ranked-row").length).toBeLessThanOrEqual(20);
   // Under the facts, not above them.
@@ -77,7 +77,7 @@ test("nothing selected: the top list follows the lens, in its unit", async () =>
   await api.setLens("size");
   const list = await screen.findByTestId("ranked-list");
   await waitFor(() => expect(within(list).getAllByTestId("ranked-row")[0].getAttribute("aria-label")).toMatch(/lines/));
-  expect(screen.getByRole("heading", { name: "Top 20 by Size" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Top files by Size" })).toBeTruthy();
 });
 
 test("nothing selected shows nothing while the repository is still indexing", async () => {
