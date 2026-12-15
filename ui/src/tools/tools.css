@@ -161,3 +161,35 @@
 .tool-note + .tool-note {
   margin-top: var(--space-2);
 }
+
+/* Cycles and Unused (#509). */
+.cycle-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-1);
+  border-radius: var(--radius-sm);
+}
+
+.cycle-row.is-chosen {
+  background: var(--hover);
+  font-weight: 600;
+}
+
+.cycle-button {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.show-all {
+  margin: var(--space-2) 0;
+  text-decoration: underline;
+}
+
+.cycle-members,
+.unused-group {
+  margin-top: var(--space-3);
+}
