@@ -283,6 +283,24 @@ fn unused_is_provisional_and_sorted() {
     assert_eq!(s, q(&e, "unused", &["--symbols", "--include-possible"]));
 }
 
+/// Bug #548: `--include-possible` widens the levels listed, `--symbols`
+/// adds the symbol list; alone, the flag lists possibly unused files only,
+/// and its help says so.
+#[test]
+fn include_possible_needs_symbols_for_the_symbol_list() {
+    let e = env();
+    index(&e, true);
+    let v = q(&e, "unused", &["--include-possible"]);
+    assert!(v.get("symbols").is_none(), "{v}");
+    assert_eq!(v["possibly_unused_symbols"], 1);
+    let out = atlas()
+        .args(["query", "unused", "--help"])
+        .output()
+        .unwrap();
+    let help = String::from_utf8(out.stdout).unwrap();
+    assert!(help.contains("symbols too with `--symbols`"), "{help}");
+}
+
 #[test]
 fn unused_symbol_counts_match_the_list() {
     let e = env();
@@ -429,4 +447,29 @@ fn symbol_messages_say_what_to_type() {
     assert!(err.contains("2 symbols are named same"), "{err}");
     assert!(err.contains("(lines 2, 4)"), "{err}");
     assert!(err.contains("the answer is for the whole file"), "{err}");
+}
+
+#[test]
+fn unused_says_when_the_symbol_count_is_capped() {
+    // More than 65,535 symbols with one name and kind in one file share an
+    // id, so only 65,536 are stored: the answer must say so (bug #588).
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    fs::write(repo.join("a.rs"), "fn a(){}\n".repeat(70_000)).unwrap();
+    let e = Env {
+        cache: tmp.path().join("cache"),
+        repo,
+        _tmp: tmp,
+    };
+    index(&e, true);
+    let v = q(&e, "unused", &[]);
+    assert_eq!(v["unused_symbols"], 65_536);
+    assert_eq!(v["capped"], true);
+    assert_eq!(v["symbols_not_stored"], 70_000 - 65_536);
+    // A repository under the limit carries no such field.
+    let small = env();
+    index(&small, true);
+    let v = q(&small, "unused", &[]);
+    assert!(v.get("capped").is_none() && v.get("symbols_not_stored").is_none());
 }

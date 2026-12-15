@@ -15,7 +15,7 @@ use atlas_index::measure::MeasureSummary;
 use atlas_index::{GraphChange, IndexEvent, IndexSummary, LinkChange, StopTimes, is_cancelled};
 use atlas_layout::model::{ContainerIn, Layout};
 use atlas_layout::{BatchReport, LiveLayout};
-use atlas_scene::from_graph::{OwnedSceneInput, lens_values, load_symbols, scene_input};
+use atlas_scene::from_graph::{OwnedSceneInput, lens_values_with, load_symbols, scene_input};
 use atlas_scene::worker::{SceneMsg, SceneWorker, WorkerConfig};
 use atlas_scene::{FloorTable, SceneStage};
 
@@ -56,6 +56,8 @@ pub const SLOW_CLOSE: Duration = Duration::from_millis(100);
 pub(super) enum Msg {
     Rebuild,
     Lens(atlas_api::LensId),
+    /// The values of the Custom lens (#561).
+    CustomLens(Arc<atlas_scene::CustomValues>),
     Theme(atlas_api::Theme),
     /// Light a set of nodes, or nothing (#348).
     Highlight(Option<crate::session::HighlightAsk>),
@@ -74,6 +76,16 @@ pub(super) enum Msg {
     Measured(u64, atlas_core::Result<Option<MeasureSummary>>),
     /// The highway grain of the zoom level shown (#454).
     Grain(Option<atlas_scene::ribbons::Grain>),
+    /// Focus on the selection, or on nothing (#536).
+    Focus(Option<crate::session::focus_links::FocusAsk>),
+    /// A symbol's own focus, read from the index for ask number `seq` over
+    /// `input`, and how long it took (ms).
+    FocusSymbol {
+        seq: u64,
+        built: Option<crate::session::focus_links::FocusBuilt>,
+        input: Arc<OwnedSceneInput>,
+        ms: f64,
+    },
     /// How the live index `epoch` reads the git history (#443).
     History(u64, atlas_index::HistoryEvent),
 }
@@ -189,6 +201,8 @@ struct State {
     measure_failures: u32,
     /// The highlight set asked for and last published (#348).
     highlight: super::highlight::HighlightState,
+    /// The focus, and which of it and the page's set is lit (#536).
+    focus: super::focus::FocusState,
     /// The ribbon thread (#454), started with the first index shown;
     /// `None` before, or when it could not start.
     ribbons: Option<Sender<RibbonMsg>>,
@@ -202,12 +216,19 @@ struct State {
     history_held: bool,
     /// Feeds the search service (#424).
     search: super::search::SearchFeed,
+    /// The Custom lens's values, from the user's file (#561).
+    custom: Option<Arc<atlas_scene::CustomValues>>,
+    /// The Custom lens's note, counted once when the file is loaded (the
+    /// count walks every path, too much for each live update).
+    custom_note: Option<String>,
 }
 
 impl Driver {
     pub fn run(self) {
         let name = super::repo_name(&self.root);
         let mut s = State {
+            custom: None,
+            custom_note: None,
             repo_dir: PathBuf::new(),
             name,
             index: None,
@@ -248,6 +269,7 @@ impl Driver {
             measuring: false,
             measure_failures: 0,
             highlight: super::highlight::HighlightState::default(),
+            focus: super::focus::FocusState::default(),
             ribbons: None,
             grain: None,
             history: HistoryUpdate::off(),
@@ -379,6 +401,74 @@ impl State {
         self.emit(RepoUpdate::Highlight(shown));
     }
 
+    /// Builds the focus again when the selection, the connections or the
+    /// city changed (#536), lights it or the page's set, whichever is
+    /// newer, and tells the main thread what the focus draws.
+    fn refresh_focus(&mut self) {
+        let ready = matches!(
+            self.links.phase,
+            atlas_api::LinksPhase::Ready | atlas_api::LinksPhase::Updating
+        );
+        let snapshot = match &self.live {
+            LiveMode::On(li) if self.focus.node().is_some() => Some(li.snapshot()),
+            _ => None,
+        };
+        let shown = self.shown.as_ref().map(|s| {
+            let edges = self.focus.edges_for(snapshot, &s.graph);
+            (edges, s.graph.clone(), s.input.clone())
+        });
+        let r = self
+            .focus
+            .refresh(shown.as_ref().map(|(e, g, i)| (e, g, i)), ready);
+        if let (Some((seq, ask)), Some((_, graph, input))) = (r.symbol, shown) {
+            self.focus_symbol(seq, ask, graph, input);
+        }
+        let want = self.focus.highlight();
+        if want != self.highlight.ask {
+            self.highlight.ask = want;
+            self.highlight.asked += 1;
+        }
+        if let Some(update) = self.focus.take_update() {
+            self.emit(RepoUpdate::Focus(update));
+        }
+    }
+
+    /// Reads a symbol's own connections from the index on a worker (open
+    /// point F): the file's focus is lit meanwhile.
+    fn focus_symbol(
+        &mut self,
+        seq: u64,
+        ask: crate::session::focus_links::FocusAsk,
+        graph: Arc<Graph>,
+        input: Arc<OwnedSceneInput>,
+    ) {
+        let path = atlas_graph::location::index_path(&self.repo_dir);
+        let tx = self.d.tx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("atlas-focus".into())
+            .spawn(move || {
+                let t = Instant::now();
+                let built = Store::open_read_only(&path)
+                    .and_then(|store| {
+                        crate::session::focus_links::build_symbol(&graph, &input, &store, ask)
+                    })
+                    .unwrap_or_else(|e| {
+                        eprintln!("atlas-app: could not read a symbol's connections: {e}");
+                        None
+                    });
+                let ms = t.elapsed().as_secs_f64() * 1e3;
+                let _ = tx.send(Msg::FocusSymbol {
+                    seq,
+                    built,
+                    input,
+                    ms,
+                });
+            });
+        if let Err(e) = spawned {
+            self.log(&format!("could not start the focus thread: {e}"));
+        }
+    }
+
     fn flush(&mut self) {
         let now = self.now_ms();
         if let Some(state) = self.progress.take(now) {
@@ -463,7 +553,11 @@ impl State {
             }
             self.live_run();
             self.maybe_measure();
+            self.refresh_focus();
             self.refresh_highlight();
+            if let Some(line) = self.focus.take_timing() {
+                eprintln!("{line}");
+            }
             if self
                 .scene
                 .next_deadline()
@@ -538,10 +632,25 @@ impl State {
             Msg::Stop => return true,
             Msg::Rebuild => self.rebuild(),
             Msg::Lens(l) => self.set_lens(l),
+            Msg::CustomLens(v) => self.set_custom_lens(v),
             Msg::Theme(t) => self.set_theme(t),
             Msg::Highlight(ask) => {
-                self.highlight.ask = ask;
+                // The focus may stay lit over it (#536).
+                self.focus.page(ask);
+                self.highlight.ask = self.focus.highlight();
                 self.highlight.asked += 1;
+            }
+            Msg::Focus(ask) => self.focus.ask(ask),
+            Msg::FocusSymbol {
+                seq,
+                built,
+                input,
+                ms,
+            } => {
+                if built.is_some() {
+                    eprintln!("atlas focus: symbol connections read in {ms:.1} ms");
+                }
+                self.focus.symbol_built(seq, built, &input);
             }
             Msg::Event(id, e) => self.event(id, &e),
             Msg::Done(id, store, r) => self.done(id, *store, r),
@@ -727,9 +836,44 @@ impl State {
         }
         self.d.lens = lens;
         if let Some(s) = &self.shown {
-            let values = lens_values(&s.graph, &s.input, scene_lens(lens));
+            let values = self.lens_values(&s.graph, &s.input, scene_lens(lens));
             self.scene(SceneMsg::Lens(values));
         }
+    }
+
+    /// The Custom lens's values arrived: show them when the lens is on, and
+    /// describe the lens again (its legend range and its note).
+    fn set_custom_lens(&mut self, values: Arc<atlas_scene::CustomValues>) {
+        self.custom_note = self
+            .shown
+            .as_ref()
+            .and_then(|s| super::lenses::custom_loaded_note(&s.graph, &s.input, &values));
+        self.custom = Some(values);
+        let Some(s) = &self.shown else {
+            return;
+        };
+        let infos = super::lenses::lens_infos(
+            &s.graph,
+            &s.input,
+            &s.names,
+            self.custom.as_deref(),
+            self.custom_note.as_deref(),
+        );
+        if self.d.lens == atlas_api::LensId::Custom {
+            let values = self.lens_values(&s.graph, &s.input, scene_lens(self.d.lens));
+            self.scene(SceneMsg::Lens(values));
+        }
+        self.emit(RepoUpdate::Lenses(infos));
+    }
+
+    /// The values of `lens` over `input`, with the Custom lens's file.
+    fn lens_values(
+        &self,
+        graph: &Graph,
+        input: &OwnedSceneInput,
+        lens: atlas_scene::LensId,
+    ) -> atlas_scene::LensInput {
+        lens_values_with(graph, input, lens, self.custom.as_deref())
     }
 
     /// Lens colours in the theme's ramp: the shown lens is sent again so
@@ -741,7 +885,7 @@ impl State {
         self.d.theme = theme;
         self.scene.set_ramps(super::theme_ramps(theme));
         if let Some(s) = &self.shown {
-            let values = lens_values(&s.graph, &s.input, scene_lens(self.d.lens));
+            let values = self.lens_values(&s.graph, &s.input, scene_lens(self.d.lens));
             self.scene(SceneMsg::Lens(values));
         }
     }
@@ -884,7 +1028,7 @@ impl State {
             self.log(&format!("could not save the layout lock: {e}"));
         }
         let input = scene_input(&graph, &placed.layout);
-        let lens = lens_values(&graph, &input, scene_lens(self.d.lens));
+        let lens = self.lens_values(&graph, &input, scene_lens(self.d.lens));
         self.input_version += 1;
         match self.scene.stage() {
             None => self.scene(SceneMsg::Build {
@@ -916,6 +1060,8 @@ impl State {
             &graph,
             &input,
             &placed.names,
+            self.custom.as_deref(),
+            self.custom_note.as_deref(),
         )));
         let first_plots =
             first_plots.unwrap_or_else(|| self.d.opened.elapsed().as_secs_f64() * 1e3);
@@ -1508,8 +1654,14 @@ impl State {
         let values = lens
             .def()
             .uses_connections
-            .then(|| lens_values(&graph, &s.input, lens));
-        let infos = super::lenses::lens_infos(&graph, &s.input, &s.names);
+            .then(|| lens_values_with(&graph, &s.input, lens, self.custom.as_deref()));
+        let infos = super::lenses::lens_infos(
+            &graph,
+            &s.input,
+            &s.names,
+            self.custom.as_deref(),
+            self.custom_note.as_deref(),
+        );
         if let Some(v) = values {
             self.scene(SceneMsg::Lens(v));
         }
@@ -1544,7 +1696,7 @@ impl State {
         };
         let (layout, report, moved_plots) = self.relayout(&graph, &change);
         let input = scene_input(&graph, &layout);
-        let lens = lens_values(&graph, &input, scene_lens(self.d.lens));
+        let lens = self.lens_values(&graph, &input, scene_lens(self.d.lens));
         let mut changed: Vec<u32> = change
             .added
             .iter()
@@ -1590,7 +1742,11 @@ impl State {
             .map(|s| s.names.as_slice())
             .unwrap_or(&[]);
         self.emit(RepoUpdate::Lenses(super::lenses::lens_infos(
-            &graph, &input, names,
+            &graph,
+            &input,
+            names,
+            self.custom.as_deref(),
+            self.custom_note.as_deref(),
         )));
         let parse_problems = input
             .graph_ix

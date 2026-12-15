@@ -2,6 +2,7 @@
 
 .tool-pick {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-3);
   margin: var(--space-5) 0;
 }
@@ -60,6 +61,7 @@
 
 .depth-control {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
 }
@@ -186,7 +188,30 @@
 .path-slot-node {
   overflow-wrap: anywhere;
 }
+.path-button {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+/* The shared hover fill is 8% of the text colour (the same as the inspector's buttons): faint in Night, so the border darkens too. */
+.path-button:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: var(--quiet-text);
+}
+.path-button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.path-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
 .path-list {
+  margin-bottom: var(--space-3);
   display: grid;
   gap: var(--space-2);
 }

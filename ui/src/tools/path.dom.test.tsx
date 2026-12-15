@@ -11,6 +11,7 @@ import { ApiFailure } from "../api/backend";
 import { scenarios } from "../api/mock/fixture";
 import { atlasStore, connect, setLocal } from "../state/store";
 import { DEFAULT_CONFIG } from "../shell";
+import { noteLit } from "../state/litSet";
 
 const [main, lib, bold] = scenarios.small.nodes;
 
@@ -106,18 +107,18 @@ test("the other way round: the answer says which direction it found", async () =
   await pick(panel, "From", main.id);
   await pick(panel, "To", lib.id);
   await waitFor(() => expect(summary()).toMatch(/^Nothing links main\.rs to lib\.rs\. The other way round, lib\.rs depends on main\.rs/));
+  // The legend names the path the way it runs (#580).
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Path: lib.rs to main.rs, path 1"));
 });
 
-test("no path says both directions were tried, and offers the other question", async () => {
+test("no path says both directions were tried, and offers nothing that would ask the same again", async () => {
   const clear = vi.spyOn(api, "clearHighlight");
   const panel = openPath();
   await pick(panel, "From", main.id);
   await pick(panel, "To", bold.id);
   await waitFor(() => expect(summary()).toBe(`No path from main.rs to ${bold.name} , and none from ${bold.name} to main.rs. Both directions were tried.`.replace(" ,", ",")));
   expect(clear).not.toHaveBeenCalled();
-  fireEvent.click(within(panel).getByRole("button", { name: `Ask from ${bold.name} to main.rs` }));
-  expect(within(panel).getByTestId("path-slot-from").textContent).toBe(bold.path ?? bold.name);
-  expect(within(panel).getByTestId("path-slot-to").textContent).toBe(main.path);
+  expect(within(panel).queryByRole("button", { name: /^Ask from/ })).toBeNull();
   // Repository text is text, never markup.
   expect(panel.querySelector("b")).toBeNull();
 });
@@ -184,3 +185,63 @@ test("before the connections are found nothing is asked and nothing is called mi
   expect(ask).not.toHaveBeenCalled();
   expect(screen.queryByTestId("path-summary")).toBeNull();
 });
+
+test("links-many: several paths, switching them moves the lit set and the legend, and the cap is 20 (#580)", async () => {
+  const { createMockLinks } = await import("../api/mock/links");
+  const { LINKS_NODES } = await import("../api/mock/fixture");
+  const links = createMockLinks(() => LINKS_NODES, () => true, () => true);
+  const targets = LINKS_NODES.filter((n) => n.kind === "file");
+  expect(targets.length).toBeGreaterThan(23);
+  const target = targets[23]!;
+  // The panel is on the small scenario: ask the many-files mock for the same start and a far file.
+  vi.spyOn(api, "getPathsBetween").mockImplementation((f, _t, m, p) => links.getPathsBetween(f, target.id, m, p));
+  const light = vi.spyOn(api, "setHighlight");
+  const panel = openPath();
+  await pick(panel, "From", main.id);
+  await pick(panel, "To", lib.id);
+  await waitFor(() => expect(summary()).toMatch(/20 shortest paths\.$/));
+  const radios = within(panel).getAllByRole("radio", { name: /^Path \d+, 3 files$/ });
+  expect(radios).toHaveLength(20);
+  expect(within(panel).getByText("Showing the first 20; there may be more of the same length.")).toBeTruthy();
+  const first = within(panel).getByRole("list", { name: "Files on path 1" }).textContent;
+  await waitFor(() => expect(light).toHaveBeenLastCalledWith(`Path: main.rs to ${target.name}, path 1`, expect.any(Array), [0, 0, 0]));
+  fireEvent.click(radios[1]!);
+  await waitFor(() => expect(light).toHaveBeenLastCalledWith(`Path: main.rs to ${target.name}, path 2`, expect.any(Array), [0, 0, 0]));
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe(`Path: main.rs to ${target.name}, path 2`));
+  const second = within(panel).getByRole("list", { name: "Files on path 2" }).textContent;
+  expect(second).not.toBe(first);
+  const ids = (light.mock.lastCall![1] as string[]);
+  expect(ids[0]).toBe(main.id);
+  expect(ids[2]).toBe(target.id);
+});
+
+const closers: [string, (panel: HTMLElement) => void][] = [
+  ["the Tools rail button", () => fireEvent.click(screen.getByRole("button", { name: "Tools" }))],
+  ["Esc", (panel) => {
+    const radio = within(panel).getByRole("radio", { name: "Path between" });
+    radio.focus();
+    fireEvent.keyDown(radio, { key: "Escape" });
+  }],
+  ["switching tool", (panel) => fireEvent.click(within(panel).getByRole("radio", { name: "Blast radius" }))],
+  ["the Lenses button", () => fireEvent.click(screen.getByRole("button", { name: "Lenses" }))],
+];
+
+for (const [name, close] of closers) {
+  test(`path lit, then search keeps a set: ${name} leaves the kept set (#580)`, async () => {
+    const clear = vi.spyOn(api, "clearHighlight");
+    const panel = openPath();
+    await pick(panel, "From", lib.id);
+    await pick(panel, "To", main.id);
+    await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Path: lib.rs to main.rs, path 1"));
+    // The selection moved to the node the search kept; no tool should clear what is not its own.
+    noteLit("Search: kept");
+    await act(() => api.setHighlight("Search: kept", [lib.id], [0]));
+    await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: kept"));
+    // Blast radius lights its own set for a selection, which is right; nothing is selected here.
+    await select(null);
+    close(panel);
+    await act(async () => {});
+    expect(clear).not.toHaveBeenCalled();
+    expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: kept");
+  });
+}

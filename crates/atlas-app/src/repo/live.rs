@@ -176,6 +176,8 @@ impl Watching {
         opts.on_links = self.links.then_some(links);
         opts.history = self.history && history.is_some();
         opts.on_history = history.filter(|_| self.history);
+        // The full-text table is filled after the city is ready (#436).
+        opts.text = true;
         // A SCIP index asked for or remembered (#457); links read it.
         opts.scip = super::scip::for_open(cache_root, root).filter(|_| self.links);
         Ok(Box::new(IndexSession::open(&opts, events)?))

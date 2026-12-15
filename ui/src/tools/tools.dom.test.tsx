@@ -297,3 +297,12 @@ test("the export status goes when another file is selected", async () => {
   await select(lib.id);
   await waitFor(() => expect(screen.queryByTestId("export-status")?.textContent ?? "").toBe(""));
 });
+
+test("Esc on another rail button leaves the Tools panel open; on its own button it closes (#606)", () => {
+  openTools();
+  const rail = screen.getByRole("navigation", { name: "Tool rail" });
+  fireEvent.keyDown(within(rail).getByRole("button", { name: "Lenses" }), { key: "Escape" });
+  expect(atlasStore.getState().local.openTool).toBe("tools");
+  fireEvent.keyDown(within(rail).getByRole("button", { name: "Tools" }), { key: "Escape" });
+  expect(atlasStore.getState().local.openTool).toBeNull();
+});
