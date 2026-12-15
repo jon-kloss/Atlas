@@ -67,3 +67,42 @@ test("Escape leaves the tour, and the briefing offers to return to the same stop
   await page.getByRole("button", { name: "Return to the tour (stop 2 of 6)" }).click();
   await expect(card).toContainText("Stop 2 of 6");
 });
+
+// Bug #578: after "What depends on this" the way back stays reachable.
+async function dependsOnThis(page: Page) {
+  await page.getByRole("button", { name: /Show me around/ }).click();
+  const card = page.getByTestId("tour-card");
+  for (let i = 0; i < 3; i++) await card.getByRole("button", { name: "Next" }).click();
+  await expect(card).toContainText("Stop 4 of 6");
+  await card.getByRole("button", { name: "What depends on this" }).click();
+  const back = page.getByRole("button", { name: "Return to the tour (stop 4 of 6)" });
+  await expect(back).toBeVisible();
+  await expect(back).toBeFocused();
+  return { card, back };
+}
+
+test("overlay: Return to the tour stays reachable over the selected file", async ({ page, open }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open("briefing");
+  const { card, back } = await dependsOnThis(page);
+  await back.click();
+  await expect(card).toContainText("Stop 4 of 6");
+  expect(await call(page, "return (await api.getSnapshot()).selection;")).toBeNull();
+});
+
+test("docked: Return to the tour stays reachable over the selected file", async ({ page, open }) => {
+  await page.addInitScript(() => {
+    (window as unknown as { __ATLAS_SHELL__: unknown }).__ATLAS_SHELL__ = {
+      layout: "docked",
+      region: "inspector",
+      reason: "forced",
+      detail: "--layout docked",
+      notice: false,
+    };
+  });
+  await page.setViewportSize({ width: 400, height: 800 });
+  await open("briefing");
+  const { card, back } = await dependsOnThis(page);
+  await back.click();
+  await expect(card).toContainText("Stop 4 of 6");
+});
