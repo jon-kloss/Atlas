@@ -392,3 +392,34 @@ test("closing from the docked rail's button ends the preview", async () => {
   expect(previews().at(-1)).toEqual({ node: null, restore: false });
   expect(atlasStore.getState().mirror?.hover ?? null).toBeNull();
 });
+
+// #492: the focus goes back to what had it, on Escape, after Enter on a file and after a command.
+test("Escape, Enter and a command give the focus back to where it was", async () => {
+  await open();
+  const opener = document.createElement("button");
+  document.body.append(opener);
+  const reopen = async () => {
+    opener.focus();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(document.activeElement).toBe(field());
+  };
+  await reopen();
+  key("Escape");
+  await settle();
+  expect(document.activeElement).toBe(opener);
+  await reopen();
+  await type("fit");
+  key("Enter");
+  await settle();
+  expect(document.activeElement).toBe(opener);
+  await reopen();
+  await type("ma");
+  key("Enter");
+  await settle();
+  expect(atlasStore.getState().local.searchOpen).toBe(false);
+  expect(document.activeElement).toBe(opener);
+  opener.remove();
+});

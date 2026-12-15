@@ -94,8 +94,7 @@ export function allCommands(ctx: CommandContext, sources: readonly CommandSource
 
 /**
  * How well `query` names `cmd`: 3 the name starts with it, 2 a word of the
- * name or a keyword starts with it, 1 its letters appear in order in the
- * name, 0 no match. Case folded.
+ * name or a keyword starts with it, 1 the query appears inside the name, 0 no match. Case folded.
  */
 export function commandScore(query: string, cmd: Command): number {
   const q = query.trim().toLowerCase();
@@ -104,13 +103,9 @@ export function commandScore(query: string, cmd: Command): number {
   if (name.startsWith(q)) return 3;
   const words = [...name.split(/[\s:]+/), ...(cmd.keywords ?? []).map((k) => k.toLowerCase())];
   if (words.some((w) => w.startsWith(q))) return 2;
-  // Letters in order: only for queries of three or more, so "a" does not
-  // list every command.
-  if (q.length >= 3) {
-    let j = 0;
-    for (let i = 0; i < name.length && j < q.length; i++) if (name[i] === q[j]) j++;
-    if (j === q.length) return 1;
-  }
+  // Anywhere inside the name, contiguous: "tmap" finds "Fit the whole map".
+  // Never a scattered subsequence: "blue" must not list "Blast radius".
+  if (q.length >= 3 && name.includes(q)) return 1;
   return 0;
 }
 

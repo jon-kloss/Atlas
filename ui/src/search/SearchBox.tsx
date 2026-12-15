@@ -137,6 +137,14 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
   const theme = useTheme(store);
   const { lenses } = useLensInfos();
   const inputRef = useRef<HTMLInputElement>(null);
+  // What had the focus when the field took it: the box gives it back on Esc, Enter and a command.
+  const opener = useRef<HTMLElement | null>(null);
+  const giveFocusBack = useCallback(() => {
+    const back = opener.current;
+    opener.current = null;
+    if (back?.isConnected) back.focus();
+    else inputRef.current?.blur();
+  }, []);
   const listId = useId();
   const [query, setQuery] = useState("");
   const [answer, setAnswer] = useState<Answer>(IDLE);
@@ -327,7 +335,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
           inputRef.current?.focus();
           return;
         case "command":
-          inputRef.current?.blur();
+          giveFocusBack();
           void close(false)
             .then(() => row.command.run(ctx))
             .catch((e: unknown) => {
@@ -337,7 +345,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
         case "node": {
           const id = row.hit.id;
           if (recentKey && !empty) setRecent(rememberRecent(keyValue, recentKey, query));
-          inputRef.current?.blur();
+          giveFocusBack();
           // Enter commits: the preview ends where it is, then the selection
           // and one flight (one place in the history).
           void close(false)
@@ -350,7 +358,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
         }
       }
     },
-    [close, ctx, recentKey, empty, keyValue, query],
+    [close, ctx, recentKey, empty, keyValue, query, giveFocusBack],
   );
 
   const moveTo = (next: number) => {
@@ -385,7 +393,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
       e.stopPropagation();
       // Esc cancels: the camera goes back to where the box opened.
       void close(true);
-      inputRef.current?.blur();
+      giveFocusBack();
     }
   };
 
@@ -429,7 +437,12 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
             setQuery(e.target.value);
             if (!open) setSearchOpen(true, store);
           }}
-          onFocus={() => setSearchOpen(true, store)}
+          onFocus={(e) => {
+            const from = e.relatedTarget;
+            // Focus coming from outside the box is the opener; from inside (a row), keep it.
+            if (!rootRef.current?.contains(from as Node | null)) opener.current = from instanceof HTMLElement ? from : null;
+            setSearchOpen(true, store);
+          }}
           onKeyDown={onKeyDown}
         />
         {!open && (
