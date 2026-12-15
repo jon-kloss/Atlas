@@ -732,6 +732,13 @@ fn warm_start_passes_fails_and_is_not_valid_unless_it_was_warm() {
     assert!(row.detail.contains("not a warm start"), "{}", row.detail);
     put(&d, "m1-mac/open.json", &open_rep("m1-mac", None, 0.0, true));
     assert_eq!(status(&build(&d), "Warm start"), Status::NotValid);
+    let mut bare = open_rep("m1-mac", None, 0.0, true);
+    bare.params = json!({"repo": "django", "files": 7000});
+    put(&d, "m1-mac/open.json", &bare);
+    let g = build(&d);
+    assert_eq!(status(&g, "Warm start"), Status::NotValid);
+    let row = g.required.iter().find(|r| r.what == "Warm start").unwrap();
+    assert!(row.detail.contains("links were off"), "{}", row.detail);
     put(
         &d,
         "m1-mac/open.json",

@@ -209,3 +209,23 @@ fn gitignored_vendored_folder_is_still_remembered() {
     let r = walk(&WalkOptions::new(d.path()));
     assert_eq!(r.vendored_dirs, [Path::new("node_modules")]);
 }
+
+#[test]
+fn emscripten_glue_is_generated() {
+    let d = tempfile::tempdir().unwrap();
+    let fx = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/emscripten");
+    for n in ["glue-bindings.ts", "glue-plain.js"] {
+        put(d.path(), n, &fs::read(fx.join(n)).unwrap());
+    }
+    put(
+        d.path(),
+        "notes.ts",
+        b"// Builds with emscripten are slow, so we cache them.\nexport const a = 1;\n",
+    );
+    let r = walk(&WalkOptions::new(d.path()));
+    for n in ["glue-bindings.ts", "glue-plain.js"] {
+        assert_eq!(kind(&r, n), FileKind::Generated, "{n}");
+        assert!(find(&r, n).flags.contains(NodeFlags::GENERATED), "{n}");
+    }
+    assert_eq!(kind(&r, "notes.ts"), FileKind::Source);
+}

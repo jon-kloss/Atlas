@@ -219,6 +219,8 @@ struct Shared {
     deep_cancel: Mutex<Arc<AtomicBool>>,
     /// Held by the history run that is going, so a newer run starts after it.
     deep_gate: Mutex<()>,
+    /// History runs started so far (#538).
+    deep_runs: std::sync::atomic::AtomicUsize,
 }
 
 /// One background measure counted in [`Shared::measuring`] while it lives.
@@ -364,6 +366,7 @@ impl IndexSession {
             on_history: opts.on_history.clone(),
             deep_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
             deep_gate: Mutex::new(()),
+            deep_runs: std::sync::atomic::AtomicUsize::new(0),
         });
         // Dropping `this` on an error stops the watcher and any history
         // walk, so the writer lock is released.
@@ -395,9 +398,15 @@ impl IndexSession {
                 *lock(&this.shared.text_check) = Some(h);
             }
         }
-        // The catch-up is done and its link work queued: the history run
-        // waits for the links, then reads the history in the background.
-        Shared::start_deep_history(&this.shared);
+        // The catch-up is done and its link work queued. In a git
+        // repository it has already started the history run, which waits
+        // for the links (its `HEAD` is new to the session); open starts one
+        // only when it did not, as in a folder without git. A second run
+        // would cancel the first, which may have stored the walk already,
+        // and then report itself as Incremental (#538).
+        if this.shared.deep_runs.load(Ordering::SeqCst) == 0 {
+            Shared::start_deep_history(&this.shared);
+        }
         Ok(this)
     }
 
@@ -535,6 +544,13 @@ impl IndexSession {
     /// or when none ran.
     pub fn text_fill_stats(&self) -> Option<crate::text::FillStats> {
         lock(&self.shared.text_stats).clone()
+    }
+
+    /// How many git history runs this session has started (#538): with
+    /// history on, one on open and one more for each new `HEAD`; 0 with
+    /// history off.
+    pub fn history_runs(&self) -> usize {
+        self.shared.deep_runs.load(Ordering::SeqCst)
     }
 
     /// Wait until every history walk started so far has stored its times.
@@ -1079,6 +1095,7 @@ impl Shared {
             .name("atlas-history-deep".into())
             .spawn(move || shared.run_deep_history(&cancel));
         if let Ok(h) = spawned {
+            this.deep_runs.fetch_add(1, Ordering::SeqCst);
             let mut hs = lock(&this.history);
             hs.retain(|t| !t.is_finished());
             hs.push(h);

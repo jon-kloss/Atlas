@@ -94,3 +94,49 @@ test("Blast radius in Blueprint, in the docked rail", async ({ page, open, shot 
   await expect(panel.getByRole("button", { name: "Fly to src/lib.rs" })).toBeVisible();
   await shot("tools-blast-blueprint-docked");
 });
+
+for (const theme of ["night", "blueprint"] as const) {
+  test(`Export buttons are themed, a long saved path wraps, a failure looks like one (${theme}, docked)`, async ({ page, open }) => {
+    await page.addInitScript((t) => {
+      (window as unknown as { __ATLAS_SHELL__: unknown }).__ATLAS_SHELL__ = {
+        theme: t,
+        layout: "docked",
+        region: "rail",
+        reason: "forced",
+        detail: "--layout docked",
+        notice: false,
+      };
+    }, theme);
+    await page.setViewportSize({ width: 400, height: 800 });
+    await open("links");
+    await call(page, `await api.select("0000000000000001");`);
+    await page.getByRole("navigation", { name: "Tool rail" }).getByRole("button", { name: "Tools" }).click();
+    const panel = page.getByLabel("Tool panel");
+    const csv = panel.getByRole("button", { name: "Export CSV" });
+    await expect(csv).toBeVisible();
+    // Not the browser's grey button: transparent, with the page's font.
+    const look = await csv.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { bg: s.backgroundColor, font: s.fontFamily, body: getComputedStyle(document.body).fontFamily };
+    });
+    expect(look.bg).toBe("rgba(0, 0, 0, 0)");
+    expect(look.font).toBe(look.body);
+
+    const long = "/very/long/" + "folder-name/".repeat(20) + "blast-radius.csv";
+    await call(page, `api.exportList = async () => ({ path: "${long}", bytes: 1, rows: 1 });`);
+    await csv.click();
+    const status = panel.getByTestId("export-status");
+    await expect(status).toContainText("Saved 1 row to /very/long/");
+    expect(await status.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+    await call(page, `api.exportList = async () => { throw new Error("no"); };`);
+    await panel.getByRole("button", { name: "Export JSON" }).click();
+    const alert = panel.getByRole("alert");
+    await expect(alert).toHaveText("The list could not be saved.");
+    const border = await alert.evaluate((el) => getComputedStyle(el).borderLeftColor);
+    const used = await alert.evaluate((el) => getComputedStyle(el).color);
+    expect(border).toBe(used);
+    await expect(panel.getByRole("button", { name: "Export JSON" })).toBeFocused();
+  });
+}
