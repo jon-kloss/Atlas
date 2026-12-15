@@ -268,6 +268,7 @@ impl Main {
                 RepoUpdate::Branch(_) => self.branch_seen = true,
                 RepoUpdate::Git(g) => self.git = Some(g),
                 RepoUpdate::City { .. } => {}
+                RepoUpdate::GitValues => {}
                 RepoUpdate::Live(l) => self.live.push(l),
                 RepoUpdate::Changed(c) => self.changes.push(c),
                 RepoUpdate::Nodes(_) => self.nodes_updates += 1,

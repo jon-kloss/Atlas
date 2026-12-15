@@ -1478,6 +1478,9 @@ impl State {
                 // History metrics in the graph moved with them (the history
                 // run refreshes the live index's graph first).
                 self.values_arrived(|l| l.history() != atlas_scene::lens::LensHistory::None);
+                // The page fetches the lens list again when told the new
+                // legends are in (a window switch fetches before they are).
+                self.emit(RepoUpdate::GitValues);
             }
             // Counts only in the log: never a name.
             Err(e) => {

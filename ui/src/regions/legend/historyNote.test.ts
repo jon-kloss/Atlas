@@ -32,6 +32,7 @@ test("outside a Git repository every Git lens needs git history", () => {
 
 test("while the history is read the lenses say so; blame lenses wait for blame", () => {
   assert.match(historyNote(churn, history({ phase: "reading" }), "full") ?? "", /^Reading the git history/);
+  assert.match(historyNote(churn, history({ phase: "off" }), "full") ?? "", /^Git history is not read yet/);
   const blaming = history({ phase: "blaming", blameDone: 1200, blameTotal: 3400 });
   assert.equal(historyNote(owners, blaming, "full"), "Reading who wrote each line: 1,200 of 3,400 files so far.");
   assert.equal(historyNote(risk, blaming, "full"), "Reading who wrote each line: 1,200 of 3,400 files so far.");

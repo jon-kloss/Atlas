@@ -237,6 +237,9 @@ pub enum RepoUpdate {
     Links(LinksUpdate),
     /// How reading the git history and blame goes (#443).
     History(HistoryUpdate),
+    /// New Git lens values are in the legends sent just before (#558):
+    /// the history generation moves so the page fetches them.
+    GitValues,
     /// What is lit on the map now (#348); its scene diff went out just
     /// before.
     Highlight(Option<crate::session::HighlightShown>),

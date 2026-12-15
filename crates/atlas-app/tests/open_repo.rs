@@ -672,16 +672,20 @@ fn git_lenses_follow_the_history_and_the_time_window() {
     let mut repo = OpenRepo::open(validate_root(&root).unwrap(), options, Arc::new(|| {})).unwrap();
     let mut lenses: Vec<Vec<LensInfo>> = Vec::new();
     let mut done = false;
+    let mut told = 0;
     let mut wait = |repo: &mut OpenRepo, what: &str, ok: &dyn Fn(&[LensInfo]) -> bool| {
         let end = Instant::now() + Duration::from_secs(60);
         loop {
             repo.drain(|u| match u {
                 RepoUpdate::Index(s) => assert_ne!(s.phase, IndexPhase::Error, "{:?}", s.error),
                 RepoUpdate::History(h) => done |= h.phase == P::Ready,
+                // The page fetches the lens list again when told: the
+                // newest legends must be followed by it.
+                RepoUpdate::GitValues => told = lenses.len(),
                 RepoUpdate::Lenses(l) => lenses.push(l),
                 _ => {}
             });
-            if done && lenses.last().is_some_and(|l| ok(l)) {
+            if done && told == lenses.len() && lenses.last().is_some_and(|l| ok(l)) {
                 return lenses.last().unwrap().clone();
             }
             assert!(Instant::now() < end, "{what}: {:?}", lenses.last());

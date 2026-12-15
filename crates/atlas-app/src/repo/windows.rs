@@ -7,7 +7,8 @@
 //!
 //! Author names are personal data (docs/plan/m2-interface.md): they are
 //! read here only to name the Owners legend on this screen. They are never
-//! logged or written anywhere, and e-mail addresses are not read at all.
+//! logged or written anywhere. E-mail addresses come with the author rows
+//! the store reads and are dropped there: never kept, shown or logged.
 
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};

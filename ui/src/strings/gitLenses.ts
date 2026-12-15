@@ -7,6 +7,8 @@ import type { TimeWindow } from "../api/client.ts";
 export const gitLenses = {
   /** SDD 17.3 "Not a git repo". */
   needsGit: "Needs git history: this folder is not a Git repository, so every file shows 0.",
+  /** History is not read (yet) in this session: every value is 0. */
+  notRead: "Git history is not read yet: every file shows 0 until it is.",
   reading: "Reading the git history: values appear when it is read.",
   /** Blame is read after the commits; Owners and Knowledge risk wait for it. */
   blaming: (done: string, total: string) => `Reading who wrote each line: ${done} of ${total} files so far.`,

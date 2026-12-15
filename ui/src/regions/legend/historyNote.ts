@@ -23,6 +23,7 @@ export function historyNote(lens: LensInfo, history: History | undefined, git: G
     case "failed":
       return gitLenses.failed;
     case "off":
+      return gitLenses.notRead;
     case "reading":
       return gitLenses.reading;
     case "blaming":
