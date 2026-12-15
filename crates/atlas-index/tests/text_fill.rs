@@ -489,6 +489,26 @@ fn the_history_run_waits_for_the_text_fill() {
     s.shutdown();
 }
 
+/// A shutdown just as the fill starts does not wait for it to compile its
+/// queries or read on: the app gives a session 1.5 s to stop.
+#[test]
+fn shutdown_as_the_fill_starts_is_quick() {
+    let (tmp, root) = repo(40);
+    let cache = tmp.path().join("cache");
+    cold_without_text(&root, &cache, true);
+    let s = open(&root, &cache, true, true);
+    s.wait_for_links();
+    let (tx, rx) = std::sync::mpsc::channel();
+    s.measure_in_background(move |r| {
+        let _ = tx.send(r.is_ok());
+    });
+    assert!(rx.recv().unwrap());
+    let t = std::time::Instant::now();
+    s.shutdown();
+    let ms = t.elapsed().as_millis();
+    assert!(ms < 500, "shutdown took {ms} ms");
+}
+
 fn copy_tree(from: &Path, to: &Path) {
     for e in std::fs::read_dir(from).unwrap() {
         let e = e.unwrap();

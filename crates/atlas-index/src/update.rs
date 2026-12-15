@@ -98,7 +98,7 @@ pub(crate) struct Updater {
     repo_name: String,
     threads: usize,
     parse_cache: bool,
-    queries: Queries,
+    queries: std::sync::Arc<Queries>,
     pool: rayon::ThreadPool,
     git: Option<GitRepo>,
     head: Option<[u8; 20]>,
@@ -246,7 +246,7 @@ impl Updater {
         parse_cache: bool,
         store: &Store,
     ) -> Result<Updater> {
-        let queries = Queries::new().map_err(AtlasError::Parse)?;
+        let queries = std::sync::Arc::new(Queries::new().map_err(AtlasError::Parse)?);
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
             .stack_size(WORKER_STACK)
@@ -294,6 +294,12 @@ impl Updater {
     }
 
     /// The largest file parsed, as the repository's config sets it.
+    /// The compiled queries, shared with the background text fill so it
+    /// compiles none of its own (shutdown never waits for a compile).
+    pub(crate) fn queries(&self) -> std::sync::Arc<Queries> {
+        std::sync::Arc::clone(&self.queries)
+    }
+
     pub(crate) fn max_parse(&self) -> u64 {
         self.max_parse
     }

@@ -909,7 +909,7 @@ impl Shared {
     fn fill_text(&self) -> Result<Option<crate::text::FillStats>> {
         let started = Instant::now();
         self.give_way();
-        let (files, max_parse) = {
+        let (files, queries, max_parse) = {
             let mut inner = self.lock_inner();
             let inner = &mut *inner;
             let store = inner
@@ -919,10 +919,11 @@ impl Shared {
             let files = crate::text::fill_files(store)?;
             store.write(crate::text::fill_begin)?;
             inner.updater.set_text_fill(true, store)?;
-            (files, inner.updater.max_parse())
+            (files, inner.updater.queries(), inner.updater.max_parse())
         };
         let fill = crate::text::Fill::new(
             files,
+            queries,
             (self.threads / 2).max(1),
             self.parse_cache,
             max_parse,

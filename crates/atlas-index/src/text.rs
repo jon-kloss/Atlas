@@ -442,7 +442,7 @@ pub(crate) struct FillFile {
 /// the session writes each batch under it with [`fill_write`].
 pub(crate) struct Fill {
     pub files: Vec<NodeId>,
-    queries: atlas_parse::Queries,
+    queries: std::sync::Arc<atlas_parse::Queries>,
     pool: rayon::ThreadPool,
     max_parse: u64,
     parse_cache: bool,
@@ -470,11 +470,11 @@ pub(crate) fn fill_begin(tx: &mut WriteTx<'_>) -> Result<()> {
 impl Fill {
     pub(crate) fn new(
         files: Vec<NodeId>,
+        queries: std::sync::Arc<atlas_parse::Queries>,
         threads: usize,
         parse_cache: bool,
         max_parse: u64,
     ) -> Result<Fill> {
-        let queries = atlas_parse::Queries::new().map_err(atlas_core::AtlasError::Parse)?;
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(threads.max(1))
             .stack_size(crate::cold::WORKER_STACK)
