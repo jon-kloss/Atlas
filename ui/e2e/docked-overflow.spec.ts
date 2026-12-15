@@ -1,5 +1,4 @@
 // The docked pages fit their window (#539): no document scrollbar beside the themed panel ones.
-// scrollbar beside the themed panel ones.
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 
