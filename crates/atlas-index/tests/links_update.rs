@@ -1957,3 +1957,86 @@ fn a_file_turning_into_a_test_file_is_measured_again() {
     assert_edges_match_store(&s, "after the second measure");
     s.shutdown();
 }
+
+/// Issue #479: adding or removing an inline `#[cfg(test)]` module makes the
+/// measures stale, also when only the attribute changes and no link row
+/// does, and the next measure counts the file as a test origin (or no
+/// longer).
+#[test]
+fn inline_tests_added_and_removed_are_measured_again() {
+    use atlas_core::{EdgeKind, MetricKey};
+    let measure = |s: &IndexSession| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        s.measure_in_background(move |r| tx.send(r.map(|o| o.is_some())).unwrap());
+        rx.recv_timeout(std::time::Duration::from_secs(60))
+            .unwrap()
+            .unwrap()
+    };
+    let r = crate_repo(1, 0, 0);
+    let mut s = open(&r);
+    measure(&s);
+    let (u0, util) = (file_id(&s, "src/u0.rs"), file_id(&s, "src/util.rs"));
+    let state = |s: &IndexSession| {
+        s.with_store(|st| {
+            let current = atlas_index::measure::is_current(st).unwrap();
+            let edges: Vec<_> = atlas_index::measure::stored_tests_edges(st)
+                .unwrap()
+                .into_iter()
+                .map(|e| (e.src, e.dst, e.kind))
+                .collect();
+            let reached = |f: NodeId| {
+                st.metrics(MetricKey::TestsReaching)
+                    .unwrap()
+                    .into_iter()
+                    .find(|(n, _)| *n == f)
+                    .map(|(_, v)| v)
+            };
+            (current, edges, reached(u0), reached(util))
+        })
+        .unwrap()
+    };
+    assert_eq!(state(&s), (true, vec![], Some(0.0), Some(0.0)));
+    let plain = "use crate::util::helper;\n\npub fn f0() -> u32 {\n    helper()\n}\n";
+    // No `#[test]` inside: without the attribute the module is plain code
+    // and the file no test file.
+    let module = "\nmod tests {\n    pub fn t() {\n        \
+                  let _ = crate::util::helper();\n    }\n}\n";
+    let inline = format!("{plain}\n#[cfg(test)]{module}");
+    put(&r.root, "src/u0.rs", &inline);
+    step(&mut s, &r, changed(&["src/u0.rs"]), "inline tests added");
+    s.wait_for_links();
+    assert!(!state(&s).0, "stale after the edit");
+    assert!(measure(&s));
+    let tested = (
+        true,
+        vec![(u0, util, EdgeKind::Tests)],
+        Some(1.0),
+        Some(1.0),
+    );
+    assert_eq!(state(&s), tested);
+    assert_edges_match_store(&s, "after the measure");
+    // Only the attribute goes: the module is plain code, no link row
+    // changes.
+    put(&r.root, "src/u0.rs", &format!("{plain}\n{module}"));
+    step(&mut s, &r, changed(&["src/u0.rs"]), "the attribute removed");
+    s.wait_for_links();
+    assert!(!state(&s).0, "stale after the attribute went");
+    assert!(measure(&s));
+    assert_eq!(state(&s), (true, vec![], Some(0.0), Some(0.0)));
+    // And back.
+    put(&r.root, "src/u0.rs", &inline);
+    step(&mut s, &r, changed(&["src/u0.rs"]), "the attribute back");
+    s.wait_for_links();
+    assert!(!state(&s).0, "stale after the attribute came back");
+    assert!(measure(&s));
+    assert_eq!(state(&s), tested);
+    // The module removed.
+    put(&r.root, "src/u0.rs", plain);
+    step(&mut s, &r, changed(&["src/u0.rs"]), "inline tests removed");
+    s.wait_for_links();
+    assert!(!state(&s).0, "stale after the module went");
+    assert!(measure(&s));
+    assert_eq!(state(&s), (true, vec![], Some(0.0), Some(0.0)));
+    assert_edges_match_store(&s, "after the last measure");
+    s.shutdown();
+}

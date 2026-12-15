@@ -11,7 +11,8 @@
 //!   provisional rules of [`atlas_graph::query::unused`];
 //! * `TestsReaching` for every parsed file, 0 included, and the `Tests`
 //!   edges from test files to the files they depend on directly
-//!   ([`crate::tests_edges`], story #458).
+//!   ([`crate::tests_edges`], story #458), Rust files with inline tests
+//!   counted as test origins (issue #479).
 //!
 //! One transaction deletes the old values of those keys and the old `Tests`
 //! edges and writes the new ones, so a failed run leaves the old metrics. `meta` then holds
@@ -75,6 +76,9 @@ pub struct MeasureSummary {
     pub possibly_unused_symbols: u64,
     /// Live test files.
     pub test_files: u64,
+    /// Live non-test Rust files with inline tests, counted as test origins
+    /// (issue #479).
+    pub inline_test_files: u64,
     /// Tests edges written.
     pub tests_edges: u64,
     /// Parsed non-test files no test reaches.
@@ -214,8 +218,10 @@ pub fn measure_rows(
     sum.unused_ms = ms(t);
 
     let t = Instant::now();
-    let tm = crate::tests_edges::tests_measure(g, comps, &pool);
+    let inline = crate::tests_edges::inline_tests(store)?;
+    let tm = crate::tests_edges::tests_measure(g, comps, &inline, &pool);
     sum.test_files = tm.test_files;
+    sum.inline_test_files = tm.inline_files;
     sum.tests_edges = tm.edges.len() as u64;
     sum.tests_ms = ms(t);
 

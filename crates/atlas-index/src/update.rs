@@ -934,14 +934,29 @@ impl Updater {
         words.forget.extend(removed_files.iter().copied());
         // A file that became a test file, or stopped being one, changes the
         // Tests edges and counts of the measure stage (story #458) even
-        // when no link row changes: the measures must read as stale.
+        // when no link row changes: the measures must read as stale. So
+        // does a Rust file that gained or lost inline tests (issue #479).
         let test_flip = if self.link_state.is_some() {
             let mut flip = false;
             for (_, w) in &writes {
                 let now_test = w.row.flags.contains(NodeFlags::TEST);
-                if let Some(old) = store.node(w.row.id)?
-                    && old.flags.contains(NodeFlags::TEST) != now_test
+                let old = store.node(w.row.id)?;
+                if old
+                    .as_ref()
+                    .is_some_and(|o| o.flags.contains(NodeFlags::TEST) != now_test)
                 {
+                    flip = true;
+                    break;
+                }
+                if w.row.lang != atlas_core::Lang::Rust || (w.symbols.is_none() && !w.drop_symbols)
+                {
+                    continue;
+                }
+                let has_test =
+                    |rows: &[NodeRow]| rows.iter().any(|s| s.flags.contains(NodeFlags::TEST));
+                let now_inline = w.symbols.as_deref().is_some_and(has_test);
+                let was_inline = old.is_some() && has_test(&store.symbols_of(w.row.id)?);
+                if now_inline != was_inline {
                     flip = true;
                     break;
                 }

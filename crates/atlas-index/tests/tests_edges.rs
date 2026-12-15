@@ -285,7 +285,12 @@ fn measure_cost_of_tests() {
             .num_threads(th)
             .build()
             .unwrap();
-        drop(atlas_index::tests_edges::tests_measure(&g, &comps, &pool));
+        drop(atlas_index::tests_edges::tests_measure(
+            &g,
+            &comps,
+            &Default::default(),
+            &pool,
+        ));
         let part = status_mb("VmHWM:") - base;
         println!(
             "{files} synthetic files, {tf} test files, {te} Tests edges, {th} threads: \
@@ -343,4 +348,207 @@ fn measure_cost_of_tests() {
         med(&mut one),
         med(&mut rewrite)
     );
+}
+
+/// Issue #479: a Rust crate whose tests are mostly inline. `a.rs` has a
+/// `#[cfg(test)] mod tests` that calls `c.rs`; `d.rs` has inline tests and
+/// is also used by `tests/it.rs`; `n.rs` has its test module nested in
+/// another module and calls `u.rs` from it; `u.rs` has only a
+/// `#[cfg(test)]` helper module (no `#[test]`), which calls `b.rs`;
+/// `g.rs` is `#![cfg(test)]` as a whole. `lib.rs` declares `helper.rs`
+/// under `#[cfg(test)]`, which flags neither file; `lone.rs` is reached
+/// by nothing.
+fn write_inline_repo(root: &Path) {
+    for d in ["src", "tests"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    let w = |p: &str, s: &str| std::fs::write(root.join(p), s).unwrap();
+    w(
+        "Cargo.toml",
+        "[package]\nname = \"inl\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    w(
+        "src/lib.rs",
+        "pub mod a;\npub mod b;\npub mod c;\npub mod d;\npub mod e;\npub mod g;\npub mod n;\n\
+         pub mod u;\npub mod lone;\n#[cfg(test)]\nmod helper;\n",
+    );
+    w(
+        "src/a.rs",
+        "use crate::b::bee;\n\npub fn aye() -> u32 {\n    bee()\n}\n\n#[cfg(test)]\nmod tests {\n    \
+         use super::*;\n\n    #[test]\n    fn t() {\n        assert_eq!(aye(), crate::c::see());\n    }\n}\n",
+    );
+    w("src/b.rs", "pub fn bee() -> u32 {\n    1\n}\n");
+    w("src/c.rs", "pub fn see() -> u32 {\n    1\n}\n");
+    w(
+        "src/d.rs",
+        "pub fn dee() -> u32 {\n    crate::e::ee()\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    \
+         fn t() {\n        assert_eq!(super::dee(), 1);\n    }\n}\n",
+    );
+    w("src/e.rs", "pub fn ee() -> u32 {\n    1\n}\n");
+    w(
+        "src/g.rs",
+        "#![cfg(test)]\n\n#[test]\nfn whole() {\n    assert_eq!(crate::e::ee(), 1);\n}\n",
+    );
+    w(
+        "src/n.rs",
+        "pub mod outer {\n    pub fn en() -> u32 {\n        3\n    }\n\n    #[cfg(test)]\n    mod tests {\n        \
+         #[test]\n        fn t() {\n            assert_eq!(super::en(), crate::u::you());\n        }\n    }\n}\n",
+    );
+    w(
+        "src/u.rs",
+        "pub fn you() -> u32 {\n    3\n}\n\n#[cfg(test)]\npub mod testutil {\n    pub fn make() -> u32 {\n        \
+         crate::b::bee()\n    }\n}\n",
+    );
+    w(
+        "src/helper.rs",
+        "pub fn h() -> u32 {\n    crate::c::see()\n}\n",
+    );
+    w("src/lone.rs", "pub fn lone() -> u32 {\n    4\n}\n");
+    w(
+        "tests/it.rs",
+        "use inl::d::dee;\n\n#[test]\nfn it() {\n    assert_eq!(dee(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_inline_tests_count_as_test_origins() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    write_inline_repo(&root);
+    let mut store = Store::create(&tmp.path().join("index.db")).unwrap();
+    let s = index(&root, &mut store, 2);
+
+    // No file but the one under tests/ became a test file.
+    for p in ["src/a.rs", "src/d.rs", "src/g.rs", "src/n.rs", "src/u.rs"] {
+        let id = store
+            .node_by_path(&RepoPath::try_from(p).unwrap(), NodeKind::File)
+            .unwrap()
+            .unwrap();
+        assert!(!id.flags.contains(atlas_core::NodeFlags::TEST), "{p}");
+    }
+    let edges: Vec<(String, String)> = tests_edges(&store)
+        .into_iter()
+        .map(|(a, b, _)| (a, b))
+        .collect();
+    let want: Vec<(String, String)> = [
+        // From the test function only: a.rs -> b.rs is the file's own call.
+        ("src/a.rs", "src/c.rs"),
+        ("src/g.rs", "src/e.rs"),
+        ("src/n.rs", "src/u.rs"),
+        ("src/u.rs", "src/b.rs"),
+        ("tests/it.rs", "src/d.rs"),
+    ]
+    .iter()
+    .map(|(a, b)| (a.to_string(), b.to_string()))
+    .collect();
+    assert_eq!(edges, want);
+
+    for (path, n) in [
+        // Itself.
+        ("src/a.rs", 1.0),
+        // a.rs, by its test module.
+        ("src/c.rs", 1.0),
+        // a.rs through its own code, u.rs by its helper module, n.rs
+        // through u.rs.
+        ("src/b.rs", 3.0),
+        // Itself and tests/it.rs.
+        ("src/d.rs", 2.0),
+        // d.rs, tests/it.rs through d.rs, g.rs.
+        ("src/e.rs", 3.0),
+        ("src/g.rs", 1.0),
+        ("src/n.rs", 1.0),
+        // Itself and n.rs.
+        ("src/u.rs", 2.0),
+        // Declared under #[cfg(test)]: neither it nor lib.rs is an origin.
+        ("src/helper.rs", 0.0),
+        ("src/lib.rs", 0.0),
+        ("src/lone.rs", 0.0),
+        ("tests/it.rs", 0.0),
+    ] {
+        assert_eq!(
+            value(&store, path, MetricKey::TestsReaching),
+            Some(n),
+            "{path}"
+        );
+    }
+    assert_eq!(s.test_files, 1, "{s:?}");
+    assert_eq!(s.inline_test_files, 5, "{s:?}");
+    // helper.rs, lib.rs, lone.rs and Cargo.toml.
+    assert_eq!(s.untested_files, 4, "{s:?}");
+
+    // The same at other thread counts.
+    let before = dump_string(&store).unwrap();
+    for threads in [1, 4] {
+        measure::measure(&mut store, threads).unwrap();
+        assert_eq!(dump_string(&store).unwrap(), before, "threads {threads}");
+    }
+}
+
+/// Issue #479 on the test repositories (`ATLAS_TEST_REPOS`, names in
+/// `ATLAS_INLINE_REPOS`, default ripgrep and tokio): parsed non-test Rust
+/// files that a test reaches and that none does, without inline origins (as
+/// before #479) and with them, and the time to read the inline origins.
+#[test]
+#[ignore = "measurement; run with --ignored --nocapture"]
+fn tested_files_on_test_repositories() {
+    let Ok(base) = std::env::var("ATLAS_TEST_REPOS") else {
+        panic!("set ATLAS_TEST_REPOS");
+    };
+    let names = std::env::var("ATLAS_INLINE_REPOS").unwrap_or_else(|_| "ripgrep,tokio".into());
+    for name in names.split(',') {
+        let root = Path::new(&base).join(name);
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = Store::create(&tmp.path().join("index.db")).unwrap();
+        index(&root, &mut store, 0);
+        let g = Graph::load(&store, Load::Structure).unwrap();
+        let comps = atlas_graph::query::scc::components(
+            &g,
+            &atlas_graph::query::EdgeFilter::dependencies(),
+        );
+        let pool = rayon::ThreadPoolBuilder::new().build().unwrap();
+        let t = std::time::Instant::now();
+        let inline = atlas_index::tests_edges::inline_tests(&store).unwrap();
+        let read_ms = t.elapsed().as_secs_f64() * 1e3;
+        let count = |tm: &atlas_index::tests_edges::TestsMeasure| {
+            let (mut tested, mut untested) = (0, 0);
+            for n in 0..g.structure_len() as u32 {
+                let f = g.flags(n);
+                if !g.is_live(n)
+                    || g.kind(n) != NodeKind::File
+                    || g.lang(n) != atlas_core::Lang::Rust
+                    || f.contains(atlas_core::NodeFlags::NOT_PARSED)
+                    || f.contains(atlas_core::NodeFlags::TEST)
+                {
+                    continue;
+                }
+                if tm.reaching[n as usize] > 0 {
+                    tested += 1;
+                } else {
+                    untested += 1;
+                }
+            }
+            (tested, untested, tm.edges.len())
+        };
+        let plain = atlas_index::tests_edges::tests_measure(&g, &comps, &Default::default(), &pool);
+        let before = count(&plain);
+        let tm = atlas_index::tests_edges::tests_measure(&g, &comps, &inline, &pool);
+        let after = count(&tm);
+        let changed = (0..g.structure_len())
+            .filter(|&i| plain.reaching[i] != tm.reaching[i])
+            .count();
+        println!(
+            "{name}: {} test files, {} inline origins ({} edges from test symbols, read in \
+             {read_ms:.1} ms); parsed non-test Rust files tested/untested, Tests edges: without \
+             inline origins {}/{}, {}; with them {}/{}, {}; {changed} files' counts changed",
+            tm.test_files,
+            tm.inline_files,
+            inline.edges.len(),
+            before.0,
+            before.1,
+            before.2,
+            after.0,
+            after.1,
+            after.2
+        );
+    }
 }
