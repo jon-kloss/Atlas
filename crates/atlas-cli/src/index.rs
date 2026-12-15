@@ -195,6 +195,7 @@ pub fn run(args: &IndexArgs) -> ExitCode {
     // Decision 0041: the parse cache does not count toward the index
     // budget and is reported apart (story #385).
     let parse_cache_bytes = session.current().map(parse_cache_bytes);
+    let symbols_not_stored = session.current().map(symbols_not_stored);
     drop(session);
 
     let report = Report {
@@ -204,6 +205,7 @@ pub fn run(args: &IndexArgs) -> ExitCode {
         index: &index,
         index_bytes: index_bytes(&index),
         parse_cache_bytes,
+        symbols_not_stored,
         rebuilt: reason.is_some(),
         rebuild_reason: reason.as_deref(),
         git_history: git_history.as_ref(),
@@ -332,8 +334,19 @@ fn golden(args: &IndexArgs, store: &Store, root: &Path) -> ExitCode {
     ExitCode::from(GOLDEN_MISMATCH)
 }
 
+/// Symbols the parser found that the store has no row for: past 65,535
+/// symbols with one name and kind in one file, ids collide and the extra
+/// rows are lost (`atlas_core::identity::symbol_ordinals`).
+pub(crate) fn symbols_not_stored(store: &Store) -> u64 {
+    let found: f64 = store
+        .metrics(atlas_core::MetricKey::SymbolCount)
+        .map_or(0.0, |v| v.iter().map(|(_, c)| *c).sum());
+    let stored = store.counts().map_or(0, |c| c.symbols);
+    (found as u64).saturating_sub(stored)
+}
+
 /// Bytes of the parse cache's pages, from SQLite's `dbstat`.
-fn parse_cache_bytes(store: &Store) -> u64 {
+pub(crate) fn parse_cache_bytes(store: &Store) -> u64 {
     store
         .raw_connection()
         .query_row(

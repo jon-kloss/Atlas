@@ -521,6 +521,15 @@ fn unused(idx: &Index, symbols: bool, possible: bool) -> Result<Value, Fail> {
         "unused_symbols": unused_count,
         "possibly_unused_symbols": possible_count,
     });
+    // Symbols the index could not store (id collision) are not counted above.
+    let not_stored = crate::index::symbols_not_stored(&idx.store);
+    if not_stored > 0 {
+        out["symbols_not_stored"] = json!(not_stored);
+        out["capped"] = json!(true);
+        out["capped_note"] = json!(format!(
+            "{not_stored} symbols were found but not stored (more than 65,535 with one name and kind in one file share an id), so the symbol counts are lower bounds"
+        ));
+    }
     // Without `--symbols` the list is left out rather than empty, so it
     // cannot be read as "no unused symbols" (#481).
     if symbols {

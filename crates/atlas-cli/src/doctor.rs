@@ -236,11 +236,42 @@ fn index(path: &Path, cache: Option<&Path>) -> Section {
                 Ok(v) => {
                     let source: u64 = v.iter().map(|(_, b)| *b as u64).sum();
                     j["source_bytes"] = json!(source);
+                    let cache = crate::index::parse_cache_bytes(store).min(size);
+                    let without = size - cache;
+                    j["parse_cache_bytes"] = json!(cache);
+                    j["index_bytes_without_parse_cache"] = json!(without);
+                    lines.push(format!(
+                        "index size: {} without the parse cache, parse cache {} (decision 0041: the cache does not count)",
+                        bytes_text(without),
+                        bytes_text(cache)
+                    ));
                     if source > 0 {
-                        let share = size as f64 / source as f64 * 100.0;
-                        j["index_share_of_source_percent"] = json!((share * 10.0).round() / 10.0);
+                        let share = without as f64 / source as f64 * 100.0;
+                        let all = size as f64 / source as f64 * 100.0;
+                        j["index_share_of_source_percent"] = json!((all * 10.0).round() / 10.0);
+                        j["index_share_without_parse_cache_percent"] =
+                            json!((share * 10.0).round() / 10.0);
+                        let budget = if source >= BUDGET_FROM_SOURCE {
+                            format!(
+                                "SDD 19 budget: 15% from {} of source",
+                                bytes_text(BUDGET_FROM_SOURCE)
+                            )
+                        } else {
+                            format!(
+                                "under {} of source the budget is {} of index",
+                                bytes_text(BUDGET_FROM_SOURCE),
+                                bytes_text(BUDGET_SMALL_CEILING)
+                            )
+                        };
+                        let ok = if source >= BUDGET_FROM_SOURCE {
+                            share <= 15.0
+                        } else {
+                            without <= BUDGET_SMALL_CEILING
+                        };
+                        j["within_budget"] = json!(ok);
                         lines.push(format!(
-                            "source bytes: {source}; index is {share:.1}% of the source (SDD 19 budget: 15%)"
+                            "source bytes: {source}; index without the parse cache is {share:.1}% of the source ({budget}; {}); with it {all:.1}%",
+                            if ok { "within" } else { "over" }
                         ));
                     }
                 }
@@ -251,8 +282,30 @@ fn index(path: &Path, cache: Option<&Path>) -> Section {
             }
             match store.parse_problems() {
                 Ok(p) => {
+                    // Not the same as `atlas index`'s "with syntax errors":
+                    // a problem is any file not parsed cleanly (SDD 17.3).
+                    let mut by: std::collections::BTreeMap<&'static str, u64> = Default::default();
+                    for row in &p {
+                        *by.entry(problem_label(row.problem)).or_default() += 1;
+                    }
                     j["parse_problems"] = json!(p.len());
-                    lines.push(format!("files with parse problems: {}", p.len()));
+                    j["parse_problems_by_kind"] = json!(by);
+                    j["files_with_syntax_errors"] =
+                        json!(by.get("syntax errors").copied().unwrap_or(0));
+                    let detail = by
+                        .iter()
+                        .map(|(k, n)| format!("{k} {n}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    lines.push(format!(
+                        "files with parse problems (any kind, not only syntax errors): {}{}",
+                        p.len(),
+                        if detail.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" ({detail})")
+                        }
+                    ));
                 }
                 Err(e) => lines.push(format!(
                     "parse problems: not available: {}",
@@ -262,6 +315,23 @@ fn index(path: &Path, cache: Option<&Path>) -> Section {
         }
     }
     Section { json: j, lines }
+}
+
+/// SDD 19 and decision 0041: the 15% applies from 100 MB of source; below
+/// that the index has a 100 MB ceiling.
+const BUDGET_FROM_SOURCE: u64 = 100_000_000;
+const BUDGET_SMALL_CEILING: u64 = 100_000_000;
+
+fn problem_label(k: atlas_core::ProblemKind) -> &'static str {
+    use atlas_core::ProblemKind::*;
+    match k {
+        SyntaxErrors => "syntax errors",
+        TimedOut => "timed out",
+        TooDeep => "too deep",
+        Unreadable => "unreadable",
+        TooLarge => "too large",
+        NoGrammar => "no grammar",
+    }
 }
 
 // ---- 3. Grammars --------------------------------------------------------

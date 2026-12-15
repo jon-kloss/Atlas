@@ -176,6 +176,8 @@ pub struct Report<'a> {
     /// Pages of the parse cache inside the index (decision 0041: reported
     /// apart, not counted toward the budget); `None` when not read.
     pub parse_cache_bytes: Option<u64>,
+    /// Symbols found but not stored (id collision past 65,535 repeats).
+    pub symbols_not_stored: Option<u64>,
     pub rebuilt: bool,
     pub rebuild_reason: Option<&'a str>,
     /// Set when `--history` ran.
@@ -206,6 +208,7 @@ pub fn to_json(r: &Report) -> Value {
         "index_bytes_without_parse_cache": r
             .parse_cache_bytes
             .map(|c| r.index_bytes.saturating_sub(c)),
+        "symbols_not_stored": r.symbols_not_stored,
         "rebuilt": r.rebuilt,
         "rebuild_reason": r.rebuild_reason,
         "files": s.files,
@@ -217,6 +220,7 @@ pub fn to_json(r: &Report) -> Value {
         "cache_misses": s.cache_misses,
         "files_not_parsed": s.files_not_parsed,
         "files_with_errors": s.files_with_errors,
+        "problem_files": s.problem_files,
         "read_errors": s.read_errors,
         "walk_errors": s.walk_errors,
         "config_problems": s.config_problems,
@@ -352,6 +356,15 @@ pub fn to_text(r: &Report) -> String {
     o += &format!(
         "parsed:      {} (not parsed {}, with syntax errors {}, unreadable {})\n",
         s.files_parsed, s.files_not_parsed, s.files_with_errors, s.read_errors
+    );
+    if let Some(n) = r.symbols_not_stored.filter(|&n| n > 0) {
+        o += &format!(
+            "symbols:     {n} found but not stored: more than 65,535 with one name and kind in one file share an id, so the stored counts are capped\n"
+        );
+    }
+    o += &format!(
+        "problems:    {} files with a parse problem of any kind (syntax errors {}, the rest not parsed cleanly)\n",
+        s.problem_files, s.files_with_errors
     );
     o += &format!(
         "parse cache: {} hits, {} parsed again\n",
