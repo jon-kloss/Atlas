@@ -106,3 +106,22 @@ test("docked: Return to the tour stays reachable over the selected file", async 
   await back.click();
   await expect(card).toContainText("Stop 4 of 6");
 });
+
+for (const [w, h] of [[1280, 800], [1024, 700], [1920, 1080]] as const) {
+  test(`the legend keeps its last line in view while a tour stop is lit, ${w}x${h}`, async ({ page, open }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await open("briefing");
+    await page.getByRole("button", { name: /Show me around/ }).click();
+    await page.getByTestId("tour-card").getByRole("button", { name: "Next" }).click();
+    await expect(legend(page).getByTestId("legend-highlight")).toContainText("Tour: The front door.");
+    const shapes = legend(page).locator("details.shape-key > summary");
+    const card = await legend(page).boundingBox();
+    const last = await shapes.boundingBox();
+    expect(card).not.toBeNull();
+    expect(last).not.toBeNull();
+    // The disclosure sits inside the card, whole, with the card inside the window.
+    expect(last!.y + last!.height).toBeLessThanOrEqual(card!.y + card!.height + 0.5);
+    expect(card!.y + card!.height).toBeLessThanOrEqual(h);
+    expect(last!.y + last!.height).toBeLessThanOrEqual(h);
+  });
+}
