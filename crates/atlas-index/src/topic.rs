@@ -32,7 +32,7 @@ use atlas_graph::{NodeRow, Store};
 use atlas_parse::{FileParse, Queries, ThreadCtx, extract_file};
 use rayon::prelude::*;
 
-use crate::text::{doc_start, own_lines, read_regular};
+use crate::text::{FileRows, read_regular};
 
 /// Where a project keeps its topics, under the root.
 pub const PROJECT_FILE: &str = ".atlas/topics.toml";
@@ -519,9 +519,6 @@ fn word_line(bytes: &[u8], ranges: &[(u32, u32)], word: &str, place: Place) -> O
     first
 }
 
-/// A symbol's lines (from its doc comment) and id.
-type Span = (u32, u32, NodeId);
-
 /// Fill the line of each shown reason that has one: a symbol's first line
 /// for a name, and for identifier, comment and string words the first line
 /// of the reason's own lines holding the word ([`word_line`]). One read
@@ -535,7 +532,7 @@ fn fill_lines(store: &Store, root: &Path, result: &mut TopicResult) -> Result<()
                     Evidence::Ident(_) | Evidence::Comment(_) | Evidence::Text(_)
                 )
         });
-        let mut file: Option<(Vec<u8>, Vec<Span>)> = None;
+        let mut file: Option<(Vec<u8>, FileRows)> = None;
         for r in &mut m.reasons {
             if r.line.is_some() {
                 continue;
@@ -555,20 +552,14 @@ fn fill_lines(store: &Store, root: &Path, result: &mut TopicResult) -> Result<()
                             break;
                         };
                         let bytes = read_regular(&frow.path.to_os(root));
-                        let text = String::from_utf8_lossy(&bytes).into_owned();
-                        let lines: Vec<&str> = text.split('\n').collect();
-                        let spans = store
-                            .symbols_of(m.file)?
-                            .into_iter()
-                            .map(|s| (doc_start(&lines, s.start_line), s.end_line, s.id))
-                            .collect();
-                        file = Some((bytes, spans));
+                        let rows = FileRows::new(store, &frow, &bytes)?;
+                        file = Some((bytes, rows));
                     }
-                    let Some((bytes, spans)) = &file else { break };
+                    let Some((bytes, rows)) = &file else { break };
                     let Some(node) = store.node(r.node)? else {
                         continue;
                     };
-                    let own = own_lines(&node, spans);
+                    let own = rows.own_lines(node.id);
                     // A comment just above a nested symbol may belong to
                     // the outer row: then look in the node's whole range.
                     r.line = word_line(bytes, &own, w, place).or_else(|| {
