@@ -13,6 +13,7 @@ export function RepoOverview() {
   const repo = useRepo();
   const changed = useChangedFiles();
   const ready = index.phase === "ready" || index.phase === "updating";
+  const errored = index.phase === "error";
   const name = repo?.name ?? null;
   const [data, setData] = useState<{ name: string; shape: RepoData } | null>(null);
   const latest = useRef(createLatest());
@@ -22,7 +23,7 @@ export function RepoOverview() {
   useEffect(() => {
     const ticket = latest.current.begin();
     // After an index error the last good overview stays (#487).
-    if (name == null || (!ready && index.phase !== "error")) {
+    if (name == null || (!ready && !errored)) {
       setData(null);
       return;
     }
@@ -35,7 +36,7 @@ export function RepoOverview() {
       .catch((e: unknown) => {
         if (latest.current.current(ticket)) console.error("atlas: could not load the repository shape", e);
       });
-  }, [ready, index.phase, name, changed.generation]);
+  }, [ready, errored, name, changed.generation]);
 
   if (data == null || data.name !== name) {
     // The SDD is silent on an empty inspector, so one line says why (#487).

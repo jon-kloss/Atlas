@@ -24,6 +24,8 @@ for (const theme of ["night", "blueprint"] as const) {
     const bg = await button.evaluate((el) => getComputedStyle(el).backgroundColor);
     expect(bg).not.toBe("rgb(239, 239, 239)");
     expect(bg).not.toBe("rgb(255, 255, 255)");
+    const border = await button.evaluate((el) => getComputedStyle(el).borderTopWidth);
+    expect(border).toBe("1px");
     await shot(`inspector-open-in-editor-${theme}`);
   });
 }
