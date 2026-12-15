@@ -17,6 +17,8 @@ pub enum SessionCommand {
     Select(NodeId),
     ClearSelection,
     SetLens(LensId),
+    /// The values of the Custom lens, read from a file (#561); shows the lens.
+    LoadCustomLens(std::sync::Arc<atlas_scene::CustomValues>),
     SetMode(MapMode),
     SetTheme(Theme),
     SetMapInsets(MapInsets),
@@ -57,6 +59,8 @@ pub enum SessionCommand {
     ConfirmClose {
         discard: bool,
     },
+    /// The focus lights and draws Possible connections too, or not (#536).
+    SetFocusPossible(bool),
 }
 
 /// A command and where its answer goes.

@@ -396,3 +396,32 @@ test("closing from the docked rail's button ends the preview", async () => {
   expect(previews().at(-1)).toEqual({ node: null, restore: false });
   expect(atlasStore.getState().mirror?.hover ?? null).toBeNull();
 });
+
+test("a typed path loads a custom lens file; a bad file keeps the box open with its message (#561)", async () => {
+  await open();
+  fireEvent.focus(field());
+  await type("/data/bad-lens.csv");
+  const row = screen.getByRole("option", { name: /Load custom lens file: \/data\/bad-lens\.csv/ });
+  fireEvent.click(row);
+  await settle();
+  expect(screen.getByRole("alert").textContent).toMatch(/line 3: the value "x" is not a number/);
+  expect(atlasStore.getState().local.searchOpen).toBe(true);
+  expect(atlasStore.getState().mirror?.lens).not.toBe("custom");
+  // Typing again clears the message; a good file shows the lens and closes.
+  await type("/data/lens.csv");
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(screen.getByRole("option", { name: /Load custom lens file: \/data\/lens\.csv/ }));
+  await settle();
+  expect(atlasStore.getState().mirror?.lens).toBe("custom");
+  expect(atlasStore.getState().local.searchOpen).toBe(false);
+});
+
+test("the custom lens command without a path says what to type (#561)", async () => {
+  await open();
+  fireEvent.focus(field());
+  await type("custom lens");
+  fireEvent.click(screen.getByRole("option", { name: /Load a custom lens/ }));
+  await settle();
+  expect(screen.getByRole("alert").textContent).toMatch(/full path/);
+  expect(atlasStore.getState().local.searchOpen).toBe(true);
+});

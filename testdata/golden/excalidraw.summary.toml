@@ -5,7 +5,7 @@ name = "excalidraw"
 commit = "a2ec2889babf7d2295469c6d90ebe77fae57df84"
 atlas_version = "0.0.0"
 dump_format = "atlas-graph-dump 2"
-extract_format = 14
+extract_format = 15
 digest = "blake3:69c92d5a0755949da742f417b92da78bda0a04d1e24d5d7aa503ea9cf6f348da"
 dump_lines = 50492
 dump_bytes = 3871856
@@ -53,9 +53,9 @@ NoGrammar = 88
 SyntaxErrors = 1
 
 [extractor_fingerprints]
-C = "42c64b3933976979"
-Rust = "abcef146c08dddc5"
-Python = "95ff6db7c4bf0cb4"
-TypeScript = "110aba2ce56b3208"
-Tsx = "110aba2ce56b3208"
-JavaScript = "0fe4eeea85478fa4"
+C = "b1207dbcd550eeaf"
+Rust = "4346cfa9de750bde"
+Python = "d4c83d14a652bef5"
+TypeScript = "0fabf503b3a18dd2"
+Tsx = "0fabf503b3a18dd2"
+JavaScript = "25350a48fb85e107"

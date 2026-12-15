@@ -8,6 +8,7 @@
 
 import type {
   ApiError,
+  CustomLensLoaded,
   Envelope,
   ExportFormat,
   ExportOutcome,
@@ -16,6 +17,7 @@ import type {
   TextAnswer,
   TopicAnswer,
   FileMeta,
+  HistoryInfo,
   LensId,
   LensInfo,
   MapInsets,
@@ -66,6 +68,8 @@ export interface ApiBackend extends LinksApi, BriefingApi, IntrosApi {
   clearSelection(): Promise<void>;
   previewNode(node: NodeId | null, restore: boolean): Promise<void>;
   setLens(lens: LensId): Promise<void>;
+  /** Loads a CSV or JSON lens file as the Custom lens and shows it (#561). */
+  loadCustomLens(path: string): Promise<CustomLensLoaded>;
   /** The lenses with what colour and height mean and the real scale (#135). */
   listLenses(): Promise<LensInfo[]>;
   setMode(mode: MapMode): Promise<void>;
@@ -123,6 +127,8 @@ export interface ApiBackend extends LinksApi, BriefingApi, IntrosApi {
   setHighlight(label: string, nodes: NodeId[], tiers?: number[] | null): Promise<void>;
   /** Lights nothing any more. */
   clearHighlight(): Promise<void>;
+  /** Whether the focus (#536) lights and draws Possible connections too; arrives as `focusLinksChanged`. */
+  setFocusPossible(include: boolean): Promise<void>;
   /** The lit buildings for the minimap, in its coordinates; `notFound` while nothing is lit. */
   getHighlightMarks(): Promise<RectsFrame>;
   // File commands (#142), for the code panel. Files are named by node id,
@@ -132,6 +138,8 @@ export interface ApiBackend extends LinksApi, BriefingApi, IntrosApi {
    * `notFound` for any other node.
    */
   getOverview(node: NodeId): Promise<Overview>;
+  /** The History tab's data (#503); `notFound` for a node with no history to show. */
+  getHistory(node: NodeId): Promise<HistoryInfo>;
   /**
    * Opens a file or symbol in the editor (#146); `line` and `column` are the
    * code panel's cursor, 1-based. Rejects with `ApiFailure`: `notFound`,

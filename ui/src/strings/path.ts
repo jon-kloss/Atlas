@@ -43,8 +43,6 @@ export const pathTool = {
   none: (a: string, b: string): string =>
     `No path from ${a} to ${b}, and none from ${b} to ${a}. Both directions were tried.`,
   noneHint: "Static analysis can miss connections, so this does not prove the two are independent.",
-  /** The other direction offered when nothing was found. */
-  tryOther: (a: string, b: string): string => `Ask from ${b} to ${a}`,
   count: (n: number): string => (n === 1 ? "1 shortest path" : `${n} shortest paths`),
   /** Rust finds at most this many; more may exist. */
   cap: (n: number): string => `Showing the first ${n}; there may be more of the same length.`,
