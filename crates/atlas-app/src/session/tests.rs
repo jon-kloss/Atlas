@@ -797,6 +797,29 @@ fn a_new_city_reaches_the_minimap_slot_before_layout_changed() {
     assert_eq!(h.minimap.get().unwrap().generation, 2);
 }
 
+/// #443: the generation moves only when history data changed; counts and
+/// phase alone keep it.
+#[test]
+fn history_changed_moves_the_generation_with_data_only() {
+    use atlas_api::HistoryPhase as P;
+    let (mut s, _h, _hub) = session();
+    let mut u = crate::repo::HistoryUpdate::reading();
+    assert!(s.history_changed(&u));
+    assert_eq!(s.state().snapshot().history.generation, 0);
+    assert_eq!(s.state().snapshot().history.phase, P::Reading);
+    u.phase = P::Blaming;
+    u.blame_total = 7;
+    u.data_changed = true;
+    assert!(s.history_changed(&u));
+    let h = s.state().snapshot().history.clone();
+    assert_eq!((h.generation, h.blame_total), (1, 7));
+    u.data_changed = false;
+    u.blame_done = 3;
+    assert!(s.history_changed(&u));
+    assert_eq!(s.state().snapshot().history.generation, 1);
+    assert!(!s.history_changed(&u), "no change, no event");
+}
+
 /// #422: `linksChanged` moves the generation only when files changed; a
 /// phase or measures change keeps the last files.
 #[test]

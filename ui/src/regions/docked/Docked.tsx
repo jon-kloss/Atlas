@@ -4,7 +4,8 @@
 // - `top`: the identity bar, the hover readout (nothing can float over the
 //   map here) and, while the inspector is collapsed, the button that brings
 //   it back;
-// - `rail`: the tool rail and the open tool's panel;
+// - `rail`: the tool rail and the open tool's panel, and the search box,
+//   which opens in the panel's place (#466);
 // - `inspector`: the inspector, with the minimap and legend and the status
 //   area stacked at its bottom, the code panel's close guard, the first
 //   launch screen and the one-time notice.
@@ -19,7 +20,8 @@ import { CodeGuard } from "../../code/CodeGuard";
 import { OpenInEditorKey } from "../../editor/OpenInEditorKey";
 import { Inspector } from "../../inspector/Inspector";
 import { type ShellConfig, reasonText } from "../../shell";
-import { useCloseRequest, useDockedSizes, useOpenTool } from "../../state/selectors";
+import { useCloseRequest, useDockedSizes, useOpenTool, useRepo, useSearchOpen } from "../../state/selectors";
+import { SearchBox, SearchButton, SearchKey } from "../../search/SearchBox";
 import { docked as text } from "../../strings";
 import { FirstLaunch } from "../first/FirstLaunch";
 import { HoverLine } from "../HoverCard";
@@ -99,12 +101,18 @@ function DockedTop() {
 
 function DockedRail() {
   const open = useOpenTool();
-  // An open tool's panel needs a wider left column.
-  const toolOpen = open != null;
+  // The top bar is too low for a result list: here the search box opens in
+  // the rail column, as a tool's panel does (#466).
+  const hasRepo = useRepo() != null;
+  const searchOpen = useSearchOpen() && hasRepo;
+  // An open tool's panel, or the search box, needs a wider left column.
+  const toolOpen = open != null || searchOpen;
   useEffect(() => send({ left: leftWidth(toolOpen) }), [toolOpen]);
   return (
     <main className="docked docked-rail">
-      <ToolRail panel={toolOpen ? <OpenToolPanel /> : undefined}>
+      {hasRepo && <SearchKey />}
+      <ToolRail panel={searchOpen ? <SearchBox docked /> : toolOpen ? <OpenToolPanel /> : undefined}>
+        {hasRepo && <SearchButton />}
         <RailButtons />
       </ToolRail>
     </main>

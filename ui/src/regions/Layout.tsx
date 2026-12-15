@@ -7,11 +7,13 @@
 // live in a container that takes no pointer events itself, so input between
 // panels reaches the surface and, through it, the map (SDD 18.8).
 
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../api/client";
 import { InputSurface } from "../input/InputSurface";
 import { setLayout } from "../state/store";
-import { useLayoutState, useOpenTool } from "../state/selectors";
+import { useLayoutState, useOpenTool, useRepo, useSearchOpen } from "../state/selectors";
+import { SearchBox, SearchKey } from "../search/SearchBox";
+import { searchPlace } from "../search/model";
 import { FirstLaunch } from "./first/FirstLaunch";
 import { Inspector } from "../inspector/Inspector";
 import { HoverCard } from "./HoverCard";
@@ -19,7 +21,7 @@ import { Legend } from "./legend/Legend";
 import { OpenToolPanel, RailButtons } from "./rail/ToolRail";
 import { InspectorFrame } from "./InspectorFrame";
 import { Minimap } from "./minimap/Minimap";
-import { IdentityBar, MapCorner, ToolRail } from "./Regions";
+import { IdentityBar, MapCorner, SearchRegion, ToolRail } from "./Regions";
 import { StatusRegion } from "./status/StatusArea";
 import {
   clampWidth,
@@ -67,10 +69,36 @@ export function useMapInsets(insets: Insets): void {
   }, [left, top, right, bottom]);
 }
 
+/** The gap between regions, CSS pixels (`--region-gap` in layout.css). */
+const REGION_GAP = 12;
+/** The collapsed inspector's toggle, CSS pixels (layout.css). */
+const COLLAPSED_INSPECTOR = 36;
+
+/** The identity bar's right edge, followed as its breadcrumb grows and shrinks. */
+function useIdentityRight(): number {
+  const [right, setRight] = useState(0);
+  useLayoutEffect(() => {
+    const el = document.querySelector('[data-region="identity"]');
+    if (!el) return;
+    const read = () => setRight(el.getBoundingClientRect().right);
+    read();
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(read);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+  return right;
+}
+
 export function Layout() {
   const windowWidth = useWindowWidth();
   const { inspectorWidth, inspectorCollapsed } = useLayoutState();
   const openTool = useOpenTool();
+  const searchOpen = useSearchOpen();
+  // Nothing to search before a repository is open: first launch shows the
+  // drop target alone (SDD 17.3).
+  const hasRepo = useRepo() != null;
+  const identityRight = useIdentityRight();
   const width = clampWidth(inspectorWidth, windowWidth);
   useMapInsets(mapInsets(windowWidth, inspectorWidth, inspectorCollapsed));
 
@@ -83,6 +111,20 @@ export function Layout() {
       <InputSurface />
       <div className="regions">
         <IdentityBar />
+        {hasRepo && (
+          <SearchRegion
+            open={searchOpen}
+            place={searchPlace(
+              windowWidth,
+              identityRight,
+              inspectorCollapsed ? COLLAPSED_INSPECTOR : width,
+              REGION_GAP,
+              searchOpen,
+            )}
+          >
+            <SearchBox />
+          </SearchRegion>
+        )}
         <ToolRail panel={openTool != null ? <OpenToolPanel /> : undefined}>
           <RailButtons />
         </ToolRail>
@@ -104,6 +146,7 @@ export function Layout() {
       </div>
       {/* What is under the pointer (#131); takes no pointer events. */}
       <HoverCard />
+      {hasRepo && <SearchKey />}
     </main>
   );
 }

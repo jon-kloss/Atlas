@@ -6,17 +6,18 @@
 
 import { useState, useSyncExternalStore } from "react";
 import { api } from "../../api/client.ts";
-import type { IndexError } from "../../api/client.ts";
+import type { History, IndexError } from "../../api/client.ts";
 import { editorNotice } from "../../editor/openInEditor.ts";
 import { statusStrings as t, editorStrings } from "../../strings.ts";
-import type { NoticeId } from "./status.ts";
+import { historyDate, type NoticeId } from "./status.ts";
 
 interface Props {
   ids: NoticeId[];
   error: IndexError | null;
+  history?: History;
 }
 
-export function Notices({ ids, error }: Props) {
+export function Notices({ ids, error, history }: Props) {
   const [dismissed, setDismissed] = useState<ReadonlySet<NoticeId>>(new Set());
   const shown = ids.filter((id) => id === "index-error" || !dismissed.has(id));
   const editorMessage = useSyncExternalStore(editorNotice.subscribe, editorNotice.get);
@@ -44,7 +45,7 @@ export function Notices({ ids, error }: Props) {
           <ErrorNotice key={id} error={error} />
         ) : (
           <div key={id} className="status-notice" data-panel data-notice={id} role="status">
-            <p>{id === "not-git" ? t.notGit : t.lowPower}</p>
+            <p>{noticeText(id, history)}</p>
             <button type="button" className="status-button" onClick={() => dismiss(id)}>
               {t.dismiss}
             </button>
@@ -53,6 +54,19 @@ export function Notices({ ids, error }: Props) {
       )}
     </div>
   );
+}
+
+function noticeText(id: NoticeId, history: History | undefined): string {
+  switch (id) {
+    case "not-git":
+      return t.notGit;
+    case "short-history":
+      return history?.oldestTime != null
+        ? t.shortHistory(historyDate(history.oldestTime))
+        : t.shortHistoryUnknown;
+    default:
+      return t.lowPower;
+  }
 }
 
 function ErrorNotice({ error }: { error: IndexError | null }) {

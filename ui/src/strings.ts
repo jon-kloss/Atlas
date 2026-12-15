@@ -38,6 +38,22 @@ export const statusStrings = {
     updating: "updating connections",
     measuring: "measuring connections",
   },
+  /** Ready, while the git history is read after the city is shown (#443). */
+  history: {
+    reading: (commits: string) => `reading history: ${commits} commits`,
+    readingStart: "reading history",
+    blame: (done: string, total: string) => `reading history: blame ${done} of ${total} files`,
+    blameStart: "reading history: blame",
+    failed: "history could not be read",
+  },
+  /**
+   * SDD 17.3 "Shallow clone": the history stops at `date`, so the lenses
+   * that use it (SDD 9) only cover what is there.
+   */
+  shortHistory: (date: string) =>
+    `History is short: it goes back to ${date}. Lenses that use git history cover only that.`,
+  shortHistoryUnknown:
+    "This repository needs more git history: lenses that use it cover only what is there.",
   updating: "Updating",
   indexError: "Index error",
   problemCount: (count: string, n: number) =>
@@ -427,4 +443,55 @@ export const tools = {
    */
   intro:
     "Blast radius lights everything that depends on the selection. Choose how many layers to follow; the brightest buildings depend on it directly.",
+};
+
+/** The search and command box, top centre (#466, SDD 10 and 17.1). */
+export const search = {
+  regionLabel: "Search",
+  placeholder: "Search, or type a command",
+  /** The shortcut hint on the closed box; the platform picks one. */
+  shortcutMac: "⌘K",
+  shortcutOther: "Ctrl K",
+  inputLabel: "Search files, symbols and commands",
+  listLabel: "Search results",
+  /** Level 2 (decision 0039): one line of example queries, until the first search. */
+  examples: "Try a file or symbol name, a path with /, or a command such as 2D, Fit or a lens.",
+  /** Level 3: what the landmarks answer about this repository. */
+  landmarksNote: "The files most of the code depends on: a good place to start.",
+  group: {
+    recent: "Recent searches",
+    landmarks: "Landmarks",
+    files: "Files",
+    symbols: "Symbols",
+    commands: "Commands",
+  },
+  /** The row that lists the rest of a group, e.g. "Show all: 14 more". */
+  showAll: (n: number): string => `Show all: ${n} more`,
+  /** Under a group the back end cut short. */
+  moreThanSent: "More matches than shown: type more of the name.",
+  searching: "Searching…",
+  noMatches: "Nothing matches.",
+  noRepository: "Open a repository to search it.",
+  notReady: "Search is ready when the index is.",
+  failed: "Search failed.",
+  /** `route:`, `table:`, `env:` and `@` (SDD 10): a later milestone. */
+  later: (prefix: string): string => `Searching with ${prefix} arrives with a later milestone.`,
+  /** `text:` until its results are shown (story 06). */
+  textLater: "Full-text results are not shown here yet.",
+  /** The status line read out as the list changes. */
+  count: (n: number): string => (n === 1 ? "1 result" : `${n} results`),
+  kindSymbol: "Symbol",
+  kindFile: "File",
+  recentRow: "Search again",
+  clearRecent: "Clear recent searches",
+  cmd: {
+    mode2d: "Switch to 2D",
+    mode3d: "Switch to 3D",
+    fitAll: "Fit everything",
+    themeNight: "Theme: Night",
+    themeBlueprint: "Theme: Blueprint",
+    lens: (name: string): string => `Lens: ${name}`,
+    openLenses: "Open the Lenses panel",
+  },
+  commandFailed: "The command did not run.",
 };

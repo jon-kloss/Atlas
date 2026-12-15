@@ -73,6 +73,8 @@ export type {
   LegendEntry,
   LensValue,
   LineEnding,
+  History,
+  HistoryPhase,
   Links,
   LinksPhase,
   LiveUpdates,
@@ -115,6 +117,14 @@ export interface Api extends LinksApi {
    */
   select(id: NodeId): Promise<void>;
   clearSelection(): Promise<void>;
+  /**
+   * The search box's preview (#466): `node` gets the hover highlight and,
+   * when off screen, the camera flies to it (not a place in the history);
+   * `null` ends the preview: with `restore` (Esc) the camera flies back to
+   * where it was before the preview moved it; without (Enter) it stays.
+   * Never changes the selection. The change arrives as `hoverChanged`.
+   */
+  previewNode(node: NodeId | null, restore: boolean): Promise<void>;
   setLens(lens: LensId): Promise<void>;
   /** The lenses, with what colour and height mean and the real scale (#135). */
   listLenses(): Promise<LensInfo[]>;
@@ -251,6 +261,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     },
     select: async (id) => (await backend).select(id),
     clearSelection: async () => (await backend).clearSelection(),
+    previewNode: async (node, restore) => (await backend).previewNode(node, restore),
     setLens: async (lens) => (await backend).setLens(lens),
     listLenses: async () => (await backend).listLenses(),
     setMode: async (mode) => (await backend).setMode(mode),
@@ -313,6 +324,7 @@ export const api: Api = createApi({
   subscribe: async (cb) => (await backend()).subscribe(cb),
   select: async (id) => (await backend()).select(id),
   clearSelection: async () => (await backend()).clearSelection(),
+  previewNode: async (node, restore) => (await backend()).previewNode(node, restore),
   setLens: async (lens) => (await backend()).setLens(lens),
   listLenses: async () => (await backend()).listLenses(),
   setMode: async (mode) => (await backend()).setMode(mode),
