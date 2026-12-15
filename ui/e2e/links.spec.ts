@@ -27,12 +27,6 @@ test("an Overview with more than 20 rows of a kind says so and offers Show all w
   const imports = inspector.getByTestId("edges-imports");
   await expect(imports.getByTestId("edge-row")).toHaveCount(20);
   await expect(imports).toContainText("Showing the first 20 of 22");
-  const tabs = await inspector.getByRole("tab").allTextContents();
-  const showAll = imports.getByTestId("edges-show-all");
-  if (tabs.includes("Connections")) {
-    await showAll.click();
-    await expect(inspector.getByRole("tab", { name: "Connections" })).toHaveAttribute("aria-selected", "true");
-  } else {
-    await expect(showAll).toHaveCount(0);
-  }
+  await imports.getByTestId("edges-show-all").click();
+  await expect(inspector.getByRole("tab", { name: "Connections" })).toHaveAttribute("aria-selected", "true");
 });
