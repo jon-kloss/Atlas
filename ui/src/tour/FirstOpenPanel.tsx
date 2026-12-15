@@ -136,7 +136,8 @@ function useTakeFocus(who: "offer" | "bar") {
   useEffect(() => {
     if (!want || searchOpen) return;
     const now = document.activeElement;
-    if (now != null && now !== document.body) {
+    // The map's own surface counts as nowhere: the search box leaves the focus there (#492).
+    if (now != null && now !== document.body && !now.classList.contains("input-surface")) {
       // The focus went somewhere on purpose: the request is dropped, never left pending.
       tourStore.setState({ wantFocus: null });
       return;

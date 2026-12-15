@@ -73,6 +73,8 @@ export function useMapInsets(insets: Insets): void {
 const REGION_GAP = 12;
 /** The collapsed inspector's toggle, CSS pixels (layout.css). */
 const COLLAPSED_INSPECTOR = 36;
+/** The open tool panel's right edge, CSS pixels: 2 gaps, the rail (72) and the panel (320) (layout.css). */
+const TOOL_PANEL_RIGHT = REGION_GAP * 2 + 72 + 320;
 
 /** The identity bar's right edge, followed as its breadcrumb grows and shrinks. */
 function useIdentityRight(): number {
@@ -124,7 +126,14 @@ export function Layout() {
   const corner = useCornerRect();
   const width = clampWidth(inspectorWidth, windowWidth);
   useMapInsets(mapInsets(windowWidth, inspectorWidth, inspectorCollapsed));
-  const place = searchPlace(windowWidth, identityRight, inspectorCollapsed ? COLLAPSED_INSPECTOR : width, REGION_GAP, searchOpen);
+  const place = searchPlace(
+    windowWidth,
+    identityRight,
+    inspectorCollapsed ? COLLAPSED_INSPECTOR : width,
+    REGION_GAP,
+    searchOpen,
+    openTool != null ? TOOL_PANEL_RIGHT : 0,
+  );
 
   return (
     <main

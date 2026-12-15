@@ -222,14 +222,15 @@ export function listBottom(
  * The closed box's width and the open box's, CSS pixels. The same, so the
  * field does not jump sideways when it opens.
  */
-export const BOX_WIDTH = { closed: 520, open: 520, min: 200 } as const;
+export const BOX_WIDTH = { closed: 520, open: 520, min: 140 } as const;
 
 /**
  * Where the overlay box goes (SDD 17.1, top centre): centred in the window
  * when it fits between the identity bar's right edge and the inspector's
  * left edge (each with `gap`), otherwise as near the centre as that span
- * allows, narrowed to it but never under `BOX_WIDTH.min`. `left` and
- * `width` in CSS pixels.
+ * allows, narrowed to it but never under `BOX_WIDTH.min`. An open tool
+ * panel (`panelRight`, its right edge, 0 when none) clears the left side too.
+ * `left` and `width` in CSS pixels.
  */
 export function searchPlace(
   windowWidth: number,
@@ -237,12 +238,16 @@ export function searchPlace(
   inspectorWidth: number,
   gap: number,
   open: boolean,
+  panelRight = 0,
 ): { left: number; width: number } {
-  const from = identityRight + gap;
   const to = windowWidth - inspectorWidth - gap;
+  let from = Math.max(identityRight, panelRight) + gap;
+  // Too narrow to clear the panel: overlay it rather than push the box under the inspector.
+  if (to - from < BOX_WIDTH.min) from = identityRight + gap;
   const wanted = open ? BOX_WIDTH.open : BOX_WIDTH.closed;
   const width = Math.max(BOX_WIDTH.min, Math.min(wanted, to - from));
   const centred = windowWidth / 2 - width / 2;
-  const left = Math.max(from, Math.min(centred, to - width));
+  // The right edge never runs under the inspector, even when that pulls the left edge back.
+  const left = Math.min(Math.max(from, Math.min(centred, to - width)), to - width);
   return { left: Math.round(left), width: Math.round(width) };
 }

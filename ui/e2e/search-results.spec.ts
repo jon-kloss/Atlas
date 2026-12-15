@@ -73,8 +73,8 @@ test("Enter on a text hit opens the Code tab at the hit's first line", async ({ 
   const code = page.getByTestId("code-tab");
   await expect(code).toContainText("src/main.rs");
   await expect(code.locator(".cm-lineNumbers .cm-gutterElement", { hasText: /^10$/ })).toBeVisible();
-  // The field keeps the query, collapsed.
-  await expect(field(page)).toHaveValue("text:main");
+  // Enter on a result leaves the placeholder (#492).
+  await expect(field(page)).toHaveValue("");
   await shot("results-text-hit-code");
 });
 

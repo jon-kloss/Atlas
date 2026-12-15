@@ -517,6 +517,9 @@ export const scenarios: Record<string, Scenario> = {
     },
     script: [],
     nodes: SMALL_NODES,
+    // A first open that fails builds no city (crates/atlas-app/src/repo/tests.rs,
+    // a_first_open_that_fails_reports_an_error): the minimap is empty (#520).
+    units: 0,
   },
   nogit: {
     snapshot: {
@@ -679,5 +682,20 @@ export const scenarios: Record<string, Scenario> = {
     nodes: SEARCH_NODES,
     units: 8,
     search: { generatedSymbols: true, topicPauseMs: 500, textIndex: false },
+  },
+  // Connections measured and current (#492): the empty search box lists
+  // Landmarks.
+  linksMeasured: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      location: { level: "files" },
+      repo: repo("small"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
+      links: { phase: "ready", measuresCurrent: true, generation: 3, nodes: [], more: false },
+    },
+    script: [],
+    nodes: SMALL_NODES,
+    lensUnits: SMALL_UNITS,
   },
 };
