@@ -136,3 +136,19 @@ html.layout-docked {
   max-height: calc(100% - 2 * var(--space-4));
   z-index: 2;
 }
+
+/* Notices and the problem list sit in the column's flow, between the minimap
+   and the status line, so they cover neither the inspector header nor its
+   collapse button (#495). */
+.docked-inspector .status-stack {
+  position: static;
+  flex: 0 0 auto;
+  width: auto;
+  max-height: 40%;
+  overflow: auto;
+  margin: var(--space-4);
+}
+
+.docked-inspector .status-stack:empty {
+  display: none;
+}
