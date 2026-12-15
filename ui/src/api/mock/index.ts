@@ -37,6 +37,7 @@ import { mockOverview, mockSymbols } from "./overview.ts";
 import { createMockFiles, type MockFiles } from "./files.ts";
 import { mockRects } from "./minimap.ts";
 import { createMockLinks } from "./links.ts";
+import { alignClassCounts, countsFromTools } from "./lensCounts.ts";
 import { mockLight, mockMarks } from "./highlight.ts";
 import { createMockBriefing } from "./briefing.ts";
 import { createMockIntros } from "./intros.ts";
@@ -175,8 +176,10 @@ export function createMockBackend(
     (event) => publish(event),
   );
 
+  const links = createMockLinks(() => scenario.nodes, () => current().repo != null, () => scenario.manyImports === true);
+
   return {
-    ...createMockLinks(() => scenario.nodes, () => current().repo != null, () => scenario.manyImports === true),
+    ...links,
     ...createMockIntros(),
     ...createMockBriefing(() => scenario.briefing, scenario.firstOpen, () => current().repo != null),
     async getMinimap() {
@@ -368,7 +371,17 @@ export function createMockBackend(
     async listLenses() {
       // Values only while a ready index is open, as in Rust.
       const ready = current().repo != null && current().index.phase === "ready";
-      return structuredClone(mockLenses(ready ? (scenario.lensUnits ?? SMALL_UNITS) : null));
+      const lenses = structuredClone(mockLenses(ready ? (scenario.lensUnits ?? SMALL_UNITS) : null));
+      if (ready && scenario.manyImports === true) {
+        // links-many: the class counts come from the tools' answers and the
+        // file count the status shows (#587). The other scenarios keep their
+        // made-up counts (#542 and #564 own those).
+        const files = current().index.done;
+        if (files > 0) {
+          alignClassCounts(lenses, countsFromTools(files, await links.listCycles(false, false), await links.listUnused(true)));
+        }
+      }
+      return lenses;
     },
     async setMode(mode) {
       await change("mode", mode, { type: "modeChanged", mode });
