@@ -81,7 +81,9 @@ fn binary_and_long_line_files_stop_at_the_limit_in_extract_file() {
         assert!(f.outcome.parsed, "{name}: {:?}", f.outcome);
         if f.outcome.timed_out {
             assert_eq!(f.problem, Some(ParseProblem::TimedOut), "{name}");
-            assert!(f.symbols.is_empty(), "{name}");
+            // Symbols survive a limit reached after they were built; the
+            // references and words never do.
+            assert!(f.text.rows.is_empty(), "{name}");
             assert!(
                 f.refs.refs.is_empty() && f.refs.imports.is_empty(),
                 "{name}"
