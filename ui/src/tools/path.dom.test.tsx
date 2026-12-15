@@ -11,6 +11,7 @@ import { ApiFailure } from "../api/backend";
 import { scenarios } from "../api/mock/fixture";
 import { atlasStore, connect, setLocal } from "../state/store";
 import { DEFAULT_CONFIG } from "../shell";
+import { noteLit } from "../state/litSet";
 
 const [main, lib, bold] = scenarios.small.nodes;
 
@@ -213,3 +214,34 @@ test("links-many: several paths, switching them moves the lit set and the legend
   expect(ids[0]).toBe(main.id);
   expect(ids[2]).toBe(target.id);
 });
+
+const closers: [string, (panel: HTMLElement) => void][] = [
+  ["the Tools rail button", () => fireEvent.click(screen.getByRole("button", { name: "Tools" }))],
+  ["Esc", (panel) => {
+    const radio = within(panel).getByRole("radio", { name: "Path between" });
+    radio.focus();
+    fireEvent.keyDown(radio, { key: "Escape" });
+  }],
+  ["switching tool", (panel) => fireEvent.click(within(panel).getByRole("radio", { name: "Blast radius" }))],
+  ["the Lenses button", () => fireEvent.click(screen.getByRole("button", { name: "Lenses" }))],
+];
+
+for (const [name, close] of closers) {
+  test(`path lit, then search keeps a set: ${name} leaves the kept set (#580)`, async () => {
+    const clear = vi.spyOn(api, "clearHighlight");
+    const panel = openPath();
+    await pick(panel, "From", lib.id);
+    await pick(panel, "To", main.id);
+    await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Path: lib.rs to main.rs, path 1"));
+    // The selection moved to the node the search kept; no tool should clear what is not its own.
+    noteLit("Search: kept");
+    await act(() => api.setHighlight("Search: kept", [lib.id], [0]));
+    await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: kept"));
+    // Blast radius lights its own set for a selection, which is right; nothing is selected here.
+    await select(null);
+    close(panel);
+    await act(async () => {});
+    expect(clear).not.toHaveBeenCalled();
+    expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: kept");
+  });
+}
