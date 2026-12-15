@@ -90,13 +90,17 @@ pub async fn get_blast_radius<R: Runtime>(
 
 /// The shortest dependency paths from `from` to `to` (at most `maxPaths`,
 /// default 20), or from `to` to `from` when there is none that way; the
-/// summary's `direction` says which. Symbols stand for their files.
+/// summary's `direction` says which. Symbols stand for their files. Each
+/// step row carries the confidence of the edge from the step before, and a
+/// path's first row the confidence of its weakest link. Possible edges only
+/// with `includePossible`.
 #[tauri::command]
 pub async fn get_paths_between<R: Runtime>(
     app: AppHandle<R>,
     from: NodeId,
     to: NodeId,
     max_paths: Option<u32>,
+    include_possible: Option<bool>,
 ) -> Result<Response, ApiError> {
     let (from, to) = (from.parse()?, to.parse()?);
     answer(
@@ -105,6 +109,7 @@ pub async fn get_paths_between<R: Runtime>(
             from,
             to,
             max: max_paths.unwrap_or(0),
+            include_possible: include_possible.unwrap_or(false),
         },
     )
     .await

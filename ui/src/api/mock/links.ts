@@ -171,7 +171,7 @@ export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean, 
       const perDistrict = rows.length > 0 ? [{ district, count: rows.length }] : [];
       return frame(rows, { query: "blastRadius", node, depth: d, perDepth, perDistrict }, includePossible, node.kind === "symbol" ? "symbol" : "file");
     },
-    async getPathsBetween(from, to, maxPaths) {
+    async getPathsBetween(from, to, maxPaths, includePossible = false) {
       const { f, edges } = ready();
       const a = find(f, from);
       const b = find(f, to);
@@ -182,7 +182,7 @@ export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean, 
           const next: number[] = [];
           for (const n of frontier) {
             for (const e of edges) {
-              if (e.src === n && accepts(e, false) && !prev.has(e.dst)) {
+              if (e.src === n && accepts(e, includePossible) && !prev.has(e.dst)) {
                 prev.set(e.dst, n);
                 next.push(e.dst);
               }
@@ -206,8 +206,13 @@ export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean, 
       } else if (!path) {
         direction = "none";
       }
-      const rows = (path ?? []).map((i, step) => ({ ...row(f[i]), count: step }));
-      return frame(rows, { query: "paths", from: a.node, to: b.node, direction, paths: path ? 1 : 0 }, false);
+      // As Rust: a step carries the strongest accepted edge from the step before, the first row the weakest link.
+      const link = (x: number, y: number): Confidence =>
+        edges.filter((e) => e.src === x && e.dst === y && accepts(e, includePossible)).map((e) => e.confidence).sort((p, q) => RANK.indexOf(q) - RANK.indexOf(p))[0]!;
+      const links0 = (path ?? []).slice(1).map((i, k) => link(path![k]!, i));
+      const weakest = [...links0].sort((p, q) => RANK.indexOf(p) - RANK.indexOf(q))[0] ?? null;
+      const rows = (path ?? []).map((i, step) => ({ ...row(f[i]), count: step, confidence: step === 0 ? weakest : links0[step - 1]! }));
+      return frame(rows, { query: "paths", from: a.node, to: b.node, direction, paths: path ? 1 : 0 }, includePossible);
     },
     async listCycles(modules, includePossible) {
       const { f } = ready();
