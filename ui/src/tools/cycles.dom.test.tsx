@@ -9,6 +9,7 @@ import { ApiFailure } from "../api/backend";
 import type { LinkRow, LinksFrame } from "../api/frame";
 import { scenarios } from "../api/mock/fixture";
 import { atlasStore, connect, setLocal } from "../state/store";
+import { noteLit } from "../state/litSet";
 import { DEFAULT_CONFIG } from "../shell";
 
 const [main, lib, bold] = scenarios.small.nodes;
@@ -219,6 +220,7 @@ test("closing Tools leaves a search set kept after the ring was lit", async () =
   const panel = openTool("Cycles");
   fireEvent.click(await within(panel).findByRole("button", { name: /^Ring of 2 files/ }));
   await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Cycle of 2 files"));
+  noteLit("Search: main");
   await act(() => api.setHighlight("Search: main", [main.id], [0]));
   await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: main"));
   clear.mockClear();

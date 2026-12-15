@@ -9,10 +9,11 @@
 // connections change. It is cleared only while it is still the tool's own:
 // a set another tool lit since (a search set kept with Shift+Enter) stays,
 // and a set cleared or replaced elsewhere (the legend's Clear) un-chooses
-// the ring. (#549; story #518's litWriter() will replace the local rule.)
+// the ring. (#549, #518: the shared litWriter() owns the rule.)
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
+import { litWriter } from "../state/litSet";
 import type { LinksFrame } from "../api/frame";
 import { useHighlight, useLinks } from "../state/selectors";
 import { cyclesTool as text } from "../strings/cycles";
@@ -24,7 +25,6 @@ type Answer =
   | { status: "ok"; frame: LinksFrame }
   | { status: "error"; message: string };
 
-const CYCLE_PREFIX = text.label(0, false).replace(/ 0 files$/, "");
 
 export function CyclesTool() {
   const links = useLinks();
@@ -42,18 +42,15 @@ export function CyclesTool() {
   // whether the map has shown it back yet.
   const lit = useRef<string | null>(null);
   const seen = useRef(false);
+  const writer = useRef(litWriter());
 
   const release = () => {
     const mine = lit.current;
     if (mine === null) return;
     lit.current = null;
     seen.current = false;
-    // Another set is in force (a kept search set, a blast radius): not ours to clear.
-    // A ring of ours not shown back yet may still be arriving: only a set that
-    // is not a cycle's counts as another tool's.
-    const cur = now.current;
-    if (cur !== null && cur.label !== mine && !cur.label.startsWith(CYCLE_PREFIX)) return;
-    void api.clearHighlight().catch((e: unknown) => console.warn("atlas: could not clear the highlight", e));
+    // Clears only a set this writer still owns (#518): a kept search set stays.
+    writer.current.release();
   };
 
   useEffect(
@@ -120,8 +117,8 @@ export function CyclesTool() {
     // Set before the call resolves, so a release in between still clears it.
     lit.current = text.label(c.size, modules);
     seen.current = false;
-    void api
-      .setHighlight(text.label(c.size, modules), light.nodes, light.tiers)
+    void writer.current
+      .light(text.label(c.size, modules), light.nodes, light.tiers)
       .catch((e: unknown) => console.warn("atlas: could not light the cycle", e));
     const start = cycleStart(c);
     if (start) fly(start);
