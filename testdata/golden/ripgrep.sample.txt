@@ -280,7 +280,7 @@ node 54fa0d08c56872b8 Symbol/Function path="crates/cli/src/pattern.rs" name="tes
 node 2cb9d1f43820205d Symbol/Function path="crates/cli/src/pattern.rs" name="tests::os" parent=b9466b52d32ff61b file=b9466b52d32ff61b lines=173-180 lang=Rust flags=TEST hash=-
   metrics Complexity=1
 node 6e5d3389625006de File/Source path="crates/cli/src/process.rs" name="process.rs" parent=e4a86844ee7c7173 file=- lines=0-0 lang=Rust flags=- hash=b6b6032246314ebe562e2a586bcd3467a8a22428725cddd5443041f80210bf5f
-  metrics Loc=178 Bytes=11144 TotalLines=316 FirstCommitTime=1535590432 SymbolCount=22 FileComplexity=31 Reach=18 FanIn=4 FanOut=1 TestsReaching=3
+  metrics Loc=178 Bytes=11144 TotalLines=316 FirstCommitTime=1535590432 SymbolCount=22 FileComplexity=31 Reach=18 FanIn=4 TestsReaching=3
 node 2542172707a6aeb1 Symbol/Struct path="crates/cli/src/process.rs" name="CommandError" parent=6e5d3389625006de file=6e5d3389625006de lines=11-13 lang=Rust flags=EXPORTED hash=-
 node 6c22897a9852c190 Symbol/Enum path="crates/cli/src/process.rs" name="CommandErrorKind" parent=6e5d3389625006de file=6e5d3389625006de lines=16-19 lang=Rust flags=- hash=-
 node 6c88c1f04677e1e1 Symbol/Method path="crates/cli/src/process.rs" name="CommandError::io" parent=2542172707a6aeb1 file=6e5d3389625006de lines=23-25 lang=Rust flags=- hash=-
@@ -321,7 +321,7 @@ node f162696b0d665aba Symbol/Method path="crates/cli/src/process.rs" name="Stder
 node 9eac00d44814cf85 Symbol/Function path="crates/cli/src/process.rs" name="stderr_to_command_error" parent=6e5d3389625006de file=6e5d3389625006de lines=310-316 lang=Rust flags=- hash=-
   metrics Complexity=2
 node ba5d0f176433a67c File/Source path="crates/cli/src/wtr.rs" name="wtr.rs" parent=e4a86844ee7c7173 file=- lines=0-0 lang=Rust flags=- hash=f91c14192ec34ad8be96dad7d4d9b1ca078042e4a104a959d77b9d3c10d34758
-  metrics Loc=96 Bytes=4871 TotalLines=149 FirstCommitTime=1535590432 SymbolCount=13 FileComplexity=20 Reach=19 FanIn=4 TestsReaching=3
+  metrics Loc=96 Bytes=4871 TotalLines=149 FirstCommitTime=1535590432 SymbolCount=13 FileComplexity=20 Reach=16 FanIn=3 TestsReaching=2
 node 768887afa837c3ef Symbol/Struct path="crates/cli/src/wtr.rs" name="StandardStream" parent=ba5d0f176433a67c file=ba5d0f176433a67c lines=7-7 lang=Rust flags=EXPORTED hash=-
 node 9223012c05f1ef1a Symbol/Function path="crates/cli/src/wtr.rs" name="stdout" parent=ba5d0f176433a67c file=ba5d0f176433a67c lines=23-29 lang=Rust flags=EXPORTED hash=-
   metrics Complexity=2
@@ -2647,7 +2647,7 @@ node 1c654ed023ceeecf Symbol/Method path="crates/core/haystack.rs" name="Haystac
 node f93b47e5feaca2ba Symbol/Method path="crates/core/haystack.rs" name="Haystack::is_file" parent=09fff052306c276a file=1825474bc06d46ac lines=157-159 lang=Rust flags=- hash=-
   metrics Complexity=1
 node 9dc51b4cb6dfe563 File/Source path="crates/core/logger.rs" name="logger.rs" parent=80c97a2760ae8172 file=- lines=0-0 lang=Rust flags=- hash=509f44da4bb4fdee864f07b99537d70d9add4ad682d3dccd2c69f0dc683db5cb
-  metrics Loc=47 Bytes=2124 TotalLines=72 FirstCommitTime=1517711488 SymbolCount=6 FileComplexity=6 Reach=12 FanIn=2 FanOut=1 TestsReaching=2
+  metrics Loc=47 Bytes=2124 TotalLines=72 FirstCommitTime=1517711488 SymbolCount=6 FileComplexity=6 Reach=12 FanIn=2 TestsReaching=2
 node bc496d287c78e367 Symbol/Struct path="crates/core/logger.rs" name="Logger" parent=9dc51b4cb6dfe563 file=9dc51b4cb6dfe563 lines=16-16 lang=Rust flags=- hash=-
 node 7301d094d1d46ffb Symbol/Constant path="crates/core/logger.rs" name="LOGGER" parent=9dc51b4cb6dfe563 file=9dc51b4cb6dfe563 lines=19-19 lang=Rust flags=- hash=-
 node ea96cbf6852ec21d Symbol/Method path="crates/core/logger.rs" name="Logger::init" parent=bc496d287c78e367 file=9dc51b4cb6dfe563 lines=25-27 lang=Rust flags=- hash=-
@@ -2743,7 +2743,7 @@ node 145520c4b090baea Symbol/Method path="crates/core/search.rs" name="Printer::
   metrics Complexity=3 Unused=1
 node abd7f8ebf4cb3649 Symbol/Struct path="crates/core/search.rs" name="SearchWorker" parent=08c3068e4959fea9 file=08c3068e4959fea9 lines=230-241 lang=Rust flags=- hash=-
 node 0a3515c1453f444d Symbol/Method path="crates/core/search.rs" name="SearchWorker::search" parent=abd7f8ebf4cb3649 file=08c3068e4959fea9 lines=245-269 lang=Rust flags=- hash=-
-  metrics Complexity=6 Unused=1
+  metrics Complexity=6
 node 41b3addc0d9b2c4c Symbol/Method path="crates/core/search.rs" name="SearchWorker::printer" parent=abd7f8ebf4cb3649 file=08c3068e4959fea9 lines=272-274 lang=Rust flags=- hash=-
   metrics Complexity=1 Unused=1
 node 9bd424ddcd18b428 Symbol/Method path="crates/core/search.rs" name="SearchWorker::should_decompress" parent=abd7f8ebf4cb3649 file=08c3068e4959fea9 lines=278-282 lang=Rust flags=- hash=-
@@ -3042,7 +3042,7 @@ node 1ff6e2011b105c3f File/Source path="crates/ignore/UNLICENSE" name="UNLICENSE
 node 92f4ada845c5d36b File/Doc path="crates/ignore/benches/README.md" name="README.md" parent=f527e4e3ac07560a file=- lines=0-0 lang=Other flags=- hash=22d5923eef9b9a2931356094e3b2ad55a1ac9215d6fc31ff6216804bbcecf61c
   metrics Loc=75 Bytes=5844 TotalLines=88 FirstCommitTime=1792771148 SymbolCount=0 Reach=0 TestsReaching=0
 node bcbccf5153a5fd82 File/Source path="crates/ignore/benches/workloads.rs" name="workloads.rs" parent=f527e4e3ac07560a file=- lines=0-0 lang=Rust flags=- hash=754e3f299044e744adff14c37553625d0ea1479ebd0cb3c8eb080fa8cee5e0f8
-  metrics Loc=529 Bytes=18729 TotalLines=587 FirstCommitTime=1792771148 SymbolCount=46 FileComplexity=68 Reach=0 FanOut=7 TestsReaching=0
+  metrics Loc=529 Bytes=18729 TotalLines=587 FirstCommitTime=1792771148 SymbolCount=46 FileComplexity=68 Reach=0 FanOut=6 TestsReaching=0
 node cc4de9dbc097fa99 Symbol/Constant path="crates/ignore/benches/workloads.rs" name="RULES" parent=bcbccf5153a5fd82 file=bcbccf5153a5fd82 lines=23-31 lang=Rust flags=- hash=-
 node 30d73eeb958db755 Symbol/Struct path="crates/ignore/benches/workloads.rs" name="Workspace" parent=bcbccf5153a5fd82 file=bcbccf5153a5fd82 lines=34-39 lang=Rust flags=- hash=-
 node 21188aae16d61e6f Symbol/Method path="crates/ignore/benches/workloads.rs" name="Workspace::new" parent=30d73eeb958db755 file=bcbccf5153a5fd82 lines=42-86 lang=Rust flags=- hash=-
@@ -3617,7 +3617,7 @@ node 04ed2640062a90ff Symbol/Function path="crates/ignore/src/overrides.rs" name
 node 1f77c4929db92363 Symbol/Function path="crates/ignore/src/overrides.rs" name="tests::default_case_sensitive" parent=1a09ead6536b5c44 file=1a09ead6536b5c44 lines=302-309 lang=Rust flags=TEST hash=-
   metrics Complexity=1
 node fc72990283bd7dc4 File/Source path="crates/ignore/src/pathutil.rs" name="pathutil.rs" parent=d8601c5884433cfa file=- lines=0-0 lang=Rust flags=- hash=bdb9940dd4493d51f70e4af098661e5063b85a3af06874112c10af468d11480a
-  metrics Loc=163 Bytes=7161 TotalLines=240 FirstCommitTime=1476230229 SymbolCount=19 FileComplexity=30 Reach=25 FanIn=6 FanOut=2 CycleSize=8 TestsReaching=13
+  metrics Loc=163 Bytes=7161 TotalLines=240 FirstCommitTime=1476230229 SymbolCount=19 FileComplexity=30 Reach=25 FanIn=5 FanOut=2 CycleSize=8 TestsReaching=13
 node 936442d1c1cd853a Symbol/Function path="crates/ignore/src/pathutil.rs" name="is_hidden_path" parent=fc72990283bd7dc4 file=fc72990283bd7dc4 lines=19-39 lang=Rust flags=- hash=-
   metrics Complexity=1
 node 049bf7f302c6cea1 Symbol/Function path="crates/ignore/src/pathutil.rs" name="is_hidden_path::imp" parent=936442d1c1cd853a file=fc72990283bd7dc4 lines=21-23 lang=Rust flags=- hash=-
