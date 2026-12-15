@@ -9,14 +9,19 @@
 //! runs the resolve stage and `--history` stores git history (no blame).
 //! The JSON goes to stdout or `--out`; timings go to stderr. Author names
 //! and emails are never read by the briefing.
+//!
+//! Exit 0 done, 1 failed (indexing or writing the output), 2 bad input: a
+//! usage error, a folder that is missing or not a folder, or a `--store`
+//! that is missing or not an Atlas index (#579). Each error is one line.
 
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
+use atlas_core::AtlasError;
 use atlas_graph::Store;
-use atlas_index::briefing::briefing;
+use atlas_index::briefing::{briefing, check_folder, open_store};
 use atlas_index::{
     HistoryOptions, IndexOptions, LinkOptions, index_cold, index_history, index_links,
 };
@@ -26,6 +31,20 @@ fn usage() -> ExitCode {
         "usage: briefing (<folder> [--threads N] [--links] [--history] | --store <index.sqlite>) [--out FILE]"
     );
     ExitCode::from(2)
+}
+
+/// One line on stderr and the exit code.
+fn fail(code: u8, message: impl std::fmt::Display) -> ExitCode {
+    eprintln!("briefing: {message}");
+    ExitCode::from(code)
+}
+
+/// Bad input: the reason alone, without the error kind.
+fn bad_input(e: AtlasError) -> ExitCode {
+    match e {
+        AtlasError::Invalid(m) => fail(2, m),
+        e => fail(2, e),
+    }
 }
 
 fn main() -> ExitCode {
@@ -61,11 +80,20 @@ fn main() -> ExitCode {
     let store = match (folder, store_path) {
         (Some(folder), None) => {
             let root = Path::new(&folder);
-            _tmp = tempfile::tempdir().expect("temp folder");
-            let mut store = Store::create(&_tmp.path().join("index.sqlite")).expect("store");
+            if let Err(e) = check_folder(root) {
+                return bad_input(e);
+            }
+            _tmp = match tempfile::tempdir() {
+                Ok(t) => t,
+                Err(e) => return fail(1, format!("temp folder: {e}")),
+            };
+            let mut store = match Store::create(&_tmp.path().join("index.sqlite")) {
+                Ok(s) => s,
+                Err(e) => return fail(1, e),
+            };
             let cancel = AtomicBool::new(false);
             let t = Instant::now();
-            let sum = index_cold(
+            let sum = match index_cold(
                 &IndexOptions {
                     threads,
                     refs: links,
@@ -74,8 +102,10 @@ fn main() -> ExitCode {
                 &mut store,
                 &|_| {},
                 &cancel,
-            )
-            .expect("index");
+            ) {
+                Ok(s) => s,
+                Err(e) => return fail(1, format!("index failed: {e}")),
+            };
             eprintln!(
                 "cold index: {:.2}s, {} files",
                 t.elapsed().as_secs_f64(),
@@ -83,7 +113,7 @@ fn main() -> ExitCode {
             );
             if links {
                 let t = Instant::now();
-                let s = index_links(
+                let s = match index_links(
                     &LinkOptions {
                         threads,
                         ..LinkOptions::new()
@@ -91,8 +121,10 @@ fn main() -> ExitCode {
                     &mut store,
                     &|_| {},
                     &cancel,
-                )
-                .expect("links");
+                ) {
+                    Ok(s) => s,
+                    Err(e) => return fail(1, format!("links failed: {e}")),
+                };
                 eprintln!(
                     "links: {:.2}s, {} edges",
                     t.elapsed().as_secs_f64(),
@@ -101,7 +133,7 @@ fn main() -> ExitCode {
             }
             if history {
                 let t = Instant::now();
-                index_history(
+                if let Err(e) = index_history(
                     root,
                     &HistoryOptions {
                         threads: threads.max(1),
@@ -110,28 +142,23 @@ fn main() -> ExitCode {
                     &mut store,
                     &|_| {},
                     &cancel,
-                )
-                .expect("history");
+                ) {
+                    return fail(1, format!("history failed: {e}"));
+                }
                 eprintln!("history: {:.2}s", t.elapsed().as_secs_f64());
             }
             store
         }
-        (None, Some(p)) => match Store::open_read_only(Path::new(&p)) {
+        (None, Some(p)) => match open_store(Path::new(&p)) {
             Ok(s) => s,
-            Err(e) => {
-                eprintln!("cannot open {p}: {e}");
-                return ExitCode::FAILURE;
-            }
+            Err(e) => return bad_input(e),
         },
         _ => return usage(),
     };
     let t = Instant::now();
     let b = match briefing(&store) {
         Ok(b) => b,
-        Err(e) => {
-            eprintln!("briefing failed: {e}");
-            return ExitCode::FAILURE;
-        }
+        Err(e) => return fail(1, format!("briefing failed: {e}")),
     };
     eprintln!(
         "briefing: {:.1} ms (load, read and compute)",
@@ -139,7 +166,11 @@ fn main() -> ExitCode {
     );
     let json = b.to_json();
     match out {
-        Some(p) => std::fs::write(&p, json).expect("write the output"),
+        Some(p) => {
+            if let Err(e) = std::fs::write(&p, json) {
+                return fail(1, format!("{p}: {e}"));
+            }
+        }
         None => print!("{json}"),
     }
     ExitCode::SUCCESS

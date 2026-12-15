@@ -21,7 +21,7 @@ use atlas_graph::{EdgeRow, SiteRow, Store};
 use atlas_index::briefing::text::{Source, Template, render};
 use atlas_index::briefing::{
     Briefing, BriefingInputs, HistoryInput, MissingKind, RowKind, StopKind, briefing,
-    build_briefing,
+    build_briefing, check_folder, open_store,
 };
 use atlas_index::{
     HistoryOptions, IndexOptions, LinkOptions, index_cold, index_history, index_links,
@@ -110,6 +110,7 @@ fn fixture(threads: usize) -> (tempfile::TempDir, Store) {
 /// value or quote names is stored with that path, and every quote is the
 /// file's own text.
 fn check_traceable(store: &Store, b: &Briefing) {
+    check_tour(b);
     let root = PathBuf::from(store.meta(meta_key::ROOT).unwrap().unwrap());
     let node_ok = |id, path: &str| {
         let row = store
@@ -240,16 +241,47 @@ fn without_edges_the_rows_that_need_them_say_so() {
         assert_eq!(r.missing.as_ref().map(|m| m.what), Some(MissingKind::Edges));
         assert!(r.sentences.is_empty());
     }
+    // The stops that need edges are left out, not shown empty (#579).
+    check_tour(&b);
     for kind in [StopKind::OnePathThrough, StopKind::Heart] {
-        let s = b.tour.iter().find(|s| s.kind == kind).unwrap();
-        assert_eq!(s.missing.as_ref().map(|m| m.what), Some(MissingKind::Edges));
+        assert!(b.tour.iter().all(|s| s.kind != kind), "{kind:?}");
     }
     // The short form still has its three rows.
     assert_eq!(
         b.short,
         [RowKind::WhatThisIs, RowKind::Parts, RowKind::FrontDoor]
     );
-    assert_eq!(b.tour.len(), 6);
+    let stops: Vec<StopKind> = b.tour.iter().map(|s| s.kind).collect();
+    assert_eq!(
+        stops,
+        [StopKind::City, StopKind::FrontDoor, StopKind::WhereNext]
+    );
+}
+
+/// The tour rule of #579: every stop has a camera target and no missing
+/// data, "where next" comes last and never alone, and the stops keep the
+/// order of decision 0040.
+fn check_tour(b: &Briefing) {
+    let order = [
+        StopKind::City,
+        StopKind::FrontDoor,
+        StopKind::OnePathThrough,
+        StopKind::Heart,
+        StopKind::OutsideWorld,
+        StopKind::WhereNext,
+    ];
+    let at = |k: StopKind| order.iter().position(|&o| o == k).unwrap();
+    for w in b.tour.windows(2) {
+        assert!(at(w[0].kind) < at(w[1].kind), "{:?}", b.tour);
+    }
+    for s in &b.tour {
+        assert!(s.missing.is_none(), "{:?}", s.kind);
+        if s.kind == StopKind::WhereNext {
+            assert!(b.tour.len() > 1, "where next alone");
+        } else {
+            assert!(!s.camera.is_empty(), "{:?} has no camera", s.kind);
+        }
+    }
 }
 
 fn git_available() -> bool {
@@ -670,10 +702,57 @@ fn an_empty_folder() {
     let b = briefing(&store).unwrap();
     check_traceable(&store, &b);
     assert!(b.short.is_empty());
+    // Nothing to point at: no tour at all (#579).
+    assert!(b.tour.is_empty(), "{:?}", b.tour);
+    let parts = b.rows.iter().find(|r| r.kind == RowKind::Parts).unwrap();
     assert_eq!(
-        b.tour[0].missing.as_ref().map(|m| m.what),
+        parts.missing.as_ref().map(|m| m.what),
         Some(MissingKind::Files)
     );
+    assert!(b.to_json().contains("\"tour\": []"));
+}
+
+#[test]
+fn bad_input_is_an_error_not_a_panic() {
+    let tmp = tempfile::tempdir().unwrap();
+    let missing = tmp.path().join("nonexistent");
+    let file = tmp.path().join("a.txt");
+    std::fs::write(&file, "not an index\n").unwrap();
+    let empty = tmp.path().join("empty.sqlite");
+    std::fs::write(&empty, "").unwrap();
+    let invalid = |r: atlas_core::Result<()>| match r {
+        Err(atlas_core::AtlasError::Invalid(m)) => {
+            assert!(!m.contains('\n'), "{m}");
+            m
+        }
+        other => panic!("expected an Invalid error, got {other:?}"),
+    };
+    assert!(check_folder(tmp.path()).is_ok());
+    assert!(invalid(check_folder(&missing)).contains("nonexistent"));
+    assert!(invalid(check_folder(&file)).ends_with("not a folder"));
+    assert!(invalid(open_store(&missing).map(|_| ())).contains("nonexistent"));
+    assert!(invalid(open_store(tmp.path()).map(|_| ())).ends_with("not a file"));
+    assert!(invalid(open_store(&file).map(|_| ())).ends_with("not an Atlas index"));
+    assert!(invalid(open_store(&empty).map(|_| ())).ends_with("not an Atlas index"));
+    // A real store opens and gives a briefing.
+    let root = tmp.path().join("one");
+    put(&root, "a.rs", "fn a() {}\n");
+    let path = tmp.path().join("index.sqlite");
+    {
+        let mut store = Store::create(&path).unwrap();
+        index_cold(
+            &IndexOptions {
+                threads: 1,
+                ..IndexOptions::new(&root)
+            },
+            &mut store,
+            &|_| {},
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+    }
+    let b = briefing(&open_store(&path).unwrap()).unwrap();
+    check_tour(&b);
 }
 
 /// Every template is used by one of the briefings above, so no template
