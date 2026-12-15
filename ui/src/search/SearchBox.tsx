@@ -386,6 +386,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
   useEffect(() => {
     setExpanded(new Set());
     setActive(-1);
+    setAnnounce("");
     void endPreview(false);
   }, [query, endPreview]);
 
@@ -465,15 +466,18 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
 
   /** What Shift+Enter keeps: what the list shows, by the query's kind. */
   const keepable = (): { label: string; light: Light } | null => {
+    // Only answers to the query as it stands: a slower, older one is not kept under its label.
+    const fresh = (found: { query: string; status: Status }) => found.query === query && found.status === "ok";
     if (kind.kind === "text") {
+      if (!fresh(textFound)) return null;
       const light = textLight(textShown);
       return light.nodes.length > 0 ? { label: keptLabel("text", kind.text), light } : null;
     }
     if (kind.kind !== "names") return null;
     // The topic matches when the word has any; otherwise the names listed.
-    const topic = topicLight(topicShown);
+    const topic = topicLight(fresh(topicFound) ? topicShown : []);
     if (topic.nodes.length > 0) return { label: keptLabel("topic", kind.text), light: topic };
-    const names = nameLight(shown.hits);
+    const names = nameLight(fresh(shown) ? shown.hits : []);
     return names.nodes.length > 0 ? { label: keptLabel("names", kind.text), light: names } : null;
   };
 
@@ -484,12 +488,14 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
       return;
     }
     if (recentKey) setRecent(rememberRecent(keyValue, recentKey, query));
-    setKeptLabel(k.label);
-    setAnnounce(results.kept(k.light.nodes.length));
     inputRef.current?.blur();
     // The box closes where it is: the camera stays, the set stays lit.
     void close(false)
       .then(() => api.setHighlight(k.label, k.light.nodes, k.light.tiers))
+      .then(() => {
+        setKeptLabel(k.label);
+        setAnnounce(results.kept(k.light.nodes.length));
+      })
       .catch((e: unknown) => {
         console.error("atlas: could not keep the results lit", e);
       });
@@ -588,9 +594,8 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
       </div>
       {open && (
         <div className="search-popup">
-          {empty && recent.length === 0 && <p className="search-note quiet">{text.examples}</p>}
+          {empty && recent.length === 0 && <p className="search-note quiet">{`${text.examples} ${results.examples}`}</p>}
           {kind.kind === "later" && <p className="search-note">{text.later(kind.prefix)}</p>}
-          {empty && recent.length === 0 && <p className="search-note quiet">{results.examples}</p>}
           {kind.kind === "text" && kind.text === "" && <p className="search-note">{results.textEmpty}</p>}
           {kind.kind === "text" && kind.text !== "" && (
             <>
@@ -664,7 +669,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
               {text.clearRecent}
             </button>
           )}
-          {rows.some((r) => r.type === "text" || r.type === "topic" || r.type === "node") && kind.kind !== "empty" && (
+          {kind.kind !== "empty" && keepable() != null && (
             <p className="search-note quiet">{results.keepHint}</p>
           )}
           <p className="search-status quiet" aria-live="polite">
@@ -680,7 +685,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
 }
 
 function statusLine(kind: ReturnType<typeof classify>, status: Status, rows: number, hasRepo: boolean): string {
-  if (kind.kind === "later" || (kind.kind === "text" && kind.text === "")) return "";
+  if (kind.kind === "later" || (kind.kind === "text" && (kind.text === "" || status === "notReady"))) return "";
   if (!hasRepo || status === "noRepository") return rows > 0 ? text.count(rows) : text.noRepository;
   if (status === "notReady") return rows > 0 ? text.count(rows) : text.notReady;
   if (status === "failed") return text.failed;

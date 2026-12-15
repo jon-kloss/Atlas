@@ -2,9 +2,9 @@
 // word lists Strong, Likely and Mentioned with reasons, Shift+Enter lights the
 // set, Esc puts it out, and a blast radius lit since is never put out by it.
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { ApiFailure } from "../api/backend";
-import { createApi, type Api, type NameAnswer, type NameHit } from "../api/client";
+import { createApi, type Api } from "../api/client";
 import { createMockBackend } from "../api/mock/index";
 import { applyEvent } from "../state/reduce";
 import { atlasStore, createAtlasStore } from "../state/store";
@@ -63,15 +63,6 @@ async function type(text: string) {
 function key(k: string, init: KeyboardEventInit = {}) {
   fireEvent.keyDown(field(), { key: k, ...init });
 }
-
-beforeEach(() => {
-  atlasStore.setState(createAtlasStore().getState());
-  (globalThis as { __atlasPreviewCalls?: unknown[] }).__atlasPreviewCalls = [];
-});
-afterEach(() => {
-  vi.restoreAllMocks();
-});
-
 
 const highlight = () => atlasStore.getState().mirror?.highlight ?? null;
 
@@ -212,7 +203,10 @@ test("the query's HTML stays text in the kept label and the rows", async () => {
   await type("text:<b>x</b>");
   await settle(200);
   expect(document.querySelector(".search-list b")).toBeNull();
-  void set;
+  // The mock finds no hit for it: nothing is kept, and nothing lit carries markup.
+  key("Enter", { shiftKey: true });
+  await settle();
+  expect(set).not.toHaveBeenCalled();
 });
 
 test("an older topic answer never replaces a newer one", async () => {
@@ -230,4 +224,29 @@ test("an older topic answer never replaces a newer one", async () => {
   const strong = within(list()).getByRole("group", { name: "Strong matches" });
   expect(strong.textContent).toMatch(/imports main/);
   expect(strong.textContent).not.toMatch(/imports database/);
+});
+
+test("Esc that closes the box does not also clear a kept set", async () => {
+  await openBox();
+  await type("main");
+  await settle(250);
+  key("Enter", { shiftKey: true });
+  await settle(50);
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  atlasStore.setState({ local: { ...atlasStore.getState().local, searchOpen: true } });
+  await settle();
+  key("Escape");
+  await settle(50);
+  expect(highlight()?.label).toBe("main (topic)");
+});
+
+test("Shift+Enter before the answer to the edited query arrives keeps nothing stale", async () => {
+  const { api } = await openBox();
+  const set = vi.spyOn(api, "setHighlight");
+  await type("text:main");
+  await settle(200);
+  fireEvent.change(field(), { target: { value: "text:mainx" } });
+  key("Enter", { shiftKey: true });
+  await settle(20);
+  expect(set).not.toHaveBeenCalled();
 });
