@@ -167,6 +167,7 @@ export function ConnectionsTab({ selection, onOpenCode }: Props) {
         const tab = tabId ? document.getElementById(tabId) : null;
         if (!tab) return;
         e.preventDefault();
+        e.stopPropagation();
         tab.focus();
       }}
     >

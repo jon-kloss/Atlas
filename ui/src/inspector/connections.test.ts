@@ -96,3 +96,16 @@ test("changes together stands apart from the directions, one row per file (#506)
   assert.equal(g.references, 4);
   assert.ok(!items.some((i) => i.type === "direction" && i.direction === "in"));
 });
+
+test("a possible changes-together file is hidden and counted once; the surest end wins (#506)", () => {
+  const both = (c1: "likely" | "resolved", c2: "likely" | "resolved") => [
+    row(1, { direction: "in", edgeKind: "changesWith", confidence: c1, count: 3 }),
+    row(1, { direction: "out", edgeKind: "changesWith", confidence: c2, count: 3 }),
+  ];
+  const p = both("likely", "likely").map((r) => ({ ...r, confidence: "possible" as const }));
+  assert.equal(buildItems(p, false).hiddenPossible, 1);
+  for (const rows of [both("likely", "resolved"), both("resolved", "likely")]) {
+    const r = buildItems(rows, false).items.find((i) => i.type === "row");
+    assert.ok(r && r.type === "row" && r.row.confidence === "resolved");
+  }
+});
