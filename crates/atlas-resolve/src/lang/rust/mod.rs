@@ -1017,8 +1017,13 @@ impl RustPrepared<'_> {
 /// Whether method `sym` of `f` may take `self`: its `self` parameter was
 /// recorded (a `self` binding scoped to it), or it is declared in a trait,
 /// where a signature with no body records no parameters. A method of an
-/// `impl` with no `self` binding is an associated function.
+/// `impl` with no `self` binding is an associated function. A file with no
+/// bindings at all (cut by the parse deadline, or held without references)
+/// says nothing: its methods may take `self`.
 fn may_take_self(f: &FileInput, sym: u32) -> bool {
+    if f.refs.bindings.is_empty() {
+        return true;
+    }
     let in_trait = f.symbols[sym as usize]
         .parent
         .and_then(|p| f.symbols.get(p as usize))

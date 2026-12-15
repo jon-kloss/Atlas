@@ -9,6 +9,7 @@ Calls Likely core-lib/src/receivers.rs#bound_twice -> core-lib/src/receivers.rs#
 Calls Likely core-lib/src/receivers.rs#shadowed -> core-lib/src/receivers.rs#Square::side x1
 Calls Likely core-lib/src/receivers.rs#shadowed -> core-lib/src/shapes/circle.rs#Circle::radius x1
 Calls Likely core-lib/src/receivers.rs#unknown_type -> core-lib/src/receivers.rs#Square::side x1
+Calls Likely tools/src/both.rs#in_both -> tools/src/lib.rs#t x1
 Calls Likely tools/src/main.rs#main -> tools/src/lib.rs#Tool::run_tool x1
 Calls Possible core-lib/src/chains.rs#Args::untyped_receiver -> core-lib/src/chains.rs#Args::jobs x1
 Calls Possible core-lib/src/chains.rs#chain_through_trait -> core-lib/src/local_items.rs#shadowed::<Rename as crate::shapes::Area>::area x1
@@ -177,6 +178,8 @@ Imports Resolved core-lib/src/shapes/circle.rs -> core-lib/src/shapes/mod.rs x1
 Imports Resolved core-lib/src/shapes/circle.rs -> core-lib/src/util.rs x1
 Imports Resolved core-lib/src/shapes/mod.rs -> core-lib/src/shapes/circle.rs x2
 Imports Resolved core-lib/src/util.rs -> core-lib/src/util/inner.rs x2
+Imports Resolved tools/src/lib.rs -> tools/src/both.rs x1
+Imports Resolved tools/src/main.rs -> tools/src/both.rs x1
 Imports Resolved tools/src/main.rs -> tools/src/cmd.rs x1
 Inherits Likely core-lib/src/local_items.rs#local_trait -> core-lib/src/local_items.rs#local_trait::Probe x1
 Inherits Resolved core-lib/src/local_items.rs#shadowed -> core-lib/src/shapes/mod.rs#Area x2
@@ -235,7 +238,7 @@ UsesType Resolved core-lib/src/shapes/mod.rs -> core-lib/src/shapes/mod.rs#Shape
 UsesType Resolved core-lib/src/shapes/mod.rs#Shape -> core-lib/src/shapes/circle.rs#Circle x1
 UsesType Resolved tools/src/lib.rs -> tools/src/lib.rs#Tool x1
 
-refs rust call: seen=123 resolved=88 likely=12 possible=5 unresolved=14 capped=0 outside=4 self=0
+refs rust call: seen=125 resolved=88 likely=13 possible=5 unresolved=15 capped=0 outside=4 self=0
 refs rust typeuse: seen=72 resolved=55 likely=0 possible=0 unresolved=6 capped=0 outside=11 self=0
 refs rust inherit: seen=7 resolved=6 likely=1 possible=0 unresolved=0 capped=0 outside=0 self=0
-imports rust: seen=47 edges=41 outside=2 unresolved=2
+imports rust: seen=49 edges=43 outside=2 unresolved=2

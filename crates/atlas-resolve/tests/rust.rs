@@ -251,6 +251,11 @@ fn method_calls_reach_methods_and_shared_modules_see_every_crate() {
             "UsesType Resolved core-lib/src/forms/caller.rs#typed -> core-lib/src/forms.rs#Gauge x1",
         ]
     );
+    // Declared by a library and its binary: the library's items only.
+    assert_eq!(
+        from("tools/src/both.rs#in_both"),
+        ["Calls Likely tools/src/both.rs#in_both -> tools/src/lib.rs#t x1"]
+    );
     let shared = from("app/tests/support/shared.rs#shared_helper");
     assert!(shared.is_empty(), "{shared:?}");
 }

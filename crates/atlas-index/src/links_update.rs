@@ -816,7 +816,7 @@ impl LinkState {
                                 Some(symbols) => (
                                     Held {
                                         symbols,
-                                        refs: kept_for_prepare(fp.refs),
+                                        refs: kept_for_prepare(fp.refs, f.lang),
                                         resolve: true,
                                         ..Held::default()
                                     },
@@ -986,7 +986,7 @@ impl LinkState {
                 Some(fp) => match symbols_from_parse(file.lang, fp, &mut rows) {
                     Some(symbols) => {
                         held.symbols = symbols;
-                        held.refs = kept_for_prepare(fp.refs.clone());
+                        held.refs = kept_for_prepare(fp.refs.clone(), file.lang);
                         held.resolve = true;
                         now_refs.insert(id, fp.refs.clone());
                     }
