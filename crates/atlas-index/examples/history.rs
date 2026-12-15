@@ -168,6 +168,11 @@ fn newest(store: &Store) -> i64 {
         .unwrap()
 }
 
+fn usage() -> ExitCode {
+    eprintln!("usage: history <folder> [--threads N] [--blame] [--again]");
+    ExitCode::from(2)
+}
+
 /// The folder must exist and be a directory.
 fn check_folder(root: &Path) -> Result<(), String> {
     if root.is_dir() {
@@ -203,9 +208,4 @@ mod tests {
         assert_eq!(share_text(4096, 5, 9), "n/a");
         assert_eq!(share_text(500_000, 5, 10_000_000), "5.00%");
     }
-}
-
-fn usage() -> ExitCode {
-    eprintln!("usage: history <folder> [--threads N] [--blame] [--again]");
-    ExitCode::from(2)
 }
