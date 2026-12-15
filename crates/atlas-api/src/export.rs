@@ -5,8 +5,9 @@
 //! text to the path the user chose. Paths inside a table are relative to
 //! the repository root, as the lists already carry them.
 //!
-//! - **CSV** follows RFC 4180: UTF-8 with a byte-order mark (so Excel on
-//!   Windows reads non-ASCII names), `CRLF` line ends,
+//! - **CSV** follows RFC 4180 except for a deliberate UTF-8 byte-order mark
+//!   at the start (so Excel on Windows reads non-ASCII names; a strict reader
+//!   strips it), `CRLF` line ends,
 //!   a header row, and a field is quoted when it holds a comma, a double
 //!   quote, a carriage return or a line feed (a quote inside is doubled).
 //!   A text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return

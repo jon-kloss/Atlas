@@ -182,7 +182,7 @@
   cursor: pointer;
 }
 
-.export-button:hover {
+.export-button:hover:not([aria-disabled="true"]) {
   border-color: var(--accent);
 }
 

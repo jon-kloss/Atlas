@@ -45,18 +45,35 @@ pub fn write_export(
             "that path has no file name",
         ));
     }
-    // A short name of fixed length, so a long target name cannot make it too long.
-    let tmp = path.with_file_name(format!(".atlas-export-{}.tmp", std::process::id()));
     let fail = |e: std::io::Error| {
         ApiError::new(
             ErrorCode::Internal,
             format!("could not write the export: {e}"),
         )
     };
-    if let Err(e) = std::fs::write(&tmp, text.as_bytes()) {
+    // A short name of bounded length, so a long target name cannot make it too
+    // long; unique per call and created new, so overlapping exports and files
+    // already there are left alone.
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let (tmp, mut file) = loop {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".atlas-export-{}-{n}.tmp", std::process::id()));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
+            Ok(f) => break (tmp, f),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(fail(e)),
+        }
+    };
+    if let Err(e) = std::io::Write::write_all(&mut file, text.as_bytes()) {
+        drop(file);
         let _ = std::fs::remove_file(&tmp);
         return Err(fail(e));
     }
+    drop(file);
     if let Err(e) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(fail(e));
@@ -188,7 +205,7 @@ mod tests {
         assert!(
             names
                 .iter()
-                .all(|n| !n.to_string_lossy().contains("atlas-tmp"))
+                .all(|n| !n.to_string_lossy().starts_with(".atlas-export-"))
         );
         std::fs::remove_dir_all(d).unwrap();
     }
