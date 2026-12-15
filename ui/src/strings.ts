@@ -506,6 +506,71 @@ export const connectionsStrings = {
 };
 
 /**
+ * First open (#367; SDD 11.1, 11.2; decision 0040): the briefing, the
+ * "Show me around" tour and its stops. The sentences inside rows and stops
+ * come from Rust (atlas-index's templates); only the frame is here.
+ */
+export const firstOpenStrings = {
+  briefingLabel: "Briefing",
+  briefingTitle: "Briefing",
+  linksPending: "Connections are still being found: landmarks, paths and boundaries fill in when they are.",
+  /** The fold that holds the rows after the short form. */
+  more: "More about this repository",
+  less: "Fewer details",
+  row: {
+    whatThisIs: "What this is",
+    parts: "Its parts",
+    frontDoor: "Front door",
+    landmarks: "Landmarks",
+    outsideWorld: "Outside world",
+    whereTheActionIs: "Where the action is",
+    watchOut: "Watch out",
+    bigPicture: "Big picture",
+    boundaries: "Boundaries",
+  },
+  /** Where a quote comes from: "README.md, lines 3 to 5". */
+  quotedFrom: (path: string, lines: [number, number] | null): string =>
+    lines == null ? `From ${path}` : lines[0] === lines[1] ? `From ${path}, line ${lines[0]}` : `From ${path}, lines ${lines[0]} to ${lines[1]}`,
+  quoteCut: "(cut short)",
+  /** A place link's accessible name: "Fly to core/src/lib.rs". */
+  flyTo: (place: string): string => `Fly to ${place}`,
+  purposesLabel: "What each part is for",
+  repositoryRoot: "the repository",
+  /** The tour offer. */
+  start: (stops: number, minutes: number): string => `Show me around (${stops} stops, about ${minutes} minutes)`,
+  skip: "Skip",
+  returnTo: (stop: number, stops: number): string => `Return to the tour (stop ${stop} of ${stops})`,
+  again: "Show me around again",
+  /** The tour card. */
+  tourLabel: "Tour",
+  stopOf: (stop: number, stops: number): string => `Stop ${stop} of ${stops}`,
+  stop: {
+    city: "The city",
+    frontDoor: "The front door",
+    onePathThrough: "One path through",
+    heart: "The heart",
+    outsideWorld: "The outside world",
+    whereNext: "Where to next",
+  },
+  /** The highlight set's label while a stop is lit: "Tour: The heart". */
+  litLabel: (title: string): string => `Tour: ${title}`,
+  back: "Back",
+  next: "Next",
+  finish: "Finish",
+  explore: "Explore from here",
+  close: "Close tour",
+  handoff: {
+    map: "Explore the map",
+    code: "Show this file",
+    readingOrder: "Reading order from here",
+    blastRadius: "What depends on this",
+    search: "Find something",
+    timeline: "See how it grew",
+    learningMode: "Turn on learning mode",
+  },
+};
+
+/**
  * The Tools panel and its Blast radius tool (#449, SDD 6.5, usability ideas
  * 7.2). Repository text (names, paths) is never put in these strings as
  * HTML: the panel inserts it as text.
