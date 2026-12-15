@@ -303,12 +303,12 @@ impl IndexSession {
                 ..ChangeBatch::default()
             },
         )?;
-        // The catch-up is done and its link work queued: the history run
-        // waits for the links, then reads the history in the background.
-        // The catch-up of a git repository has already started it (its
-        // `HEAD` is new to the session); a second run would cancel the
-        // first, which may have stored the walk already, and then report
-        // itself as Incremental (#538).
+        // The catch-up is done and its link work queued. In a git
+        // repository it has already started the history run, which waits
+        // for the links (its `HEAD` is new to the session); open starts one
+        // only when it did not, as in a folder without git. A second run
+        // would cancel the first, which may have stored the walk already,
+        // and then report itself as Incremental (#538).
         if this.shared.deep_runs.load(Ordering::SeqCst) == 0 {
             Shared::start_deep_history(&this.shared);
         }
@@ -418,8 +418,9 @@ impl IndexSession {
         *lock(&self.shared.measure_lock_ms)
     }
 
-    /// How many git history runs this session has started: one on open,
-    /// one more for each new `HEAD` (#538).
+    /// How many git history runs this session has started (#538): with
+    /// history on, one on open and one more for each new `HEAD`; 0 with
+    /// history off.
     pub fn history_runs(&self) -> usize {
         self.shared.deep_runs.load(Ordering::SeqCst)
     }
@@ -740,7 +741,6 @@ impl Shared {
         if !this.history_on || this.cancel.load(Ordering::Relaxed) {
             return;
         }
-        this.deep_runs.fetch_add(1, Ordering::SeqCst);
         let cancel = Arc::new(AtomicBool::new(false));
         let old = std::mem::replace(&mut *lock(&this.deep_cancel), Arc::clone(&cancel));
         old.store(true, Ordering::Relaxed);
@@ -749,6 +749,7 @@ impl Shared {
             .name("atlas-history-deep".into())
             .spawn(move || shared.run_deep_history(&cancel));
         if let Ok(h) = spawned {
+            this.deep_runs.fetch_add(1, Ordering::SeqCst);
             let mut hs = lock(&this.history);
             hs.retain(|t| !t.is_finished());
             hs.push(h);
