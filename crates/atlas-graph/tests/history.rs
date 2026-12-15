@@ -251,7 +251,10 @@ fn time_blame_owners_at_100k_files() {
     let t = std::time::Instant::now();
     let again = s.blame_owners().unwrap();
     let second = t.elapsed();
-    assert_eq!((owners.len(), again.len()), (FILES as usize, FILES as usize));
+    assert_eq!(
+        (owners.len(), again.len()),
+        (FILES as usize, FILES as usize)
+    );
     println!(
         "blame_owners: {FILES} files, 300000 rows: {:.1} ms first, {:.1} ms again",
         first.as_secs_f64() * 1e3,

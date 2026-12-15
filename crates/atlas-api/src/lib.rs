@@ -88,7 +88,7 @@ pub use state::{
     CameraSummary, ChangedFiles, DockedSizes, DropNotice, DropState, GitState, Highlight, History,
     HistoryPhase, IndexError, IndexPhase, IndexStage, IndexState, LensId, Links, LinksPhase,
     LiveUpdates, Location, MAX_HIGHLIGHT_LABEL, MAX_HIGHLIGHT_NODES, MAX_UNSAVED, MapInsets,
-    MapMode, RepoInfo, Snapshot, Theme, TimeWindow, ZoomLevel,
+    MapMode, RepoInfo, ScipPhase, ScipStatus, Snapshot, Theme, TimeWindow, ZoomLevel,
 };
 
 /// A node id (SDD 5.1) as 16 lowercase hex digits.
@@ -438,6 +438,14 @@ pub trait Backend: Send + Sync {
     /// last good index until the new one is ready. Fails with
     /// `noRepository` when none is open.
     fn rebuild_index(&self) -> Result<(), ApiError>;
+    /// Uses the SCIP index file at `path` for the open repository (#457),
+    /// or forgets the one in use when `path` is `None`: the path is
+    /// remembered in the cache folder and the index is built again, then
+    /// the files the index covers get `Exact` connections. What it gave,
+    /// or why it was refused, arrives as `links.scip`. Fails with
+    /// `refused` for a path that is not a readable file, `noRepository`
+    /// when none is open.
+    fn use_scip_index(&self, path: Option<String>) -> Result<(), ApiError>;
     /// Lights nothing any more (#348): the map blends back to the plain
     /// lens and `highlight` becomes `None`. Lighting a set is the binary
     /// command `set_highlight` (its node ids can exceed the JSON size).

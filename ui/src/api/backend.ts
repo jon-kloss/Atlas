@@ -80,6 +80,12 @@ export interface ApiBackend extends LinksApi {
   openRepository(path: string): Promise<void>;
   /** Indexes the open repository again; `noRepository` when none is. */
   rebuildIndex(): Promise<void>;
+  /**
+   * Uses a SCIP index file for the open repository, or forgets it with
+   * `null` (#457): remembered in the cache folder and indexed again.
+   * `refused` for a path that is not a readable file.
+   */
+  useScipIndex(path: string | null): Promise<void>;
   // Recent repositories (#137). The page names an entry by `id`; no path
   // goes back to Rust.
   /** The list, newest first, at most 10. */

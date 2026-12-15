@@ -445,6 +445,27 @@ export const scenarios: Record<string, Scenario> = {
     nodes: SMALL_NODES,
     lensUnits: SMALL_UNITS,
   },
+  // A SCIP index in use (#457): most documents used, one file changed since.
+  scip: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      location: { level: "files" },
+      repo: repo("small"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
+      links: {
+        phase: "ready",
+        measuresCurrent: true,
+        generation: 3,
+        nodes: [],
+        more: false,
+        scip: { phase: "used", file: "index.scip", documents: 40, used: 38, stale: 2, reason: null, replaced: 1 },
+      },
+    },
+    script: [],
+    nodes: SMALL_NODES,
+    lensUnits: SMALL_UNITS,
+  },
   // The index states of SDD 17.3 that have a screen (#136).
   updating: {
     snapshot: {

@@ -1291,6 +1291,12 @@ impl State {
         if let LiveMode::On(li) = &self.live {
             self.links.edges = li.snapshot().out.target.len() as u64;
         }
+        // Read by the session with the connections (#457).
+        let scip = match &self.live {
+            LiveMode::On(li) => li.scip().as_ref().map(super::scip::status_of),
+            _ => None,
+        };
+        super::scip::publish(scip);
         let update = self.links.clone();
         self.emit(RepoUpdate::Links(update));
     }
@@ -1333,7 +1339,14 @@ impl State {
                 .collect();
             (named, more)
         });
-        if files.is_some() || phase != self.links.phase || wrote {
+        // The SCIP import's status moved on (#457), alone or with the rest.
+        let scip_moved = match &self.live {
+            LiveMode::On(li) => {
+                li.scip().as_ref().map(super::scip::status_of) != super::scip::status()
+            }
+            _ => false,
+        };
+        if files.is_some() || phase != self.links.phase || wrote || scip_moved {
             self.publish_links(phase, files);
         }
         // The highways follow the connections (#454).
