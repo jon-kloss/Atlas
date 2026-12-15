@@ -42,7 +42,7 @@ use crate::highlight::HighlightSet;
 use crate::ids::{BuildingIds, FREE};
 use crate::input::{BuildingFlags, FileIn, SceneInput, Shape};
 use crate::lens::{
-    ColourSource, LensError, LensId, LensPlan, LensSet, LensValues, Reuse, ThemeRamps,
+    ClassDef, ColourSource, LensError, LensId, LensPlan, LensSet, LensValues, Reuse, ThemeRamps,
     rebuild_lens_set_tiered, unit_colour_index, unit_colour_table,
 };
 use crate::paged::Paged;
@@ -80,6 +80,10 @@ pub enum LensColour {
     Category(Arc<[u32]>),
     /// A value per file on a ramp.
     Sequential(Arc<[f32]>),
+    /// A value per file on the two-hue ramp.
+    TwoHue(Arc<[f32]>),
+    /// A class per file, an index into the classes.
+    Classes(Arc<[u8]>, &'static [ClassDef]),
     /// The height values drive the colour too (the Size lens).
     Height,
 }
@@ -100,6 +104,8 @@ impl LensInput {
             colour: match &self.colour {
                 LensColour::Category(c) => ColourSource::Category(c),
                 LensColour::Sequential(c) => ColourSource::Sequential(c),
+                LensColour::TwoHue(c) => ColourSource::TwoHue(c),
+                LensColour::Classes(c, classes) => ColourSource::Classes(c, classes),
                 LensColour::Height => ColourSource::Sequential(&self.height),
             },
         }
@@ -779,7 +785,8 @@ fn percentiles_hold(
         if !side(get(&old.height, i), get(&new.height, i), p.0) {
             return false;
         }
-        if let (LensColour::Sequential(a), LensColour::Sequential(b)) = (&old.colour, &new.colour)
+        if let (LensColour::Sequential(a), LensColour::Sequential(b))
+        | (LensColour::TwoHue(a), LensColour::TwoHue(b)) = (&old.colour, &new.colour)
             && !side(get(a, i), get(b, i), p.1)
         {
             return false;
@@ -794,8 +801,8 @@ fn percentiles_hold(
 fn percentiles_are(input: &SceneInput<'_>, lens: &LensInput, p: (f32, f32)) -> bool {
     crate::lens::p99_is(input, &lens.height, p.0)
         && match &lens.colour {
-            LensColour::Sequential(c) => crate::lens::p99_is(input, c, p.1),
-            LensColour::Category(_) | LensColour::Height => true,
+            LensColour::Sequential(c) | LensColour::TwoHue(c) => crate::lens::p99_is(input, c, p.1),
+            LensColour::Category(_) | LensColour::Classes(..) | LensColour::Height => true,
         }
 }
 
@@ -850,9 +857,15 @@ fn lens_changes(
     }
     match (&old.colour, &new.colour) {
         (LensColour::Height, LensColour::Height) => {}
-        (LensColour::Sequential(a), LensColour::Sequential(b)) => {
+        (LensColour::Sequential(a), LensColour::Sequential(b))
+        | (LensColour::TwoHue(a), LensColour::TwoHue(b)) => {
             if shifted || !Arc::ptr_eq(a, b) {
                 mark(a, b, n, map, bits, &mut out);
+            }
+        }
+        (LensColour::Classes(a, ca), LensColour::Classes(b, cb)) if std::ptr::eq(*ca, *cb) => {
+            if shifted || !Arc::ptr_eq(a, b) {
+                mark(a, b, n, map, |x, y| x == y, &mut out);
             }
         }
         (LensColour::Category(a), LensColour::Category(b)) => {

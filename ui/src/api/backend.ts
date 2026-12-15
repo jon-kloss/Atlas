@@ -31,6 +31,7 @@ import type {
 } from "./bindings.ts";
 import type { FileFrame, NodeListFrame, RectsFrame, SpansFrame } from "./frame.ts";
 import type { LinksApi } from "./links.ts";
+import type { BriefingApi } from "./briefing.ts";
 
 /** What `setDockedSizes` asks for (#128): one side or both. */
 export interface DockedSizeRequest {
@@ -48,7 +49,7 @@ export class ApiFailure extends Error {
   }
 }
 
-export interface ApiBackend extends LinksApi {
+export interface ApiBackend extends LinksApi, BriefingApi {
   /** The current state, with the `seq` of the last event it reflects. */
   getSnapshot(): Promise<Snapshot>;
   /**
@@ -77,6 +78,12 @@ export interface ApiBackend extends LinksApi {
   openRepository(path: string): Promise<void>;
   /** Indexes the open repository again; `noRepository` when none is. */
   rebuildIndex(): Promise<void>;
+  /**
+   * Uses a SCIP index file for the open repository, or forgets it with
+   * `null` (#457): remembered in the cache folder and indexed again.
+   * `refused` for a path that is not a readable file.
+   */
+  useScipIndex(path: string | null): Promise<void>;
   // Recent repositories (#137). The page names an entry by `id`; no path
   // goes back to Rust.
   /** The list, newest first, at most 10. */

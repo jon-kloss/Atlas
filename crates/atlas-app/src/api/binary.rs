@@ -34,6 +34,7 @@ use tauri::{Manager, Runtime};
 pub const BINARY_COMMANDS: &[&str] = &[
     "debug_echo_frame",
     "debug_node_list_frame",
+    "get_briefing",
     "get_highlight_marks",
     "get_minimap",
     "highlight_file",
@@ -55,6 +56,7 @@ pub const BINARY_COMMANDS: &[&str] = &[
 ];
 #[cfg(not(debug_assertions))]
 pub const BINARY_COMMANDS: &[&str] = &[
+    "get_briefing",
     "get_highlight_marks",
     "get_minimap",
     "highlight_file",
@@ -201,6 +203,19 @@ pub trait NodePaths: Send + Sync {
         &self,
         _query: &crate::repo::queries::Query,
     ) -> Result<crate::repo::queries::Answer, ApiError> {
+        Err(ApiError::new(ErrorCode::NotFound, "the index is not ready"))
+    }
+    /// The briefing and first tour (#367); `notFound` until an index is
+    /// ready.
+    fn briefing(&self) -> Result<atlas_api::briefing::Briefing, ApiError> {
+        Err(ApiError::new(ErrorCode::NotFound, "the index is not ready"))
+    }
+    /// What the user has seen of the first open of the repository (#367).
+    fn first_open(&self) -> Result<atlas_api::briefing::FirstOpen, ApiError> {
+        Err(ApiError::new(ErrorCode::NotFound, "the index is not ready"))
+    }
+    /// Records what the user has seen of the first open (#367).
+    fn set_first_open(&self, _seen: &atlas_api::briefing::FirstOpen) -> Result<(), ApiError> {
         Err(ApiError::new(ErrorCode::NotFound, "the index is not ready"))
     }
 }
@@ -411,10 +426,7 @@ fn ranked_frame(
         .collect();
     let meta = NodeListMeta {
         total,
-        value_unit: match lens {
-            atlas_api::LensId::Size => "lines".into(),
-            atlas_api::LensId::Structure => String::new(),
-        },
+        value_unit: crate::repo::scene_lens(lens).def().height_unit.into(),
     };
     encode_node_list(&meta, &out).map_err(internal)
 }
@@ -460,6 +472,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
     tauri::generate_handler![
         debug_echo_frame,
         debug_node_list_frame,
+        super::briefing::get_briefing,
         super::highlight::get_highlight_marks,
         super::minimap::get_minimap,
         highlight_file,
@@ -484,6 +497,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
 #[cfg(not(debug_assertions))]
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
+        super::briefing::get_briefing,
         super::highlight::get_highlight_marks,
         super::minimap::get_minimap,
         highlight_file,
@@ -549,7 +563,10 @@ mod tests {
         );
         assert_eq!(out[1].kind, atlas_api::NodeKind::File);
         let f = ranked_frame(&[], 0, atlas_api::LensId::Structure).unwrap();
-        assert_eq!(decode_node_list(&f).unwrap().0.value_unit, "");
+        assert_eq!(
+            decode_node_list(&f).unwrap().0.value_unit,
+            "files that depend on it"
+        );
     }
 
     #[test]

@@ -28,6 +28,7 @@ import type {
 import type { FileFrame, NodeListFrame, RectsFrame, SpansFrame } from "./frame.ts";
 import type { ApiBackend, DockedSizeRequest } from "./backend.ts";
 import { linksVia, type LinksApi } from "./links.ts";
+import { briefingVia, type BriefingApi } from "./briefing.ts";
 import { chooseBackend } from "./choose.ts";
 import { createEnvelopeFilter } from "./subscription.ts";
 import { inShell } from "../shell.ts";
@@ -50,6 +51,14 @@ export type {
   TopicHit,
   TopicReason,
   ApiEvent,
+  Briefing,
+  BriefingRow,
+  BriefingRowKind,
+  FirstOpen,
+  Handoff,
+  StopKind,
+  TourProgress,
+  TourStop,
   CameraSummary,
   ChangedFiles,
   DiskChange,
@@ -70,6 +79,7 @@ export type {
   LensId,
   LensInfo,
   LensScale,
+  LegendClass,
   LegendEntry,
   LensValue,
   LineEnding,
@@ -102,7 +112,7 @@ export type {
 export type { FileFrame, NodeListFrame, NodeRow, RectsFrame, SpansFrame } from "./frame.ts";
 export { ApiFailure } from "./backend.ts";
 
-export interface Api extends LinksApi {
+export interface Api extends LinksApi, BriefingApi {
   getSnapshot(): Promise<Snapshot>;
   /**
    * Resolves with the snapshot, then calls `onEnvelope` for each later event,
@@ -145,6 +155,11 @@ export interface Api extends LinksApi {
    */
   openRepository(path: string): Promise<void>;
   rebuildIndex(): Promise<void>;
+  /**
+   * Uses a SCIP index file for the open repository, or forgets it with
+   * `null` (#457). What it gave arrives as `links.scip`.
+   */
+  useScipIndex(path: string | null): Promise<void>;
   /**
    * The recent repositories (#137): list them, open one or forget one by
    * `id`. No path goes back to Rust.
@@ -250,6 +265,7 @@ async function load(): Promise<ApiBackend> {
 export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
   return {
     ...linksVia(async () => backend),
+    ...briefingVia(async () => backend),
     async getSnapshot() {
       return (await backend).getSnapshot();
     },
@@ -270,6 +286,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     setDockedSizes: async (sizes) => (await backend).setDockedSizes(sizes),
     openRepository: async (path) => (await backend).openRepository(path),
     rebuildIndex: async () => (await backend).rebuildIndex(),
+    useScipIndex: async (path) => (await backend).useScipIndex(path),
     listRecent: async () => (await backend).listRecent(),
     openRecent: async (id) => (await backend).openRecent(id),
     forgetRecent: async (id) => (await backend).forgetRecent(id),
@@ -320,6 +337,7 @@ function backend(): Promise<ApiBackend> {
 
 export const api: Api = createApi({
   ...linksVia(backend),
+  ...briefingVia(backend),
   getSnapshot: async () => (await backend()).getSnapshot(),
   subscribe: async (cb) => (await backend()).subscribe(cb),
   select: async (id) => (await backend()).select(id),
@@ -333,6 +351,7 @@ export const api: Api = createApi({
   setDockedSizes: async (sizes) => (await backend()).setDockedSizes(sizes),
   openRepository: async (path) => (await backend()).openRepository(path),
   rebuildIndex: async () => (await backend()).rebuildIndex(),
+  useScipIndex: async (path) => (await backend()).useScipIndex(path),
   listRecent: async () => (await backend()).listRecent(),
   openRecent: async (id) => (await backend()).openRecent(id),
   forgetRecent: async (id) => (await backend()).forgetRecent(id),

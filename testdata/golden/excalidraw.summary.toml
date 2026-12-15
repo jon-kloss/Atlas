@@ -6,20 +6,20 @@ commit = "a2ec2889babf7d2295469c6d90ebe77fae57df84"
 atlas_version = "0.0.0"
 dump_format = "atlas-graph-dump 2"
 extract_format = 14
-digest = "blake3:3884100f4f83549f070c5e29c36fa777dd131daec0ea85ac9f586c77d3d20bee"
-dump_lines = 51355
-dump_bytes = 3958031
+digest = "blake3:b49d368bf9981fa68508675d4e12d1796c4d6a2aad1cb158dc401623fa784b77"
+dump_lines = 50226
+dump_bytes = 3866424
 sample_files = 200
 
 [counts]
 files = 1116
 units = 8
 modules = 111
-symbols = 3656
-edges = 16371
-sites = 26749
-text_rows = 4185
-generated = 28
+symbols = 3489
+edges = 16087
+sites = 26237
+text_rows = 4017
+generated = 29
 vendored = 0
 symlink = 0
 lfs_pointer = 0
@@ -29,8 +29,8 @@ minified = 0
 Asset = 288
 Config = 114
 Doc = 48
-Generated = 28
-Source = 534
+Generated = 29
+Source = 533
 Test = 104
 
 [files_by_language]
@@ -41,9 +41,9 @@ TypeScript = 259
 
 [symbols_by_kind]
 Class = 65
-Constant = 859
+Constant = 858
 Enum = 3
-Function = 1605
+Function = 1439
 Interface = 116
 Method = 613
 Type = 395

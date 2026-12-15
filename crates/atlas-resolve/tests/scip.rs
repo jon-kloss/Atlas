@@ -719,6 +719,29 @@ fn measure_large_index() {
         rss().map_or(0, |b| b >> 20),
     );
     assert_eq!(c.scores[&(LangGroup::Python, EdgeKind::Calls)].tp[0], 0);
+    // What an open session keeps of the import (#457): every document's
+    // Exact edges and sites, counted as `atlas-index`'s `ScipLive::bytes`
+    // counts them (vector capacities plus 64 bytes per file, and the map's
+    // entry).
+    let t = std::time::Instant::now();
+    let impls = scip::import::implementations_by_doc(&index, &map);
+    let (mut kept, mut edges, mut sites) = (0usize, 0usize, 0usize);
+    for di in 0..index.docs.len() {
+        let im = impls.get(&(di as u32)).cloned().unwrap_or_default();
+        let f = scip::import::scip_edges(&index, &map, &repo, di as u32, di as u32, &im);
+        edges += f.edges.edges.len();
+        sites += f.edges.sites.len();
+        kept += f.edges.edges.capacity() * std::mem::size_of::<atlas_resolve::core::EdgeOut>()
+            + f.edges.sites.capacity() * std::mem::size_of::<atlas_resolve::core::SiteOut>()
+            + 64
+            + std::mem::size_of::<(atlas_core::NodeId, atlas_resolve::core::FileEdges)>();
+    }
+    println!(
+        "kept plan: {edges} Exact edges, {sites} sites over {} files: about {:.1} MB, built in {:.2} s",
+        index.docs.len(),
+        kept as f64 / (1 << 20) as f64,
+        t.elapsed().as_secs_f64(),
+    );
     std::fs::remove_dir_all(dir).ok();
 }
 
