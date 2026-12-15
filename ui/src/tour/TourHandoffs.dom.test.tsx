@@ -149,3 +149,41 @@ test("a focus request is dropped when the focus went elsewhere, never left pendi
   expect(tourStore.getState().wantFocus).toBeNull();
   elsewhere.remove();
 });
+
+test("when the stop list changes, a tour closed part-way returns to the same kind of stop (#609)", async () => {
+  const api = await open();
+  await next(3);
+  expect(card().textContent).toContain("Stop 4 of 6");
+  const heart = tourStore.getState().briefing!.tour[3].kind;
+  fireEvent.keyDown(card(), { key: "Escape" });
+  await settle();
+  // A refresh with the first two stops gone: the heart is now stop 2 of 4.
+  const full = await api.getBriefing();
+  held.api = { ...api, getBriefing: async () => ({ ...full, tour: full.tour.slice(2) }) };
+  const m = atlasStore.getState().mirror!;
+  act(() => {
+    atlasStore.setState({ mirror: { ...m, links: { ...m.links, generation: m.links.generation + 1 } } });
+  });
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Return to the tour (stop 2 of 4)" }));
+  await settle();
+  expect(card().getAttribute("data-stop")).toBe(heart);
+});
+
+test("when the stop list changes, Explore from here returns to the same kind of stop (#609)", async () => {
+  const api = await open();
+  await next(3);
+  const heart = tourStore.getState().briefing!.tour[3].kind;
+  fireEvent.click(within(card()).getByRole("button", { name: "Explore from here" }));
+  await settle();
+  const full = await api.getBriefing();
+  held.api = { ...api, getBriefing: async () => ({ ...full, tour: full.tour.slice(2) }) };
+  const m = atlasStore.getState().mirror!;
+  act(() => {
+    atlasStore.setState({ mirror: { ...m, links: { ...m.links, generation: m.links.generation + 1 } } });
+  });
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Return to the tour (stop 2 of 4)" }));
+  await settle();
+  expect(card().getAttribute("data-stop")).toBe(heart);
+});

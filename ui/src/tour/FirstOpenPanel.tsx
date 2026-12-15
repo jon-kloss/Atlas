@@ -217,7 +217,18 @@ export function FirstOpenPanel() {
           clearTourLight();
           return;
         }
-        const clamped = { ...now, stop: Math.min(now.stop, Math.max(0, data.tour.length - 1)) };
+        // The stop list can change (connections found later add stops): the
+        // tour stays on the same kind of stop when it is still there (#609).
+        // The stop recorded for "return to the tour" follows it the same way.
+        const old = tourStore.getState().briefing?.tour ?? [];
+        const follow = (at: number) => {
+          const kind = old[at]?.kind;
+          const same = kind == null ? -1 : data.tour.findIndex((s) => s.kind === kind);
+          return same >= 0 ? same : Math.min(at, Math.max(0, data.tour.length - 1));
+        };
+        const clamped = { ...now, stop: follow(now.stop) };
+        const seen = tourStore.getState().seen;
+        if (seen != null && seen.tour === "paused" && old.length > 0 && follow(seen.stop) !== seen.stop) record({ ...seen, stop: follow(seen.stop) });
         tourStore.setState({ briefing: data, tour: clamped });
         if (clamped.status === "running") showStop(data.tour[clamped.stop]);
       })
