@@ -713,6 +713,22 @@ fn an_empty_folder() {
 }
 
 #[test]
+fn files_only_at_the_root_still_have_a_city() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("flat");
+    put(&root, "main.py", "import util\n");
+    put(&root, "util.py", "def f():\n    pass\n");
+    let store = cold(&root, 1, false);
+    let b = briefing(&store).unwrap();
+    check_traceable(&store, &b);
+    let stops: Vec<StopKind> = b.tour.iter().map(|s| s.kind).collect();
+    assert_eq!(stops, [StopKind::City, StopKind::WhereNext]);
+    let city: Vec<&str> = b.tour[0].camera.iter().map(|n| n.path.as_str()).collect();
+    assert_eq!(city, ["main.py", "util.py"]);
+    assert_eq!(b.tour[0].sentences.len(), 1);
+}
+
+#[test]
 fn bad_input_is_an_error_not_a_panic() {
     let tmp = tempfile::tempdir().unwrap();
     let missing = tmp.path().join("nonexistent");

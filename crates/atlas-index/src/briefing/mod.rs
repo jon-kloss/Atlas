@@ -386,7 +386,8 @@ pub fn check_folder(path: &Path) -> Result<()> {
 /// Open a stored index for the briefing, read-only. A missing path, a
 /// path that is not a regular file, a file that is not a graph store and a
 /// store of another schema version are each an [`AtlasError::Invalid`]
-/// that says why (#579).
+/// that says why (#579); a store that cannot be read for another reason
+/// (locked, no permission) is that error, not bad input.
 pub fn open_store(path: &Path) -> Result<Store> {
     let bad = |why: String| AtlasError::Invalid(format!("{}: {why}", path.display()));
     match std::fs::metadata(path) {
@@ -394,9 +395,23 @@ pub fn open_store(path: &Path) -> Result<Store> {
         Ok(_) => return Err(bad("not a file".into())),
         Err(e) => return Err(bad(e.to_string())),
     }
-    let not_store = |_| bad("not an Atlas index".into());
-    let store = Store::open_read_only(path).map_err(not_store)?;
-    let version = store.meta(meta_key::SCHEMA_VERSION).map_err(not_store)?;
+    // A file that is not SQLite, or SQLite with no meta table, is not an
+    // index; any other error (locked, unreadable) passes through as is.
+    let mut head = [0u8; 16];
+    let read = std::fs::File::open(path)
+        .and_then(|mut f| std::io::Read::read(&mut f, &mut head))
+        .map_err(|e| AtlasError::io_at(path, &e))?;
+    if head[..read] != b"SQLite format 3\0"[..read] {
+        return Err(bad("not an Atlas index".into()));
+    }
+    let store = Store::open_read_only(path)?;
+    let version = match store.meta(meta_key::SCHEMA_VERSION) {
+        Ok(v) => v,
+        Err(e) if e.to_string().contains("no such table") => {
+            return Err(bad("not an Atlas index".into()));
+        }
+        Err(e) => return Err(e),
+    };
     if version.as_deref() != Some(SCHEMA_VERSION.to_string().as_str()) {
         return Err(bad(format!(
             "an index of schema version {}, expected {SCHEMA_VERSION}",
@@ -1418,6 +1433,19 @@ impl<'a> Cx<'a> {
             ));
         } else if self.ov.files.is_empty() {
             city.missing = Some(Missing::of(MissingKind::Files));
+        } else {
+            // Files only at the root, no district (#579): the city is those
+            // files, said as the parts row says them.
+            let mut top: Vec<Ix> = self
+                .g
+                .roots()
+                .filter(|&r| self.g.is_live(r) && self.g.kind(r) == NodeKind::File)
+                .collect();
+            top.sort_unstable_by(|a, b| self.g.path(*a).cmp(self.g.path(*b)));
+            city.camera = top.iter().map(|&f| self.nref(f)).collect();
+            city.focus = city.camera.iter().take(STOP_NODES).cloned().collect();
+            city.sentences
+                .extend(self.parts().sentences.into_iter().take(1));
         }
         city.handoff.push(Handoff::Map);
 

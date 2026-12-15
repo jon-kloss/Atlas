@@ -39,11 +39,12 @@ fn fail(code: u8, message: impl std::fmt::Display) -> ExitCode {
     ExitCode::from(code)
 }
 
-/// Bad input: the reason alone, without the error kind.
+/// Bad input (an `Invalid` error) exits 2 with the reason alone; any
+/// other error is a failure, exit 1.
 fn bad_input(e: AtlasError) -> ExitCode {
     match e {
         AtlasError::Invalid(m) => fail(2, m),
-        e => fail(2, e),
+        e => fail(1, e),
     }
 }
 
