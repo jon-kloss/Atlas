@@ -14,7 +14,9 @@ import { CodeTab, type CodeTarget } from "../code/CodeTab.tsx";
 import { codeSession } from "../code/session.ts";
 import { useCodeRequest, useConnection, useLocation, useSelection } from "../state/selectors.ts";
 import { codeStrings, connectionsStrings, inspectorStrings as t } from "../strings.ts";
+import { historyStrings } from "../strings/history.ts";
 import { ConnectionsTab } from "./ConnectionsTab.tsx";
+import { HistoryTab } from "./history/HistoryTab.tsx";
 import { CONNECTIONS_TAB, onShowConnectionsTab } from "./showTab.ts";
 import { OpenInEditor } from "./OpenInEditor.tsx";
 import { FileOverview } from "./FileOverview.tsx";
@@ -29,10 +31,13 @@ import { useOverview } from "./useOverview.ts";
 import { TourReturnBar } from "../tour/FirstOpenPanel.tsx";
 import "./inspector.css";
 
+const HISTORY_TAB = "history";
+
 const TABS: readonly TabSpec[] = [
   { id: "overview", label: t.tabOverview },
   { id: "code", label: codeStrings.tabCode },
   { id: CONNECTIONS_TAB, label: connectionsStrings.tab },
+  { id: HISTORY_TAB, label: historyStrings.tab },
 ];
 
 const readable = (n: NodeRef | null | undefined): n is NodeRef => n?.kind === "file" || n?.kind === "symbol";
@@ -180,6 +185,7 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
             }}
           />
         )}
+        {tab === HISTORY_TAB && <HistoryTab selection={selection} />}
         {tab === "overview" && readable(selection) && (
           <button type="button" className="link-button" onClick={() => setTab("code")}>
             {codeStrings.showCode}

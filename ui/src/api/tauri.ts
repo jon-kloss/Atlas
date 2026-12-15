@@ -115,6 +115,9 @@ export function createTauriBackend(): ApiBackend {
     async listSymbols(file) {
       return unwrap(await listSymbols(file));
     },
+    async getHistory(node) {
+      return unwrap(await commands.getHistory(node));
+    },
     async getRepoOverview() {
       return unwrap(await commands.getRepoOverview());
     },

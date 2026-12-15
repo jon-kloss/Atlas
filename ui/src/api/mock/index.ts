@@ -36,6 +36,7 @@ import { mockContainerOverview, mockRankedFiles, mockRepoOverview } from "./cont
 import { mockOverview, mockSymbols } from "./overview.ts";
 import { createMockFiles, type MockFiles } from "./files.ts";
 import { mockRects } from "./minimap.ts";
+import { createMockHistory } from "./history.ts";
 import { createMockLinks } from "./links.ts";
 import { alignClassCounts, countsFromTools } from "./lensCounts.ts";
 import { mockLight, mockMarks } from "./highlight.ts";
@@ -183,6 +184,7 @@ export function createMockBackend(
 
   return {
     ...links,
+    ...createMockHistory(() => scenario.nodes, () => current().repo != null, () => current().history.phase),
     ...createMockIntros(),
     ...createMockBriefing(() => scenario.briefing, scenario.firstOpen, () => current().repo != null),
     async getMinimap() {

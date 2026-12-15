@@ -239,6 +239,144 @@ impl Store {
     }
 }
 
+/// Files per query in the history summaries: well under SQLite's limit of
+/// bound values.
+const SUMMARY_CHUNK: usize = 500;
+
+/// One file's history in short: the commits that touched it and when.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileHistory {
+    pub file: NodeId,
+    /// History rows: one per commit that changed the file.
+    pub commits: u32,
+    /// Committer times of the oldest and newest of them.
+    pub first: i64,
+    pub last: i64,
+}
+
+/// What one author did over a set of files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AuthorTotals {
+    /// `author.id`.
+    pub author: u32,
+    /// History rows of this author.
+    pub commits: u64,
+    /// Blamed lines of this author (0 until blame is stored).
+    pub lines: u64,
+}
+
+fn placeholders(n: usize) -> String {
+    let mut s = String::with_capacity(n * 2);
+    for i in 0..n {
+        s.push_str(if i == 0 { "?" } else { ",?" });
+    }
+    s
+}
+
+impl Store {
+    /// Commit count and first and last commit time per file, for the files
+    /// that have history; files without history are left out. Order is by
+    /// file id within a chunk, so sort the result if order matters.
+    pub fn file_histories(&self, files: &[NodeId]) -> Result<Vec<FileHistory>> {
+        let mut out = Vec::new();
+        for chunk in files.chunks(SUMMARY_CHUNK) {
+            let sql = format!(
+                "SELECT n.hash, count(*), min(h.commit_time), max(h.commit_time) FROM history h \
+                 JOIN node n ON n.id = h.file WHERE n.hash IN ({}) GROUP BY n.hash",
+                placeholders(chunk.len())
+            );
+            let mut st = self.conn.prepare_cached(&sql).map_err(db_err)?;
+            let rows = st
+                .query_map(
+                    rusqlite::params_from_iter(chunk.iter().map(|f| f.as_i64())),
+                    |r| {
+                        Ok(FileHistory {
+                            file: NodeId::from_i64(r.get(0)?),
+                            commits: r.get(1)?,
+                            first: r.get(2)?,
+                            last: r.get(3)?,
+                        })
+                    },
+                )
+                .map_err(db_err)?;
+            for r in rows {
+                out.push(r.map_err(db_err)?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Per author, the commits and blamed lines over `files`, by author id.
+    pub fn author_totals(&self, files: &[NodeId]) -> Result<Vec<AuthorTotals>> {
+        let mut by: std::collections::BTreeMap<u32, (u64, u64)> = Default::default();
+        for chunk in files.chunks(SUMMARY_CHUNK) {
+            let ph = placeholders(chunk.len());
+            let args = || rusqlite::params_from_iter(chunk.iter().map(|f| f.as_i64()));
+            let mut st = self
+                .conn
+                .prepare_cached(&format!(
+                    "SELECT h.author, count(*) FROM history h JOIN node n ON n.id = h.file \
+                     WHERE n.hash IN ({ph}) GROUP BY h.author"
+                ))
+                .map_err(db_err)?;
+            let rows = st
+                .query_map(args(), |r| Ok((r.get::<_, u32>(0)?, r.get::<_, i64>(1)?)))
+                .map_err(db_err)?;
+            for r in rows {
+                let (a, c) = r.map_err(db_err)?;
+                by.entry(a).or_default().0 += c as u64;
+            }
+            let mut st = self
+                .conn
+                .prepare_cached(&format!(
+                    "SELECT b.author, sum(b.lines) FROM blame b JOIN node n ON n.id = b.file \
+                     WHERE n.hash IN ({ph}) GROUP BY b.author"
+                ))
+                .map_err(db_err)?;
+            let rows = st
+                .query_map(args(), |r| Ok((r.get::<_, u32>(0)?, r.get::<_, i64>(1)?)))
+                .map_err(db_err)?;
+            for r in rows {
+                let (a, l) = r.map_err(db_err)?;
+                by.entry(a).or_default().1 += l as u64;
+            }
+        }
+        Ok(by
+            .into_iter()
+            .map(|(author, (commits, lines))| AuthorTotals {
+                author,
+                commits,
+                lines,
+            })
+            .collect())
+    }
+
+    /// The names (never the e-mails) of the authors with these ids; an id
+    /// with no row is left out.
+    pub fn author_names(&self, ids: &[u32]) -> Result<Vec<(u32, String)>> {
+        let mut out = Vec::new();
+        for chunk in ids.chunks(SUMMARY_CHUNK) {
+            let sql = format!(
+                "SELECT id, name FROM author WHERE id IN ({})",
+                placeholders(chunk.len())
+            );
+            let mut st = self.conn.prepare_cached(&sql).map_err(db_err)?;
+            let rows = st
+                .query_map(rusqlite::params_from_iter(chunk.iter()), |r| {
+                    Ok((
+                        r.get::<_, u32>(0)?,
+                        r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    ))
+                })
+                .map_err(db_err)?;
+            for r in rows {
+                out.push(r.map_err(db_err)?);
+            }
+        }
+        Ok(out)
+    }
+}
+
 fn row_from(r: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryRow> {
     Ok(HistoryRow {
         file: NodeId::from_i64(r.get(0)?),

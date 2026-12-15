@@ -26,6 +26,7 @@ pub mod briefing;
 pub mod custom_lens;
 mod driver;
 pub mod highlight;
+pub mod history;
 pub mod lenses;
 pub mod live;
 pub mod nodes;

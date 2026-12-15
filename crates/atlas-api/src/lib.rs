@@ -71,6 +71,7 @@ pub mod briefing;
 pub mod export;
 pub mod file;
 pub mod frame;
+pub mod history;
 pub mod lens;
 pub mod links;
 pub mod overview;
