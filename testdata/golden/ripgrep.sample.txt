@@ -2365,7 +2365,7 @@ node c12ca5e42fd01fd5 Symbol/Function path="crates/core/flags/doc/version.rs" na
 node 60116c17d354fce7 Symbol/Function path="crates/core/flags/doc/version.rs" name="sign" parent=e3cda7a5d2d2e146 file=e3cda7a5d2d2e146 lines=171-173 lang=Rust flags=- hash=-
   metrics Complexity=2
 node b48d5d2c6b3a9451 File/Source path="crates/core/flags/hiargs.rs" name="hiargs.rs" parent=12839b6c46d6ee3f file=- lines=0-0 lang=Rust flags=- hash=5c4c759889d9decfd3cccba495a37f3dbe6446bb34bfed80648fb1dc0851c798
-  metrics Loc=1223 Bytes=64814 TotalLines=1658 FirstCommitTime=1697493939 SymbolCount=54 FileComplexity=214 Reach=13 FanIn=3 FanOut=25 CycleSize=13 TestsReaching=0
+  metrics Loc=1223 Bytes=64814 TotalLines=1658 FirstCommitTime=1697493939 SymbolCount=54 FileComplexity=214 Reach=13 FanIn=3 FanOut=26 CycleSize=13 TestsReaching=0
 node 763297610f3179d0 Symbol/Struct path="crates/core/flags/hiargs.rs" name="HiArgs" parent=b48d5d2c6b3a9451 file=b48d5d2c6b3a9451 lines=39-110 lang=Rust flags=- hash=-
 node f7720237f6169c3c Symbol/Method path="crates/core/flags/hiargs.rs" name="HiArgs::from_low_args" parent=763297610f3179d0 file=b48d5d2c6b3a9451 lines=117-340 lang=Rust flags=- hash=-
   metrics Complexity=32
@@ -2585,7 +2585,7 @@ node 032a94715390ca91 Symbol/Enum path="crates/core/flags/parse.rs" name="ParseR
 node cbaa54ec3453c2ab Symbol/Method path="crates/core/flags/parse.rs" name="ParseResult::and_then" parent=032a94715390ca91 file=ea6cad3bc4c7ef5b lines=36-45 lang=Rust flags=- hash=-
   metrics Complexity=3
 node 7c47d8ccbd4d926a Symbol/Function path="crates/core/flags/parse.rs" name="parse" parent=ea6cad3bc4c7ef5b file=ea6cad3bc4c7ef5b lines=49-54 lang=Rust flags=- hash=-
-  metrics Complexity=2 Unused=1
+  metrics Complexity=2
 node cde85fca134533c4 Symbol/Function path="crates/core/flags/parse.rs" name="parse_low" parent=ea6cad3bc4c7ef5b file=ea6cad3bc4c7ef5b lines=64-113 lang=Rust flags=- hash=-
   metrics Complexity=7
 node fb5b8ceff7b5c684 Symbol/Function path="crates/core/flags/parse.rs" name="set_log_levels" parent=ea6cad3bc4c7ef5b file=ea6cad3bc4c7ef5b lines=116-128 lang=Rust flags=- hash=-
@@ -6404,19 +6404,16 @@ node a7da429a4c966277 Symbol/Method path="crates/searcher/src/sink.rs" name="Sin
   metrics Complexity=1
 node 4e3466bbfe5556d4 Symbol/Struct path="crates/searcher/src/sink.rs" name="sinks::UTF8" parent=f7522156b9e61023 file=f7522156b9e61023 lines=540-542 lang=Rust flags=EXPORTED hash=-
 node 0052977bac6e0cc9 Symbol/Type path="crates/searcher/src/sink.rs" name="sinks::<UTF8 as Sink>::Error" parent=4e3466bbfe5556d4 file=f7522156b9e61023 lines=548-548 lang=Rust flags=- hash=-
-  metrics Unused=1
 node ea5616e39bac59f3 Symbol/Method path="crates/searcher/src/sink.rs" name="sinks::<UTF8 as Sink>::matched" parent=4e3466bbfe5556d4 file=f7522156b9e61023 lines=550-567 lang=Rust flags=- hash=-
-  metrics Complexity=3 Unused=1
+  metrics Complexity=3
 node 1afd57d56c8a52a0 Symbol/Struct path="crates/searcher/src/sink.rs" name="sinks::Lossy" parent=f7522156b9e61023 file=f7522156b9e61023 lines=588-590 lang=Rust flags=EXPORTED hash=-
 node 730c5f5c94eefe49 Symbol/Type path="crates/searcher/src/sink.rs" name="sinks::<Lossy as Sink>::Error" parent=1afd57d56c8a52a0 file=f7522156b9e61023 lines=596-596 lang=Rust flags=- hash=-
-  metrics Unused=1
 node aa76bc34b3f1e8f0 Symbol/Method path="crates/searcher/src/sink.rs" name="sinks::<Lossy as Sink>::matched" parent=1afd57d56c8a52a0 file=f7522156b9e61023 lines=598-621 lang=Rust flags=- hash=-
-  metrics Complexity=3 Unused=1
+  metrics Complexity=3
 node 2cfbdd98f21a3409 Symbol/Struct path="crates/searcher/src/sink.rs" name="sinks::Bytes" parent=f7522156b9e61023 file=f7522156b9e61023 lines=638-640 lang=Rust flags=EXPORTED hash=-
 node d9fc7937f203e8d8 Symbol/Type path="crates/searcher/src/sink.rs" name="sinks::<Bytes as Sink>::Error" parent=2cfbdd98f21a3409 file=f7522156b9e61023 lines=646-646 lang=Rust flags=- hash=-
-  metrics Unused=1
 node bd163355aa83f50a Symbol/Method path="crates/searcher/src/sink.rs" name="sinks::<Bytes as Sink>::matched" parent=2cfbdd98f21a3409 file=f7522156b9e61023 lines=648-661 lang=Rust flags=- hash=-
-  metrics Complexity=2 Unused=1
+  metrics Complexity=2
 node a89f4af414fb3660 File/Source path="crates/searcher/src/testutil.rs" name="testutil.rs" parent=2b86e5bafd62a347 file=- lines=0-0 lang=Rust flags=- hash=538ebc35a07539e148a605b06173ca8b9fbc8f5edb712d2e159363c581b62c55
   metrics Loc=591 Bytes=27568 TotalLines=797 FirstCommitTime=1525008592 SymbolCount=49 FileComplexity=78 Reach=38 FanIn=4 FanOut=3 CycleSize=6 TestsReaching=0
 node c1c5a735774c8a40 Symbol/Struct path="crates/searcher/src/testutil.rs" name="RegexMatcher" parent=a89f4af414fb3660 file=a89f4af414fb3660 lines=24-28 lang=Rust flags=- hash=-
