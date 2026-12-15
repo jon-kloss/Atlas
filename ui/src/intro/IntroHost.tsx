@@ -27,16 +27,27 @@ function useRoom(active: boolean): { left: number; right: number } {
   const [room, setRoom] = useState({ left: 0, right: 0 });
   useLayoutEffect(() => {
     if (!active) return;
+    // Docked webviews are one column: the card fills it.
+    if (document.querySelector(".docked") != null) return;
+    const els = [".region-corner", ".region-inspector", ".region-status"].map((q) => document.querySelector(q));
     const measure = () => {
-      const corner = document.querySelector(".region-corner")?.getBoundingClientRect();
-      const inspector = document.querySelector(".region-inspector")?.getBoundingClientRect();
+      const [corner, inspector, status] = els.map((el) => el?.getBoundingClientRect());
       const left = corner ? Math.round(corner.right) : 0;
-      const right = inspector && inspector.width > 0 ? Math.max(0, Math.round(window.innerWidth - inspector.left)) : 0;
-      setRoom((r) => (r.left === left && r.right === right ? r : { left, right }));
+      const edge = Math.min(inspector && inspector.width > 0 ? inspector.left : window.innerWidth, status ? status.left : window.innerWidth);
+      const right = Math.max(0, Math.round(window.innerWidth - edge));
+      // Too little room between them: use the whole width rather than a sliver.
+      const ok = window.innerWidth - left - right >= 240;
+      const next = ok ? { left, right } : { left: 0, right: 0 };
+      setRoom((r) => (r.left === next.left && r.right === next.right ? r : next));
     };
     measure();
     window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    for (const el of els) if (el) watch?.observe(el);
+    return () => {
+      window.removeEventListener("resize", measure);
+      watch?.disconnect();
+    };
   }, [active]);
   return room;
 }
@@ -54,13 +65,20 @@ export function IntroHost({ store = defaultStore }: { store?: StoreApi<IntroStor
     const reach = (id: string | null) => {
       if (id != null && hasRepoRef.current) store.getState().reach(id);
     };
-    const arm = () => store.getState().arm();
+    // Arrivals count only soon after the user acted: a background change
+    // (a relink after a save) never brings a card up on its own.
+    let lastAct = 0;
+    const arm = () => {
+      lastAct = Date.now();
+      store.getState().arm();
+    };
     // What was true at the last look: only what turns true after the user
     // has acted is an arrival.
     let before: ReadonlySet<string> = new Set();
     const scan = () => {
+      if (INTROS.every((d) => seen().has(d.id))) return;
       const now = [...stated(INTROS, atlasStore.getState().mirror ?? EMPTY_SNAPSHOT, seen()), ...appeared(INTROS, document, seen())];
-      const arrived = store.getState().armed ? arrivals(INTROS, before, now) : null;
+      const arrived = store.getState().armed && Date.now() - lastAct < 2000 ? arrivals(INTROS, before, now) : null;
       before = new Set(now);
       reach(arrived);
     };
@@ -86,6 +104,7 @@ export function IntroHost({ store = defaultStore }: { store?: StoreApi<IntroStor
     document.addEventListener("change", onFocus, true);
     document.addEventListener("focusin", onFocus, true);
     document.addEventListener("keydown", onKey, true);
+    document.addEventListener("wheel", arm, true);
     // Elements that show up, and state that reaches a value, after the user has acted.
     let frame = 0;
     const later = () => {
@@ -104,6 +123,7 @@ export function IntroHost({ store = defaultStore }: { store?: StoreApi<IntroStor
       document.removeEventListener("change", onFocus, true);
       document.removeEventListener("focusin", onFocus, true);
       document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("wheel", arm, true);
       watch.disconnect();
       unsubscribe();
       if (frame !== 0) cancelAnimationFrame(frame);

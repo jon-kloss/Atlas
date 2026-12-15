@@ -6,7 +6,8 @@
 //! The list is per user, not per repository: `intros.json` in the root of
 //! the cache folder (SDD 18.4). Nothing is written to a repository. A
 //! missing or damaged file is an empty list (every introduction shows
-//! once more), never an error. The ids are the interface's own names for
+//! once more), never an error. Two app instances can lose each other's
+//! ids (the lock is in-process); the cost is one introduction shown again. The ids are the interface's own names for
 //! its introductions (`lens.cycles`), never repository text.
 
 use std::path::{Path, PathBuf};
@@ -51,6 +52,10 @@ pub fn read_seen(path: &Path) -> Vec<String> {
         .and_then(|b| serde_json::from_slice::<OnDisk>(&b).ok())
         .map(|d| d.seen)
         .unwrap_or_default()
+        .into_iter()
+        .filter(|id| valid(id))
+        .take(MAX_IDS)
+        .collect()
 }
 
 /// Adds `ids` to the file at `path`. Invalid ids are refused as a whole, so
@@ -75,7 +80,10 @@ pub fn add_seen(path: &Path, ids: &[String]) -> Result<Vec<String>, ApiError> {
             seen.push(id.clone());
         }
     }
-    seen.truncate(MAX_IDS);
+    // Keep the newest: drop from the front.
+    if seen.len() > MAX_IDS {
+        seen.drain(..seen.len() - MAX_IDS);
+    }
     let dir = path
         .parent()
         .ok_or_else(|| internal("the introductions file has no folder"))?;
@@ -83,8 +91,11 @@ pub fn add_seen(path: &Path, ids: &[String]) -> Result<Vec<String>, ApiError> {
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = path.with_extension(format!("json.{}.{n}.tmp", std::process::id()));
     let body = serde_json::to_vec(&OnDisk { seen: seen.clone() }).map_err(internal)?;
-    std::fs::write(&tmp, body).map_err(internal)?;
-    std::fs::rename(&tmp, path).map_err(internal)?;
+    let written = std::fs::write(&tmp, body).and_then(|()| std::fs::rename(&tmp, path));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(internal(e));
+    }
     Ok(seen)
 }
 
@@ -159,6 +170,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE_NAME);
         let ids: Vec<String> = (0..MAX_IDS + 10).map(|i| format!("id{i}")).collect();
-        assert_eq!(add_seen(&path, &ids).unwrap().len(), MAX_IDS);
+        let got = add_seen(&path, &ids).unwrap();
+        assert_eq!(got.len(), MAX_IDS);
+        assert_eq!(
+            got.last().unwrap(),
+            &format!("id{}", MAX_IDS + 9),
+            "the newest is kept"
+        );
     }
 }

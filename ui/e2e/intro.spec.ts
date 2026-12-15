@@ -93,10 +93,7 @@ test("the card in both themes", async ({ page, open, shot }) => {
   await page.waitForTimeout(300);
   await shot("night");
   if (process.env.CI) await expect(card(page)).toHaveScreenshot("card-night.png");
-  await page.evaluate(async () => {
-    await import("/e2eApi.js");
-    await (window as unknown as { __atlasApi: { setTheme(t: string): Promise<void> } }).__atlasApi.setTheme("blueprint");
-  });
+  await page.evaluate(`(async () => { await import("/e2eApi.js"); await window.__atlasApi.setTheme("blueprint"); })()`);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "blueprint");
   await expect(card(page)).toBeVisible();
   await shot("blueprint");

@@ -56,8 +56,8 @@ export const statusStrings = {
       `${file}: exact connections from a SCIP index for the files it covers; stale documents keep the connections found by static analysis.`,
   },
   /**
-   * Its introduction at first contact (decision 0039), shown by story 30's
-   * mechanism; nothing shows it yet.
+   * Its introduction at first contact (decision 0039), shown by the
+   * introductions in ui/src/intro (#368).
    */
   scipIntro:
     "Connections come from static analysis. Point Atlas at a SCIP index of this repository and the files it covers get exact connections; the status area says how many documents were used.",
@@ -403,7 +403,7 @@ export const legend = {
 
 /**
  * Introductions of the graph lenses (decision 0039, three levels), kept
- * here until the shared introduction mechanism (M2 story 30) shows them.
+ * here; ui/src/intro (#368) shows them.
  * Level 1: found in the Lenses panel next to Structure and Size. Level 2:
  * choosing one is a click; the legend explains colour and height. Level 3:
  * the question each answers about this repository.
