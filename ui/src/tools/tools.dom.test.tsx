@@ -178,3 +178,58 @@ test("while a new selection loads, the old node's answer is not shown; a cut ans
     "Only the first 1 files are lit on the map.",
   );
 });
+
+test("Export CSV and JSON write the listed files; cancelling says nothing; a refusal is shown", async () => {
+  const exportList = vi.spyOn(api, "exportList");
+  await select(bold.id);
+  const panel = openTools();
+  fireEvent.click(await within(panel).findByRole("checkbox", { name: "Include Possible connections" }));
+  await waitFor(() => expect(summary()).toBe("2 files in 1 district depend on this, within 2 layers."));
+  const group = within(panel).getByRole("group", { name: "Export this list" });
+
+  fireEvent.click(within(group).getByRole("button", { name: "Export CSV" }));
+  await waitFor(() =>
+    expect(screen.getByTestId("export-status").textContent).toBe("Saved 2 rows to /mock/exports/blast-radius.csv."),
+  );
+  const [table, format] = exportList.mock.calls[0];
+  expect(format).toBe("csv");
+  expect(table.name).toBe("blast-radius");
+  expect(table.columns).toEqual(["depth", "name", "path"]);
+  // Nearest layer first; names and paths as the repository has them.
+  expect(table.rows.map((r) => r[0])).toEqual([1, 2]);
+  expect(table.rows.map((r) => r[2])).toEqual([main.path, lib.path]);
+
+  fireEvent.click(within(group).getByRole("button", { name: "Export JSON" }));
+  await waitFor(() => expect(exportList).toHaveBeenCalledTimes(2));
+  expect(exportList.mock.calls[1][1]).toBe("json");
+
+  // The user closes the dialog: nothing to say.
+  exportList.mockResolvedValueOnce(null);
+  fireEvent.click(within(group).getByRole("button", { name: "Export CSV" }));
+  await waitFor(() => expect(screen.getByTestId("export-status").textContent).toBe(""));
+
+  exportList.mockRejectedValueOnce(new ApiFailure({ code: "refused", message: "that path is a folder" }));
+  fireEvent.click(within(group).getByRole("button", { name: "Export JSON" }));
+  expect((await within(panel).findByRole("alert")).textContent).toBe("that path is a folder");
+});
+
+test("the export buttons are not there while nothing is listed", async () => {
+  await select(main.id);
+  const panel = openTools();
+  await waitFor(() => expect(summary()).toBeTruthy());
+  fireEvent.click(within(panel).getByRole("radio", { name: "1, direct dependants only" }));
+  await select(bold.id);
+  await waitFor(() => expect(summary()).toBe("Nothing depends on this directly."));
+  expect(within(panel).queryByRole("group", { name: "Export this list" })).toBeNull();
+});
+
+test("the export status goes when another file is selected", async () => {
+  await select(bold.id);
+  const panel = openTools();
+  fireEvent.click(await within(panel).findByRole("checkbox", { name: "Include Possible connections" }));
+  await waitFor(() => expect(summary()).toBe("2 files in 1 district depend on this, within 2 layers."));
+  fireEvent.click(within(panel).getByRole("button", { name: "Export CSV" }));
+  await waitFor(() => expect(screen.getByTestId("export-status").textContent).toMatch(/^Saved 2 rows/));
+  await select(lib.id);
+  await waitFor(() => expect(screen.queryByTestId("export-status")?.textContent ?? "").toBe(""));
+});
