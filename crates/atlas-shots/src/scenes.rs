@@ -487,6 +487,19 @@ pub const SCENES: &[Scene] = &[
         min_cover: 0.3,
     },
     Scene {
+        name: "night-custom-district",
+        title: "Demo city, district, Night, Custom lens (synthetic values and heights from a pattern, as a lens file would give)",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: Some(LensId::Custom),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
         name: "million-whole",
         title: "1,000,000 buildings in regions, whole, Night, labels: region blocks",
         city: City::Million,
@@ -989,6 +1002,22 @@ fn lens_input(source: &SceneSource, id: LensId) -> LensInput {
                 LensColour::Classes(
                     b.iter().map(|b| u8::from(member(b.module))).collect(),
                     &atlas_scene::lens::defs::CYCLE_CLASSES,
+                ),
+            )
+        }
+        // A lens file that names most files: values and heights from a
+        // pattern, and every ninth file left out (0).
+        LensId::Custom => {
+            let named = |i: usize| i % 9 != 4;
+            (
+                b.iter()
+                    .enumerate()
+                    .map(|(i, _)| if named(i) { (i % 13) as f32 * 3.0 } else { 0.0 })
+                    .collect(),
+                LensColour::Sequential(
+                    (0..b.len())
+                        .map(|i| if named(i) { ((i * 7) % 31) as f32 } else { 0.0 })
+                        .collect(),
                 ),
             )
         }

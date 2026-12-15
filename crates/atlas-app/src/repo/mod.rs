@@ -23,6 +23,7 @@
 //! layout lock and the log live in the cache folder (SDD 18.4, 20).
 
 pub mod briefing;
+pub mod custom_lens;
 mod driver;
 pub mod highlight;
 pub mod lenses;
@@ -110,6 +111,7 @@ pub fn scene_lens(lens: LensId) -> atlas_scene::LensId {
         LensId::Age => atlas_scene::LensId::Age,
         LensId::Owners => atlas_scene::LensId::Owners,
         LensId::KnowledgeRisk => atlas_scene::LensId::KnowledgeRisk,
+        LensId::Custom => atlas_scene::LensId::Custom,
     }
 }
 
@@ -440,6 +442,11 @@ impl RepoSession {
 
     pub fn set_theme(&self, theme: atlas_api::Theme) {
         self.send(Msg::Theme(theme));
+    }
+
+    /// The values of the Custom lens, read from the user's file (#561).
+    pub fn set_custom_lens(&self, values: Arc<atlas_scene::CustomValues>) {
+        self.send(Msg::CustomLens(values));
     }
 
     /// Light a set of nodes, or nothing (#348).

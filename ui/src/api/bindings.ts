@@ -35,6 +35,13 @@ export const commands = {
 	/** Sets the time window of the windowed Git lenses (#558). */
 	setTimeWindow: (window: TimeWindow, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_time_window", { window }, options)),
 	/**
+	 * Loads a CSV or JSON lens file as the values of the Custom lens and shows
+	 * that lens (#561). The answer says how many rows it held; paths the
+	 * repository does not have are counted in the lens's `note`. `refused` with
+	 * a plain message for a file that cannot be used.
+	 */
+	loadCustomLens: (path: string, options?: InvokeOptions) => typedError<CustomLensLoaded, ApiError>(__TAURI_INVOKE("load_custom_lens", { path }, options)),
+	/**
 	 * The lenses the map offers, each with what its colour and height mean
 	 * and, once the index is ready, the real range or the unit names.
 	 */
@@ -476,6 +483,18 @@ export type ConnectionGroup = {
 	references: number,
 };
 
+/**
+ *  What loading a Custom lens file found (#561). The unknown paths are
+ *  counted against the open repository when the lens is built, and shown
+ *  in the lens's `note`.
+ */
+export type CustomLensLoaded = {
+	/**  Rows read. */
+	rows: number,
+	/**  The file has a height column. */
+	hasHeight: boolean,
+};
+
 /**  Which way a connection runs, seen from the node asked about. */
 export type Direction = 
 /**  The node depends on, calls or otherwise points at the other end. */
@@ -914,7 +933,9 @@ export type LensId = "structure" | "size" | "dependencies" | "cycles" | "unused"
 /**  Who has the most lines by blame, and how many authors (#558). */
 "owners" | 
 /**  Share of lines by one person, and lines at risk (#558). */
-"knowledgeRisk";
+"knowledgeRisk" | 
+/**  Values from a file the user loads (#561). */
+"custom";
 
 /**  A lens as the legend and the lens panel describe it. */
 export type LensInfo = {

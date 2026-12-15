@@ -25,6 +25,7 @@ use atlas_layout::{City, Layout};
 
 use crate::floors::{FloorTable, SymbolIn, TableDiff};
 use crate::input::{BuildingFlags, FileIn, Shape};
+use crate::lens::custom::{CustomRow, CustomValues};
 use crate::lens::{ColourDef, FileMetrics, GitValue, GitValues, Hues, LensId};
 use crate::worker::{LensColour, LensInput, SceneSource};
 
@@ -227,23 +228,36 @@ pub fn scene_input(graph: &Graph, layout: &Layout) -> OwnedSceneInput {
 /// Per-file lens values of `lens`, one entry per building of `input`,
 /// read with the value functions of its row in [`crate::lens::DEFS`]. A
 /// metric the graph does not hold reads as 0 (so Structure is flat until the
-/// connections are measured), and so does every Git value
-/// ([`lens_values_with`] reads them).
+/// connections are measured).
 #[must_use]
 pub fn lens_values(graph: &Graph, input: &OwnedSceneInput, lens: LensId) -> LensInput {
-    lens_values_with(graph, input, lens, None)
+    lens_values_with(graph, input, lens, LensExtras::default())
 }
 
-/// [`lens_values`] with the Git values of the open repository (#558).
+/// What the lens table reads beside the graph: the Git values of the open
+/// repository (#558) and the user's Custom lens file (#561). Either may be
+/// missing; its values then read as none.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LensExtras<'a> {
+    pub git: Option<&'a GitValues>,
+    pub custom: Option<&'a CustomValues>,
+}
+
+/// [`lens_values`] with the values beside the graph: `extras.custom`
+/// answers the Custom lens, matched to files by their path in the graph;
+/// `extras.git` answers the Git lenses. Other lenses ignore them.
 #[must_use]
 pub fn lens_values_with(
     graph: &Graph,
     input: &OwnedSceneInput,
     lens: LensId,
-    git: Option<&GitValues>,
+    extras: LensExtras<'_>,
 ) -> LensInput {
     let def = lens.def();
-    let file = |ix: Ix| GraphFile::with_git(graph, ix, git);
+    let file = |ix: Ix| OverlayFile {
+        file: GraphFile(graph, ix),
+        extras,
+    };
     let each = |f: crate::lens::defs::ValueFn| -> Arc<[f32]> {
         input.graph_ix.iter().map(|&ix| f(&file(ix))).collect()
     };
@@ -279,49 +293,66 @@ pub fn lens_values_with(
 /// list ranks by.
 #[must_use]
 pub fn file_value(graph: &Graph, ix: Ix, lens: LensId) -> f32 {
-    file_value_with(graph, ix, lens, None)
+    file_value_with(graph, ix, lens, LensExtras::default())
 }
 
-/// [`file_value`] with the Git values of the open repository (#558).
+/// [`file_value`] with the values beside the graph (#558, #561).
 #[must_use]
-pub fn file_value_with(graph: &Graph, ix: Ix, lens: LensId, git: Option<&GitValues>) -> f32 {
-    (lens.def().height)(&GraphFile::with_git(graph, ix, git))
+pub fn file_value_with(graph: &Graph, ix: Ix, lens: LensId, extras: LensExtras<'_>) -> f32 {
+    (lens.def().height)(&OverlayFile {
+        file: GraphFile(graph, ix),
+        extras,
+    })
 }
 
 /// The class index of the file at `ix` under a class lens; `None` for a
 /// lens that does not colour by class.
 #[must_use]
 pub fn file_class(graph: &Graph, ix: Ix, lens: LensId) -> Option<u8> {
-    file_class_with(graph, ix, lens, None)
+    file_class_with(graph, ix, lens, LensExtras::default())
 }
 
-/// [`file_class`] with the Git values of the open repository (#558).
+/// [`file_class`] with the values beside the graph (#558, #561).
 #[must_use]
-pub fn file_class_with(graph: &Graph, ix: Ix, lens: LensId, git: Option<&GitValues>) -> Option<u8> {
+pub fn file_class_with(graph: &Graph, ix: Ix, lens: LensId, extras: LensExtras<'_>) -> Option<u8> {
     match lens.def().colour {
-        ColourDef::Classes { class, .. } => Some(class(&GraphFile::with_git(graph, ix, git))),
+        ColourDef::Classes { class, .. } => Some(class(&OverlayFile {
+            file: GraphFile(graph, ix),
+            extras,
+        })),
         _ => None,
     }
 }
 
-/// One file of the graph, read by the lens table, with the Git values
-/// when there are any.
-pub struct GraphFile<'a>(pub &'a Graph, pub Ix, pub Option<&'a GitValues>);
+/// A file of the graph with the Git values and the Custom lens file laid
+/// over it.
+struct OverlayFile<'a> {
+    file: GraphFile<'a>,
+    extras: LensExtras<'a>,
+}
 
-impl<'a> GraphFile<'a> {
-    #[must_use]
-    pub fn with_git(graph: &'a Graph, ix: Ix, git: Option<&'a GitValues>) -> Self {
-        GraphFile(graph, ix, git)
+impl FileMetrics for OverlayFile<'_> {
+    fn metric(&self, key: MetricKey) -> Option<f64> {
+        self.file.metric(key)
+    }
+
+    fn git(&self, value: GitValue) -> Option<f64> {
+        self.extras
+            .git?
+            .value(self.file.0.id(self.file.1), &self.file, value)
+    }
+
+    fn custom(&self) -> Option<CustomRow> {
+        self.extras.custom?.get(self.file.0.path(self.file.1))
     }
 }
+
+/// One file of the graph, read by the lens table.
+pub struct GraphFile<'a>(pub &'a Graph, pub Ix);
 
 impl FileMetrics for GraphFile<'_> {
     fn metric(&self, key: MetricKey) -> Option<f64> {
         self.0.metric(key, self.1)
-    }
-
-    fn git(&self, value: GitValue) -> Option<f64> {
-        self.2?.value(self.0.id(self.1), self, value)
     }
 }
 

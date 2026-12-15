@@ -7,8 +7,10 @@ use atlas_graph::{Graph, Load, NodeRow, Store};
 use atlas_layout::districts::{Grouping, UnitRef};
 use atlas_layout::model::{FileIn as LayoutFile, Measure};
 use atlas_layout::{Layout, PlotRec, plan_tree_named, survey};
-use atlas_scene::from_graph::{lens_values, load_symbols, names, scene_input, unload_symbols};
-use atlas_scene::{BuildingFlags, FloorTable, LensColour, LensId, Shape};
+use atlas_scene::from_graph::{
+    LensExtras, lens_values, lens_values_with, load_symbols, names, scene_input, unload_symbols,
+};
+use atlas_scene::{BuildingFlags, CustomValues, FloorTable, LensColour, LensId, Shape};
 
 fn p(s: &str) -> RepoPath {
     RepoPath::try_from(s).unwrap()
@@ -276,6 +278,72 @@ fn graph_lenses_read_the_measures() {
         assert_eq!(v.height.len(), out.source.files.len(), "{l:?}");
         atlas_scene::legend(l, &out.input(), &v.values(), atlas_scene::ThemeRamps::NIGHT).unwrap();
     }
+}
+
+/// The Custom lens reads the user's file by path: named files take its
+/// values, the others read 0, and no file at all is flat.
+#[test]
+fn custom_lens_matches_files_by_path() {
+    let f = fixture();
+    let out = scene_input(&f.graph, &f.layout);
+    let flat = lens_values_with(&f.graph, &out, LensId::Custom, LensExtras::default());
+    assert!(flat.height.iter().all(|&h| h == 0.0));
+    let mut c = CustomValues::default();
+    assert!(c.insert("a/src/lib.rs", 5.0, Some(40.0)));
+    assert!(c.insert("a/src/big.rs", 2.0, None));
+    assert!(c.insert("not/in/the/repo.rs", 9.0, None));
+    let v = lens_values_with(
+        &f.graph,
+        &out,
+        LensId::Custom,
+        LensExtras {
+            git: None,
+            custom: Some(&c),
+        },
+    );
+    let LensColour::Sequential(colour) = &v.colour else {
+        panic!("{:?}", v.colour)
+    };
+    let at = |path: &str| {
+        let id = f.files.iter().find(|x| x.1 == path).expect(path).0;
+        let ix = f.graph.ix(id).expect(path);
+        out.graph_ix.iter().position(|&g| g == ix).expect(path)
+    };
+    assert_eq!(
+        (colour[at("a/src/lib.rs")], v.height[at("a/src/lib.rs")]),
+        (5.0, 40.0)
+    );
+    assert_eq!(
+        (colour[at("a/src/big.rs")], v.height[at("a/src/big.rs")]),
+        (2.0, 2.0)
+    );
+    let named = [at("a/src/lib.rs"), at("a/src/big.rs")];
+    for i in 0..v.height.len() {
+        if !named.contains(&i) {
+            assert_eq!((colour[i], v.height[i]), (0.0, 0.0));
+        }
+    }
+    // The other lenses ignore the file.
+    let size = lens_values_with(
+        &f.graph,
+        &out,
+        LensId::Size,
+        LensExtras {
+            git: None,
+            custom: Some(&c),
+        },
+    );
+    assert_eq!(
+        size.height,
+        lens_values(&f.graph, &out, LensId::Size).height
+    );
+    atlas_scene::legend(
+        LensId::Custom,
+        &out.input(),
+        &v.values(),
+        atlas_scene::ThemeRamps::NIGHT,
+    )
+    .unwrap();
 }
 
 #[test]

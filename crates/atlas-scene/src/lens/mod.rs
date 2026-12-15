@@ -13,6 +13,7 @@
 //! which may differ in the last bit between platforms: they are display data
 //! and never reach the lock file, so compare them with a tolerance.
 
+pub mod custom;
 pub mod defs;
 pub mod git;
 
@@ -27,6 +28,7 @@ use crate::data::{
 use crate::ids::BuildingIds;
 use crate::input::{SHAPE_COUNT, SceneInput, Shape};
 
+pub use custom::{CustomRow, CustomValues};
 pub use defs::{ColourDef, DEFS, FileMetrics, Hues, LensDef, LensId};
 pub use git::{GitValue, GitValues, LensHistory, TimeWindow};
 

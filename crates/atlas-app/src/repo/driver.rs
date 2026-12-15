@@ -15,7 +15,9 @@ use atlas_index::measure::MeasureSummary;
 use atlas_index::{GraphChange, IndexEvent, IndexSummary, LinkChange, StopTimes, is_cancelled};
 use atlas_layout::model::{ContainerIn, Layout};
 use atlas_layout::{BatchReport, LiveLayout};
-use atlas_scene::from_graph::{OwnedSceneInput, lens_values_with, load_symbols, scene_input};
+use atlas_scene::from_graph::{
+    LensExtras, OwnedSceneInput, lens_values_with, load_symbols, scene_input,
+};
 use atlas_scene::worker::{SceneMsg, SceneWorker, WorkerConfig};
 use atlas_scene::{FloorTable, SceneStage};
 
@@ -61,6 +63,8 @@ pub(super) enum Msg {
     Window(atlas_api::TimeWindow),
     /// The Git values read as request number `seq` (#558).
     Git(u64, atlas_core::Result<GitData>),
+    /// The values of the Custom lens (#561).
+    CustomLens(Arc<atlas_scene::CustomValues>),
     Theme(atlas_api::Theme),
     /// Light a set of nodes, or nothing (#348).
     Highlight(Option<crate::session::HighlightAsk>),
@@ -214,12 +218,19 @@ struct State {
     git_cell: GitCell,
     /// Numbers Git reads; an older answer is dropped.
     git_seq: u64,
+    /// The Custom lens's values, from the user's file (#561).
+    custom: Option<Arc<atlas_scene::CustomValues>>,
+    /// The Custom lens's note, counted once when the file is loaded (the
+    /// count walks every path, too much for each live update).
+    custom_note: Option<String>,
 }
 
 impl Driver {
     pub fn run(self) {
         let name = super::repo_name(&self.root);
         let mut s = State {
+            custom: None,
+            custom_note: None,
             repo_dir: PathBuf::new(),
             name,
             index: None,
@@ -556,6 +567,7 @@ impl State {
             Msg::Lens(l) => self.set_lens(l),
             Msg::Window(w) => self.set_window(w),
             Msg::Git(seq, r) => self.git_read(seq, r),
+            Msg::CustomLens(v) => self.set_custom_lens(v),
             Msg::Theme(t) => self.set_theme(t),
             Msg::Highlight(ask) => {
                 self.highlight.ask = ask;
@@ -745,10 +757,54 @@ impl State {
         }
         self.d.lens = lens;
         if let Some(s) = &self.shown {
-            let values =
-                lens_values_with(&s.graph, &s.input, scene_lens(lens), git_values(&self.git));
+            let values = self.lens_values(&s.graph, &s.input, scene_lens(lens));
             self.scene(SceneMsg::Lens(values));
         }
+    }
+
+    /// The Custom lens's values arrived: show them when the lens is on, and
+    /// describe the lens again (its legend range and its note).
+    fn set_custom_lens(&mut self, values: Arc<atlas_scene::CustomValues>) {
+        self.custom_note = self
+            .shown
+            .as_ref()
+            .and_then(|s| super::lenses::custom_loaded_note(&s.graph, &s.input, &values));
+        self.custom = Some(values);
+        let Some(s) = &self.shown else {
+            return;
+        };
+        let infos = super::lenses::lens_infos_with(
+            &s.graph,
+            &s.input,
+            &s.names,
+            self.custom.as_deref(),
+            self.custom_note.as_deref(),
+            self.git.as_deref(),
+        );
+        if self.d.lens == atlas_api::LensId::Custom {
+            let values = self.lens_values(&s.graph, &s.input, scene_lens(self.d.lens));
+            self.scene(SceneMsg::Lens(values));
+        }
+        self.emit(RepoUpdate::Lenses(infos));
+    }
+
+    /// The values of `lens` over `input`, with the Custom lens's file and
+    /// the Git values (#558).
+    fn lens_values(
+        &self,
+        graph: &Graph,
+        input: &OwnedSceneInput,
+        lens: atlas_scene::LensId,
+    ) -> atlas_scene::LensInput {
+        lens_values_with(
+            graph,
+            input,
+            lens,
+            LensExtras {
+                git: git_values(&self.git),
+                custom: self.custom.as_deref(),
+            },
+        )
     }
 
     /// Lens colours in the theme's ramp: the shown lens is sent again so
@@ -760,12 +816,7 @@ impl State {
         self.d.theme = theme;
         self.scene.set_ramps(super::theme_ramps(theme));
         if let Some(s) = &self.shown {
-            let values = lens_values_with(
-                &s.graph,
-                &s.input,
-                scene_lens(self.d.lens),
-                git_values(&self.git),
-            );
+            let values = self.lens_values(&s.graph, &s.input, scene_lens(self.d.lens));
             self.scene(SceneMsg::Lens(values));
         }
     }
@@ -908,12 +959,7 @@ impl State {
             self.log(&format!("could not save the layout lock: {e}"));
         }
         let input = scene_input(&graph, &placed.layout);
-        let lens = lens_values_with(
-            &graph,
-            &input,
-            scene_lens(self.d.lens),
-            git_values(&self.git),
-        );
+        let lens = self.lens_values(&graph, &input, scene_lens(self.d.lens));
         self.input_version += 1;
         match self.scene.stage() {
             None => self.scene(SceneMsg::Build {
@@ -945,6 +991,8 @@ impl State {
             &graph,
             &input,
             &placed.names,
+            self.custom.as_deref(),
+            self.custom_note.as_deref(),
             self.git.as_deref(),
         )));
         let first_plots =
@@ -1611,9 +1659,19 @@ impl State {
         }
         s.graph = Arc::clone(&graph);
         let lens = scene_lens(self.d.lens);
-        let git = git_values(&self.git);
-        let values = resend(lens).then(|| lens_values_with(&graph, &s.input, lens, git));
-        let infos = super::lenses::lens_infos_with(&graph, &s.input, &s.names, self.git.as_deref());
+        let extras = LensExtras {
+            git: git_values(&self.git),
+            custom: self.custom.as_deref(),
+        };
+        let values = resend(lens).then(|| lens_values_with(&graph, &s.input, lens, extras));
+        let infos = super::lenses::lens_infos_with(
+            &graph,
+            &s.input,
+            &s.names,
+            self.custom.as_deref(),
+            self.custom_note.as_deref(),
+            self.git.as_deref(),
+        );
         if let Some(v) = values {
             self.scene(SceneMsg::Lens(v));
         }
@@ -1648,12 +1706,7 @@ impl State {
         };
         let (layout, report, moved_plots) = self.relayout(&graph, &change);
         let input = scene_input(&graph, &layout);
-        let lens = lens_values_with(
-            &graph,
-            &input,
-            scene_lens(self.d.lens),
-            git_values(&self.git),
-        );
+        let lens = self.lens_values(&graph, &input, scene_lens(self.d.lens));
         let mut changed: Vec<u32> = change
             .added
             .iter()
@@ -1702,6 +1755,8 @@ impl State {
             &graph,
             &input,
             names,
+            self.custom.as_deref(),
+            self.custom_note.as_deref(),
             self.git.as_deref(),
         )));
         let parse_problems = input

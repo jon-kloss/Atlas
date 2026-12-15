@@ -70,6 +70,9 @@ export function createTauriBackend(): ApiBackend {
     async setTimeWindow(window) {
       unwrap(await commands.setTimeWindow(window));
     },
+    async loadCustomLens(path) {
+      return unwrap(await commands.loadCustomLens(path));
+    },
     async listLenses() {
       return unwrap(await commands.listLenses());
     },

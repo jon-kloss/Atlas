@@ -58,10 +58,12 @@ pub enum LensId {
     Owners,
     /// Colour = share of lines by one person, height = their lines.
     KnowledgeRisk,
+    /// Colour and height = the values of a file the user supplied.
+    Custom,
 }
 
 impl LensId {
-    pub const ALL: [LensId; 9] = [
+    pub const ALL: [LensId; 10] = [
         LensId::Structure,
         LensId::Size,
         LensId::Dependencies,
@@ -71,6 +73,7 @@ impl LensId {
         LensId::Age,
         LensId::Owners,
         LensId::KnowledgeRisk,
+        LensId::Custom,
     ];
 
     /// The lens's row in [`DEFS`].
@@ -104,6 +107,13 @@ pub trait FileMetrics {
     /// where none was read (no history, or none handed over).
     fn git(&self, value: GitValue) -> Option<f64> {
         let _ = value;
+        None
+    }
+
+    /// The values the user's file gives the Custom lens for this file
+    /// (story #561); `None` for a file the lens file does not name, and for
+    /// every source that has no such file.
+    fn custom(&self) -> Option<super::custom::CustomRow> {
         None
     }
 }
@@ -200,6 +210,14 @@ fn unused_class(m: &dyn FileMetrics) -> u8 {
     }
 }
 
+fn custom_value(m: &dyn FileMetrics) -> f32 {
+    m.custom().map_or(0.0, |r| r.value)
+}
+
+fn custom_height(m: &dyn FileMetrics) -> f32 {
+    m.custom().map_or(0.0, |r| r.height)
+}
+
 fn removable_lines(m: &dyn FileMetrics) -> f32 {
     if unused_class(m) > 0 { lines(m) } else { 0.0 }
 }
@@ -283,7 +301,7 @@ pub static UNUSED_CLASSES: [ClassDef; 3] = [
 ];
 
 /// Every lens, in [`LensId`] order.
-pub static DEFS: [LensDef; 9] = [
+pub static DEFS: [LensDef; 10] = [
     LensDef {
         id: LensId::Structure,
         name: "Structure",
@@ -408,6 +426,21 @@ pub static DEFS: [LensDef; 9] = [
         uses_connections: false,
         note: Some("Uses every line as it is now; the time window does not apply."),
     },
+    LensDef {
+        id: LensId::Custom,
+        name: "Custom",
+        colour_means: "Colour shows the value your file gives a file, from low to high.",
+        height_means: "Height shows the height your file gives a file, or its value when there is no height column.",
+        height_unit: "your units",
+        colour: ColourDef::Ramp {
+            unit: "your units",
+            hues: Hues::One,
+            value: custom_value,
+        },
+        height: custom_height,
+        uses_connections: false,
+        note: None,
+    },
 ];
 
 #[cfg(test)]
@@ -528,6 +561,32 @@ mod tests {
             panic!("{id:?}")
         };
         value(m)
+    }
+
+    #[test]
+    fn custom_reads_the_file_values() {
+        struct C(Option<crate::lens::custom::CustomRow>);
+        impl FileMetrics for C {
+            fn metric(&self, _: MetricKey) -> Option<f64> {
+                None
+            }
+            fn custom(&self) -> Option<crate::lens::custom::CustomRow> {
+                self.0
+            }
+        }
+        let d = LensId::Custom.def();
+        let named = C(Some(crate::lens::custom::CustomRow {
+            value: 3.0,
+            height: 8.0,
+        }));
+        assert_eq!((d.height)(&named), 8.0);
+        let ColourDef::Ramp { value, .. } = d.colour else {
+            panic!()
+        };
+        assert_eq!(value(&named), 3.0);
+        // A file the lens file does not name, and a source with no file.
+        assert_eq!((d.height)(&C(None)), 0.0);
+        assert_eq!((d.height)(&M(vec![])), 0.0);
     }
 
     #[test]

@@ -1231,6 +1231,7 @@ fn a_ready_index_publishes_every_lens_with_real_scales() {
             LensId::Age,
             LensId::Owners,
             LensId::KnowledgeRisk,
+            LensId::Custom,
         ]
     );
     // No history: the Owners legend names no author, every file is "Not
@@ -1271,6 +1272,50 @@ fn a_ready_index_publishes_every_lens_with_real_scales() {
     };
     assert_eq!(unit, "lines");
     assert!(min <= max);
+}
+
+/// #561: before a lens file the Custom lens is flat and says how to load
+/// one; with one, its range and its note (paths that are not in the
+/// repository are counted) arrive as a new lens list, and the lens on
+/// screen is rebuilt.
+#[test]
+fn a_custom_lens_file_gives_the_lens_its_range_and_note() {
+    use atlas_api::LensScale;
+    let (_tmp, root, cache) = dirs();
+    let mut m = open(&root, &cache, Fake::new(10, 0));
+    m.until(LIMIT, |m| !m.ready.is_empty() && !m.lenses.is_empty());
+    let before = m.lenses.last().unwrap()[9].clone();
+    assert_eq!(before.id, LensId::Custom);
+    assert!(
+        before
+            .note
+            .as_deref()
+            .is_some_and(|n| n.contains("No file loaded"))
+    );
+    let mut values = atlas_scene::CustomValues::default();
+    assert!(values.insert("src/m0/f0.rs", 2.0, None));
+    assert!(values.insert("src/m1/f1.rs", 30.0, Some(7.0)));
+    assert!(values.insert("src/gone.rs", 1.0, None));
+    let seen = m.lenses.len();
+    m.repo.session.set_custom_lens(Arc::new(values));
+    m.repo.set_lens(LensId::Custom);
+    m.until(LIMIT, |m| m.lenses.len() > seen);
+    let after = m.lenses.last().unwrap()[9].clone();
+    assert!(
+        after
+            .note
+            .as_deref()
+            .is_some_and(|n| n.starts_with("1 of 3 paths")),
+        "{:?}",
+        after.note
+    );
+    let LensScale::Sequential { min, max, unit } = &after.scale else {
+        panic!("{:?}", after.scale)
+    };
+    assert_eq!((*min, *max), (0.0, 30.0));
+    assert_eq!(unit, "your units");
+    // The other lenses do not change.
+    assert_eq!(m.lenses.last().unwrap()[..5], m.lenses[seen - 1][..5]);
 }
 
 #[test]

@@ -550,6 +550,8 @@ pub enum LensId {
     Owners,
     /// Share of lines by one person, and lines at risk (#558).
     KnowledgeRisk,
+    /// Values from a file the user loads (#561).
+    Custom,
 }
 
 /// The time window of the windowed Git lenses (SDD 9 "Time window", #558):

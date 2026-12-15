@@ -269,7 +269,7 @@ pub fn ranked_files_with(
                         g,
                         c,
                         crate::repo::scene_lens(lens),
-                        git,
+                        atlas_scene::from_graph::LensExtras { git, custom: None },
                     );
                     files.push((v, c));
                 }

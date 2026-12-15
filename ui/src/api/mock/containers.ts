@@ -131,6 +131,7 @@ const HEIGHT_UNIT: Record<LensId, string> = {
   age: "days since added",
   owners: "authors",
   knowledgeRisk: "lines by one person",
+  custom: "your units",
 };
 
 /**
