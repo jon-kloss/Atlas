@@ -3,7 +3,6 @@
 //! import walker, and give every record the innermost enclosing symbol as
 //! its scope. Nothing is resolved here (SDD 18.2 stage 3).
 
-use std::ops::ControlFlow;
 use std::time::Instant;
 
 use atlas_core::refs::cap_qualifier;
@@ -45,16 +44,9 @@ pub(crate) fn extract_refs(
     let mut mentions: Vec<String> = Vec::new();
     let mut bare: Vec<(usize, String)> = Vec::new();
     let mut locals: Vec<(usize, String)> = Vec::new();
-    let mut timed_out = false;
+    let mut check = crate::QueryDeadline::new(deadline);
     {
-        let mut progress = |_: &tree_sitter::QueryCursorState| {
-            if Instant::now() >= deadline {
-                timed_out = true;
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
-            }
-        };
+        let mut progress = |_: &tree_sitter::QueryCursorState| check.check();
         let mut matches = cursor.matches_with_options(
             query,
             root,
@@ -136,7 +128,7 @@ pub(crate) fn extract_refs(
             ));
         }
     }
-    if timed_out {
+    if check.timed_out {
         return None;
     }
 

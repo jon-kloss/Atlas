@@ -311,8 +311,12 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
       openTool: (tool) => {
         if (store.getState().local.openTool !== tool) toggleTool(tool, store);
       },
+      query,
+      setQuery,
+      scip: links.scip ?? null,
+      useScipIndex: (path) => api.useScipIndex(path),
     }),
-    [mode, theme, lenses, store],
+    [mode, theme, lenses, store, query, links.scip],
   );
   const commands: Command[] = useMemo(
     () => (kind.kind === "names" ? matchCommands(kind.text, allCommands(ctx)) : []),
@@ -425,6 +429,13 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
           inputRef.current?.focus();
           return;
         case "command":
+          if (row.command.keepOpen) {
+            void Promise.resolve(row.command.run(ctx)).catch((e: unknown) => {
+              console.error("atlas: a search command failed", e);
+            });
+            inputRef.current?.focus();
+            return;
+          }
           inputRef.current?.blur();
           void close(false)
             .then(() => row.command.run(ctx))

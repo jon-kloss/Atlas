@@ -100,6 +100,16 @@ test("text: lists hits with their lines under a Text group, and chips narrow the
   expect(options().length).toBe(rows.length);
 });
 
+test("text: rows say how many more lines match only when there are more than are shown", async () => {
+  await openBox();
+  await type("text:the mock line");
+  await settle(200);
+  const rows = options();
+  const texts = rows.map((r) => r.textContent ?? "");
+  expect(texts.some((t) => /2 more lines/.test(t))).toBe(true);
+  expect(texts.some((t) => !/more line/.test(t))).toBe(true);
+});
+
 test("text: with no words says what to type, and a text index that is not ready is said plainly", async () => {
   const { api } = await openBox();
   await type("text:");

@@ -332,6 +332,124 @@ fn connections_follow_the_city_and_load_again_warm() {
     assert!(unused.iter().all(|r| r.path != "src/util.rs"), "{unused:?}");
 }
 
+/// #454: highways come after the buildings once the connections are found,
+/// at Modules level, and a save that adds an import between two modules
+/// adds a highway.
+#[test]
+fn a_save_that_adds_an_import_adds_a_highway() {
+    use atlas_scene::ribbons::Grain;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("roads");
+    let cache = tmp.path().join("cache");
+    let src = root.join("src");
+    for d in ["net", "store"] {
+        std::fs::create_dir_all(src.join(d)).unwrap();
+    }
+    std::fs::write(root.join("Cargo.toml"), "[package]\nname = \"roads\"\n").unwrap();
+    std::fs::write(src.join("lib.rs"), "pub mod net;\npub mod store;\n").unwrap();
+    std::fs::write(src.join("net/mod.rs"), "pub mod client;\n").unwrap();
+    std::fs::write(src.join("store/mod.rs"), "pub mod db;\n").unwrap();
+    std::fs::write(
+        src.join("store/db.rs"),
+        "pub fn open() -> u32 {\n    1\n}\n",
+    )
+    .unwrap();
+    let client = src.join("net/client.rs");
+    std::fs::write(&client, "pub fn get() -> u32 {\n    2\n}\n").unwrap();
+    let options = RepoOptions {
+        cache_root: cache,
+        pipeline: Arc::new(ColdIndex { threads: 2 }),
+        lens: LensId::Structure,
+        theme: atlas_api::Theme::Night,
+        live: Arc::new(atlas_app::repo::live::Watching {
+            threads: 2,
+            links: true,
+            history: false,
+        }),
+    };
+    let mut repo = OpenRepo::open(validate_root(&root).unwrap(), options, Arc::new(|| {})).unwrap();
+    repo.set_grain(Some(Grain::Module));
+    let mut ready = false;
+    let mut early = false;
+    let mut live = false;
+    let mut shown: Option<atlas_app::repo::ribbons::RibbonsShown> = None;
+    let mut links_ready = false;
+    let mut step = |repo: &mut OpenRepo,
+                    shown: &mut Option<atlas_app::repo::ribbons::RibbonsShown>,
+                    ready: &mut bool,
+                    live: &mut bool,
+                    links_ready: &mut bool| {
+        repo.drain(|u| match u {
+            RepoUpdate::Index(s) => assert_ne!(s.phase, IndexPhase::Error, "{:?}", s.error),
+            RepoUpdate::Ready { .. } => *ready = true,
+            RepoUpdate::Live(l) => *live |= l.on,
+            RepoUpdate::Links(l) => {
+                *links_ready = l.phase == atlas_api::LinksPhase::Ready && l.measures_current;
+            }
+            RepoUpdate::Ribbons(r) => {
+                early |= !*ready;
+                *shown = Some(r);
+            }
+            _ => {}
+        });
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let end = Instant::now() + Duration::from_secs(60);
+    while !(ready && live && links_ready && shown.as_ref().is_some_and(|s| !s.ribbons.is_empty())) {
+        assert!(Instant::now() < end, "no highways: {shown:?}");
+        step(
+            &mut repo,
+            &mut shown,
+            &mut ready,
+            &mut live,
+            &mut links_ready,
+        );
+    }
+    let before = shown.as_ref().unwrap().ribbons.len();
+    assert_eq!(shown.as_ref().unwrap().grain, Some(Grain::Module));
+    // net/client.rs now imports from the store module. Quiet again only
+    // once the save's connections are measured.
+    links_ready = false;
+    std::fs::write(
+        &client,
+        "use crate::store::db::open;\n\npub fn get() -> u32 {\n    open() + 2\n}\n",
+    )
+    .unwrap();
+    let end = Instant::now() + Duration::from_secs(60);
+    while shown.as_ref().unwrap().ribbons.len() <= before {
+        assert!(
+            Instant::now() < end,
+            "no new highway: {before} before, {shown:?}"
+        );
+        step(
+            &mut repo,
+            &mut shown,
+            &mut ready,
+            &mut live,
+            &mut links_ready,
+        );
+    }
+    // Close once the live index is quiet (links found and measured), as the
+    // connections test does: a close in the middle of an update may take
+    // longer than the limit on a slow runner.
+    let end = Instant::now() + Duration::from_secs(60);
+    while !links_ready {
+        assert!(
+            Instant::now() < end,
+            "the save's connections were not measured"
+        );
+        step(
+            &mut repo,
+            &mut shown,
+            &mut ready,
+            &mut live,
+            &mut links_ready,
+        );
+    }
+    assert!(!early, "highways came before the city was ready");
+    assert!(repo.session.shutdown(SHUTDOWN_LIMIT));
+}
+
 /// #443: the git history and blame are read after the city is Ready, with
 /// the connections out of the way, and the status says when each part is
 /// done. Authors are invented (example.invalid); a warm open finds the

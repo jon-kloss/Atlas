@@ -32,6 +32,8 @@ pub mod pipeline;
 pub mod place;
 pub mod progress;
 pub mod queries;
+pub mod ribbons;
+pub mod scip;
 pub mod search;
 
 #[cfg(test)]
@@ -99,6 +101,9 @@ pub fn scene_lens(lens: LensId) -> atlas_scene::LensId {
     match lens {
         LensId::Structure => atlas_scene::LensId::Structure,
         LensId::Size => atlas_scene::LensId::Size,
+        LensId::Dependencies => atlas_scene::LensId::Dependencies,
+        LensId::Cycles => atlas_scene::LensId::Cycles,
+        LensId::Unused => atlas_scene::LensId::Unused,
     }
 }
 
@@ -217,6 +222,9 @@ pub enum RepoUpdate {
     /// What is lit on the map now (#348); its scene diff went out just
     /// before.
     Highlight(Option<crate::session::HighlightShown>),
+    /// The highways to draw from now on (#454), built on the ribbon thread
+    /// after the scene batch of their city.
+    Ribbons(ribbons::RibbonsShown),
 }
 
 /// The connections of the open repository, for the interface (#422).
@@ -410,6 +418,11 @@ impl RepoSession {
         self.send(Msg::Highlight(ask));
     }
 
+    /// The grain of highways for the zoom level shown (#454).
+    pub fn set_grain(&self, grain: Option<atlas_scene::ribbons::Grain>) {
+        self.send(Msg::Grain(grain));
+    }
+
     fn signal_stop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         self.cancel
@@ -424,6 +437,8 @@ impl RepoSession {
     /// whether it ended in time; the index thread ends on its own after
     /// the write batch in progress.
     pub fn shutdown(mut self, limit: Duration) -> bool {
+        // Nothing asked for this repository reaches the next one (#457).
+        scip::repository_closed();
         self.signal_stop();
         let Some(join) = self.join.take() else {
             return true;
@@ -454,6 +469,8 @@ pub struct OpenRepo {
     held: Option<RepoUpdate>,
     lens: LensId,
     theme: atlas_api::Theme,
+    /// The grain of highways last passed on (#454).
+    grain: Option<atlas_scene::ribbons::Grain>,
     /// The repository thread ended on its own (a panic): reported once.
     dead: bool,
     /// The last open's timing, for the status area.
@@ -475,6 +492,7 @@ impl OpenRepo {
             held: None,
             lens,
             theme,
+            grain: None,
             dead: false,
             timing: None,
             update_timing: None,
@@ -494,6 +512,20 @@ impl OpenRepo {
         if lens != self.lens {
             self.lens = lens;
             self.session.set_lens(lens);
+        }
+    }
+
+    /// The highway grain last passed on (#454).
+    #[must_use]
+    pub fn grain(&self) -> Option<atlas_scene::ribbons::Grain> {
+        self.grain
+    }
+
+    /// Passes the zoom level's highway grain on when it changed (#454).
+    pub fn set_grain(&mut self, grain: Option<atlas_scene::ribbons::Grain>) {
+        if grain != self.grain {
+            self.grain = grain;
+            self.session.set_grain(grain);
         }
     }
 

@@ -1,44 +1,43 @@
-//! The lens descriptions the interface shows (#135): words from the Scene
-//! epic's legend, real value ranges and unit names from the open
-//! repository. Built on the repository thread; the interface reads them
-//! with `list_lenses`.
+//! The lens descriptions the interface shows (#135, #444): words and units
+//! from the lens table (`atlas_scene::lens::defs`), real value ranges from
+//! the open repository. Built on the repository thread; the interface reads
+//! them with `list_lenses`.
 
-use atlas_api::{LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
+use atlas_api::{LegendClass, LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
 use atlas_graph::Graph;
-use atlas_scene::LegendScale;
 use atlas_scene::from_graph::{OwnedSceneInput, lens_values};
+use atlas_scene::{ClassColour, LegendScale};
 
 use super::{scene_lens, theme_ramps};
 
-/// The two M1 lenses' words (SDD 9), with no values: what `list_lenses`
-/// answers until a repository is ready.
+/// Every interface lens, in the lens table's order.
+pub const LENSES: [atlas_api::LensId; 5] = [
+    atlas_api::LensId::Structure,
+    atlas_api::LensId::Size,
+    atlas_api::LensId::Dependencies,
+    atlas_api::LensId::Cycles,
+    atlas_api::LensId::Unused,
+];
+
+/// Every lens's words, with no values: what `list_lenses` answers until a
+/// repository is ready.
 #[must_use]
 pub fn default_lenses() -> Vec<LensInfo> {
-    [atlas_api::LensId::Structure, atlas_api::LensId::Size]
+    LENSES
         .into_iter()
-        .map(|id| info(id, LensScale::None, None))
+        .map(|id| info(id, LensScale::None))
         .collect()
 }
 
-fn info(id: atlas_api::LensId, scale: LensScale, note: Option<&str>) -> LensInfo {
-    let (name, colour, height) = match id {
-        atlas_api::LensId::Structure => (
-            "Structure",
-            "Colour shows which unit a file belongs to.",
-            "Height shows how many files depend on a file.",
-        ),
-        atlas_api::LensId::Size => (
-            "Size",
-            "Colour shows lines of code, from the Fewer end of the scale to the More end.",
-            "Height shows lines of code.",
-        ),
-    };
+fn info(id: atlas_api::LensId, scale: LensScale) -> LensInfo {
+    let def = scene_lens(id).def();
     LensInfo {
         id,
-        name: name.to_owned(),
-        colour_means: colour.to_owned(),
-        height_means: height.to_owned(),
-        note: note.map(str::to_owned),
+        name: def.name.to_owned(),
+        colour_means: def.colour_means.to_owned(),
+        height_means: def.height_means.to_owned(),
+        note: def.note.map(str::to_owned),
+        uses_connections: def.uses_connections,
         scale,
     }
 }
@@ -69,19 +68,23 @@ fn unit_entries(graph: &Graph, input: &OwnedSceneInput) -> (Vec<LegendEntry>, u3
     )
 }
 
-/// Both lenses over the city as it is now. Ghosts (generated, vendored and
+fn hex(c: [u8; 3]) -> String {
+    format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2])
+}
+
+/// Every lens over the city as it is now. Ghosts (generated, vendored and
 /// minified files) are left out of the ranges, as in the scene's legend.
 #[must_use]
 pub fn lens_infos(graph: &Graph, input: &OwnedSceneInput) -> Vec<LensInfo> {
     let ramps = theme_ramps(atlas_api::Theme::Night);
-    [atlas_api::LensId::Structure, atlas_api::LensId::Size]
+    LENSES
         .into_iter()
         .map(|id| {
             let values = lens_values(graph, input, scene_lens(id));
             let Ok(legend) =
                 atlas_scene::legend(scene_lens(id), &input.input(), &values.values(), ramps)
             else {
-                return info(id, LensScale::None, None);
+                return info(id, LensScale::None);
             };
             let scale = match legend.colour {
                 LegendScale::Categories { .. } => {
@@ -93,15 +96,46 @@ pub fn lens_infos(graph: &Graph, input: &OwnedSceneInput) -> Vec<LensInfo> {
                     max: f64::from(max),
                     unit: unit.to_owned(),
                 },
+                LegendScale::TwoHue { unit, min, max, .. } => LensScale::TwoHue {
+                    min: f64::from(min),
+                    max: f64::from(max),
+                    unit: unit.to_owned(),
+                },
+                LegendScale::Classes(classes) => LensScale::Classes {
+                    classes: classes
+                        .into_iter()
+                        .map(|c| LegendClass {
+                            name: c.name.to_owned(),
+                            colour: match c.colour {
+                                ClassColour::Quiet => None,
+                                ClassColour::Fixed(rgb) => Some(hex(rgb)),
+                            },
+                            files: c.files,
+                        })
+                        .collect(),
+                },
             };
-            info(id, scale, legend.note)
+            info(id, scale)
         })
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::theme_ramps;
+    use super::{LENSES, scene_lens, theme_ramps};
+
+    /// The interface lists the lenses in the table's order, each once.
+    #[test]
+    fn lenses_follow_the_table() {
+        let ids: Vec<_> = LENSES.iter().map(|&l| scene_lens(l)).collect();
+        assert_eq!(ids, atlas_scene::LensId::ALL);
+        let infos = super::default_lenses();
+        assert_eq!(infos.len(), atlas_scene::DEFS.len());
+        for (i, d) in infos.iter().zip(&atlas_scene::DEFS) {
+            assert_eq!(i.name, d.name);
+            assert_eq!(i.uses_connections, d.uses_connections);
+        }
+    }
 
     /// The legend bar's colour tokens are copies of the scene's ramp ends.
     #[test]
@@ -127,6 +161,14 @@ mod tests {
             );
             assert!(
                 body.contains(&format!("--ramp-high: {};", hex(ramps.high))),
+                "{theme:?}"
+            );
+            assert!(
+                body.contains(&format!("--ramp2-low: {};", hex(ramps.two_low))),
+                "{theme:?}"
+            );
+            assert!(
+                body.contains(&format!("--ramp2-high: {};", hex(ramps.two_high))),
                 "{theme:?}"
             );
         }

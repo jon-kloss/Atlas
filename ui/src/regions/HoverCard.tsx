@@ -10,8 +10,10 @@
 // apart from the forwarding handlers (decision 0006).
 
 import { useEffect, useRef, useState } from "react";
-import type { NodeKind, NodeRef } from "../api/bindings";
-import { useHover } from "../state/selectors";
+import { api } from "../api/client";
+import type { LensId, NodeKind, NodeRef } from "../api/bindings";
+import { useHover, useLens } from "../state/selectors";
+import { inspectorStrings } from "../strings";
 import { atlasStore, type AtlasStore } from "../state/store";
 
 const KIND: Record<NodeKind, string> = {
@@ -61,12 +63,56 @@ function overMap(target: EventTarget | null): boolean {
   return target instanceof Element && target.classList.contains("input-surface");
 }
 
-function Readout({ node }: { node: NodeRef }) {
+/** Lenses that colour by class (#444): the card names the class too. */
+const CLASS_LENSES: readonly LensId[] = ["cycles", "unused"];
+/** How long the pointer rests on a file before its class is asked for. */
+export const CLASS_DELAY_MS = 120;
+
+/**
+ * The class of the hovered file under a class lens ("Unused: Possibly
+ * unused"), so colour is never the only signal; `null` otherwise or until
+ * the answer comes. Asked once the pointer rests, from the file's overview.
+ */
+export function useHoverClass(node: NodeRef | null, lens: LensId): string | null {
+  const [cls, setCls] = useState<{ id: string; lens: LensId; text: string } | null>(null);
+  const id = node?.kind === "file" ? node.id : null;
+  const wanted = id != null && CLASS_LENSES.includes(lens);
+  useEffect(() => {
+    if (!wanted || id == null) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      api
+        .getOverview(id)
+        .then((o) => {
+          if (!live || o.kind !== "file") return;
+          const v = o.lensValues.find((x) => x.lens === lens);
+          if (v?.class != null) {
+            setCls({ id, lens, text: `${inspectorStrings.lensName[lens]}: ${v.class}` });
+          }
+        })
+        .catch(() => {
+          // The card stays as it is: the class is an extra.
+        });
+    }, CLASS_DELAY_MS);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [id, lens, wanted]);
+  return wanted && cls?.id === id && cls.lens === lens ? cls.text : null;
+}
+
+function Readout({ node, cls }: { node: NodeRef; cls?: string | null }) {
   return (
     <>
       <span className="hover-name">{node.name}</span>
       <span className="hover-kind">{kindLabel(node.kind)}</span>
       {node.path && <span className="hover-path">{node.path}</span>}
+      {cls != null && (
+        <span className="hover-class" data-testid="hover-class">
+          {cls}
+        </span>
+      )}
     </>
   );
 }
@@ -74,6 +120,7 @@ function Readout({ node }: { node: NodeRef }) {
 /** Overlay layout: the card that follows the pointer. */
 export function HoverCard({ store = atlasStore }: { store?: AtlasStore }) {
   const hover = useHover(store);
+  const cls = useHoverClass(hover, useLens(store));
   const card = useRef<HTMLDivElement>(null);
   // Over the map with no button held.
   const [free, setFree] = useState(false);
@@ -116,7 +163,7 @@ export function HoverCard({ store = atlasStore }: { store?: AtlasStore }) {
       style={{ pointerEvents: "none" }}
       hidden={!shown}
     >
-      {hover && <Readout node={hover} />}
+      {hover && <Readout node={hover} cls={cls} />}
     </div>
   );
 }
@@ -124,9 +171,10 @@ export function HoverCard({ store = atlasStore }: { store?: AtlasStore }) {
 /** Docked layout: the same text as one line. */
 export function HoverLine({ store = atlasStore }: { store?: AtlasStore }) {
   const hover = useHover(store);
+  const cls = useHoverClass(hover, useLens(store));
   return (
     <div className="hover-line" role="status" aria-live="off" data-testid="hover-line">
-      {hover ? <Readout node={hover} /> : <span className="quiet">Point at the map</span>}
+      {hover ? <Readout node={hover} cls={cls} /> : <span className="quiet">Point at the map</span>}
     </div>
   );
 }

@@ -46,7 +46,8 @@ test("a module shows its counts and files ranked by lens; the lens switch ranks 
   await expect(rows.first()).toContainText("lines");
   await shot("overview-module-size");
   await call(page, `await api.setLens("structure");`);
-  await expect(inspector.getByText("The Structure lens has no height")).toBeVisible();
+  // Ranked by reach (#444); the mock has no connections, so 0 each.
+  await expect(rows.first()).toContainText("files that depend on it");
   await expect(rows.first()).not.toContainText("lines");
   await shot("overview-module-structure");
 });

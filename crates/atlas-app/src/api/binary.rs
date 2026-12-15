@@ -411,10 +411,7 @@ fn ranked_frame(
         .collect();
     let meta = NodeListMeta {
         total,
-        value_unit: match lens {
-            atlas_api::LensId::Size => "lines".into(),
-            atlas_api::LensId::Structure => String::new(),
-        },
+        value_unit: crate::repo::scene_lens(lens).def().height_unit.into(),
     };
     encode_node_list(&meta, &out).map_err(internal)
 }
@@ -549,7 +546,10 @@ mod tests {
         );
         assert_eq!(out[1].kind, atlas_api::NodeKind::File);
         let f = ranked_frame(&[], 0, atlas_api::LensId::Structure).unwrap();
-        assert_eq!(decode_node_list(&f).unwrap().0.value_unit, "");
+        assert_eq!(
+            decode_node_list(&f).unwrap().0.value_unit,
+            "files that depend on it"
+        );
     }
 
     #[test]
