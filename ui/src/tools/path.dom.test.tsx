@@ -106,18 +106,18 @@ test("the other way round: the answer says which direction it found", async () =
   await pick(panel, "From", main.id);
   await pick(panel, "To", lib.id);
   await waitFor(() => expect(summary()).toMatch(/^Nothing links main\.rs to lib\.rs\. The other way round, lib\.rs depends on main\.rs/));
+  // The legend names the path the way it runs (#580).
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Path: lib.rs to main.rs, path 1"));
 });
 
-test("no path says both directions were tried, and offers the other question", async () => {
+test("no path says both directions were tried, and offers nothing that would ask the same again", async () => {
   const clear = vi.spyOn(api, "clearHighlight");
   const panel = openPath();
   await pick(panel, "From", main.id);
   await pick(panel, "To", bold.id);
   await waitFor(() => expect(summary()).toBe(`No path from main.rs to ${bold.name} , and none from ${bold.name} to main.rs. Both directions were tried.`.replace(" ,", ",")));
   expect(clear).not.toHaveBeenCalled();
-  fireEvent.click(within(panel).getByRole("button", { name: `Ask from ${bold.name} to main.rs` }));
-  expect(within(panel).getByTestId("path-slot-from").textContent).toBe(bold.path ?? bold.name);
-  expect(within(panel).getByTestId("path-slot-to").textContent).toBe(main.path);
+  expect(within(panel).queryByRole("button", { name: /^Ask from/ })).toBeNull();
   // Repository text is text, never markup.
   expect(panel.querySelector("b")).toBeNull();
 });
@@ -183,4 +183,31 @@ test("before the connections are found nothing is asked and nothing is called mi
   expect(within(panel).getByTestId("path-links").textContent).toMatch(/not found yet/);
   expect(ask).not.toHaveBeenCalled();
   expect(screen.queryByTestId("path-summary")).toBeNull();
+});
+
+test("links-many: several paths, switching them moves the lit set and the legend, and the cap is 20 (#580)", async () => {
+  const { createMockLinks } = await import("../api/mock/links");
+  const { LINKS_NODES } = await import("../api/mock/fixture");
+  const links = createMockLinks(() => LINKS_NODES, () => true, () => true);
+  const target = LINKS_NODES.filter((n) => n.kind === "file")[23]!;
+  // The panel is on the small scenario: ask the many-files mock for the same start and a far file.
+  vi.spyOn(api, "getPathsBetween").mockImplementation((f, _t, m, p) => links.getPathsBetween(f, target.id, m, p));
+  const light = vi.spyOn(api, "setHighlight");
+  const panel = openPath();
+  await pick(panel, "From", main.id);
+  await pick(panel, "To", lib.id);
+  await waitFor(() => expect(summary()).toMatch(/20 shortest paths\.$/));
+  const radios = within(panel).getAllByRole("radio", { name: /^Path \d+, 3 files$/ });
+  expect(radios).toHaveLength(20);
+  expect(within(panel).getByText("Showing the first 20; there may be more of the same length.")).toBeTruthy();
+  const first = within(panel).getByRole("list", { name: "Files on path 1" }).textContent;
+  await waitFor(() => expect(light).toHaveBeenLastCalledWith(`Path: main.rs to ${target.name}, path 1`, expect.any(Array), [0, 0, 0]));
+  fireEvent.click(radios[1]!);
+  await waitFor(() => expect(light).toHaveBeenLastCalledWith(`Path: main.rs to ${target.name}, path 2`, expect.any(Array), [0, 0, 0]));
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe(`Path: main.rs to ${target.name}, path 2`));
+  const second = within(panel).getByRole("list", { name: "Files on path 2" }).textContent;
+  expect(second).not.toBe(first);
+  const ids = (light.mock.lastCall![1] as string[]);
+  expect(ids[0]).toBe(main.id);
+  expect(ids[2]).toBe(target.id);
 });

@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type NodeRef } from "../api/client";
 import { ApiFailure } from "../api/backend";
 import type { LinksFrame } from "../api/frame";
+import { litWriter } from "../state/litSet";
 import { useLinks, useSelection } from "../state/selectors";
 import { pathTool as text } from "../strings/path";
 import { MAX_PATHS, chains, pathLight, pathSummary, stepConfidence, weakestLink } from "./path";
@@ -41,17 +42,8 @@ export function PathBetween() {
   const [chosen, setChosen] = useState(0);
   const [possible, setPossible] = useState(false);
   const asked = useRef(0);
-  const lit = useRef(false);
-
-  const release = () => {
-    if (!lit.current) return;
-    lit.current = false;
-    void api
-      .clearHighlight()
-      .catch((e: unknown) =>
-        console.warn("atlas: could not clear the highlight", e),
-      );
-  };
+  const [lit] = useState(litWriter);
+  const release = () => lit.release();
   useEffect(
     () => () => {
       asked.current += 1;
@@ -117,13 +109,12 @@ export function PathBetween() {
       return;
     }
     const light = pathLight(chain);
-    lit.current = true;
-    void api
-      .setHighlight(
-        text.label(answer.from.name, answer.to.name, chosenNo),
-        light.nodes,
-        light.tiers,
-      )
+    // Name the path the way it runs: the answer may be the other direction.
+    const sum = pathSummary(answer.frame);
+    const [from, to] = sum ? [sum.from.name, sum.to.name] : [answer.from.name, answer.to.name];
+    const [a, b] = sum?.direction === "toFrom" ? [to, from] : [from, to];
+    void lit
+      .light(text.label(a, b, chosenNo), light.nodes, light.tiers)
       .catch((e: unknown) => {
         console.warn("atlas: could not light the path", e);
       });
@@ -158,7 +149,7 @@ export function PathBetween() {
         <div className="path-slot-actions">
           <button
             type="button"
-            className="row-button"
+            className="path-button"
             onClick={swap}
             disabled={!from && !to}
           >
@@ -187,7 +178,6 @@ export function PathBetween() {
         found={found}
         chosen={Math.min(chosen, Math.max(0, found.length - 1))}
         onChoose={setChosen}
-        onSwap={swap}
       />
     </section>
   );
@@ -218,7 +208,7 @@ export function PathSlot({
       <span className="path-slot-buttons">
         <button
           type="button"
-          className="row-button"
+          className="path-button"
           disabled={!usable}
           title={usable ? undefined : text.selectionKind}
           aria-label={text.useSelectionFor(label)}
@@ -229,7 +219,7 @@ export function PathSlot({
         {node && (
           <button
             type="button"
-            className="row-button"
+            className="path-button"
             aria-label={text.clearSlot(label)}
             onClick={() => onSet(null)}
           >
@@ -248,7 +238,6 @@ function PathAnswer({
   found,
   chosen,
   onChoose,
-  onSwap,
 }: {
   answer: Answer;
   from: NodeRef | null;
@@ -256,7 +245,6 @@ function PathAnswer({
   found: ReturnType<typeof chains>;
   chosen: number;
   onChoose: (i: number) => void;
-  onSwap: () => void;
 }) {
   if (!from || !to) return <p className="tool-empty">{text.needTwo}</p>;
   if (from.id === to.id) return <p className="tool-empty">{text.sameNode}</p>;
@@ -279,9 +267,6 @@ function PathAnswer({
           {text.none(a, b)}
         </p>
         <p className="quiet tool-note">{text.noneHint}</p>
-        <button type="button" className="row-button" onClick={onSwap}>
-          {text.tryOther(a, b)}
-        </button>
       </div>
     );
   }

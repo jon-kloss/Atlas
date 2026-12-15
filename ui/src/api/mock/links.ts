@@ -57,6 +57,8 @@ export function mockEdges(n: number, manyImports = false): MockEdge[] {
   for (let i = 0; i + 1 < n - 1; i++) out.push({ src: i, dst: i + 1, kind: "imports", confidence: "resolved", count: 1 });
   if (manyImports && n >= 25) {
     for (let i = 2; i <= 22; i++) out.push({ src: 0, dst: i, kind: "imports", confidence: "resolved", count: 1 });
+    // Twenty-two ways from f0 to f23 of the same length (f0, f_j, f23), more than the 20 a path query shows.
+    for (let i = 1; i <= 21; i++) out.push({ src: i, dst: 23, kind: "imports", confidence: "resolved", count: 1 });
     for (const kind of ["reads", "writes"] as const)
       for (let i = 2; i <= 23; i++) out.push({ src: 0, dst: i, kind, confidence: "resolved", count: 1 });
   }
@@ -186,44 +188,56 @@ export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean, 
       const { f, edges } = ready();
       const a = find(f, from);
       const b = find(f, to);
-      const shortest = (x: number, y: number): number[] | null => {
-        const prev = new Map<number, number>([[x, -1]]);
+      // Every shortest path, as Rust: a breadth-first search keeping all the parents on a shortest way, then the paths in order.
+      const shortest = (x: number, y: number): number[][] => {
+        const dist = new Map<number, number>([[x, 0]]);
+        const parents = new Map<number, number[]>();
         let frontier = [x];
-        while (frontier.length > 0 && !prev.has(y)) {
+        while (frontier.length > 0 && !dist.has(y)) {
           const next: number[] = [];
           for (const n of frontier) {
             for (const e of edges) {
-              if (e.src === n && accepts(e, includePossible) && !prev.has(e.dst)) {
-                prev.set(e.dst, n);
+              if (e.src !== n || !accepts(e, includePossible)) continue;
+              if (!dist.has(e.dst)) {
+                dist.set(e.dst, dist.get(n)! + 1);
                 next.push(e.dst);
+              }
+              if (dist.get(e.dst) === dist.get(n)! + 1) {
+                const ps = parents.get(e.dst) ?? [];
+                if (!ps.includes(n)) ps.push(n);
+                parents.set(e.dst, ps);
               }
             }
           }
           frontier = next;
         }
-        if (!prev.has(y)) return null;
-        const path = [y];
-        while (path[0] !== x) path.unshift(prev.get(path[0])!);
-        return path;
+        if (!dist.has(y)) return [];
+        const back = (n: number): number[][] =>
+          n === x ? [[x]] : [...(parents.get(n) ?? [])].sort((p, q) => p - q).flatMap((p) => back(p).map((path) => [...path, n]));
+        return back(y);
       };
       const [x, y] = [a.at[0], b.at[0]];
-      // As Rust: `null` or 0 asks for the default (at most 20); the mock has one path at most.
-      void maxPaths;
-      let path = x !== undefined && y !== undefined && x !== y ? shortest(x, y) : null;
+      // As Rust: `null` or 0 asks for the default (at most 20).
+      const cap = maxPaths ? Math.min(maxPaths, 20) : 20;
+      const ask = x !== undefined && y !== undefined && x !== y;
+      let found = ask ? shortest(x, y) : [];
       let direction: "fromTo" | "toFrom" | "none" = "fromTo";
-      if (!path && x !== undefined && y !== undefined && x !== y) {
-        path = shortest(y, x);
-        direction = path ? "toFrom" : "none";
-      } else if (!path) {
+      if (ask && found.length === 0) {
+        found = shortest(y, x);
+        direction = found.length > 0 ? "toFrom" : "none";
+      } else if (!ask) {
         direction = "none";
       }
+      found = found.slice(0, cap);
       // As Rust: a step carries the strongest accepted edge from the step before, the first row the weakest link.
       const link = (x: number, y: number): Confidence =>
         edges.filter((e) => e.src === x && e.dst === y && accepts(e, includePossible)).map((e) => e.confidence).sort((p, q) => RANK.indexOf(q) - RANK.indexOf(p))[0] ?? "possible";
-      const links0 = (path ?? []).slice(1).map((i, k) => link(path![k]!, i));
-      const weakest = [...links0].sort((p, q) => RANK.indexOf(p) - RANK.indexOf(q))[0] ?? null;
-      const rows = (path ?? []).map((i, step) => ({ ...row(f[i]), count: step, confidence: step === 0 ? weakest : links0[step - 1]! }));
-      return frame(rows, { query: "paths", from: a.node, to: b.node, direction, paths: path ? 1 : 0 }, includePossible);
+      const rows = found.flatMap((path, g) => {
+        const links0 = path.slice(1).map((i, k) => link(path[k]!, i));
+        const weakest = [...links0].sort((p, q) => RANK.indexOf(p) - RANK.indexOf(q))[0] ?? null;
+        return path.map((i, step) => ({ ...row(f[i]), group: g, count: step, confidence: step === 0 ? weakest : links0[step - 1]! }));
+      });
+      return frame(rows, { query: "paths", from: a.node, to: b.node, direction, paths: found.length }, includePossible);
     },
     async listCycles(modules, includePossible) {
       const { f } = ready();
