@@ -1878,3 +1878,82 @@ fn measure_lock_and_saves_during_a_measure() {
     );
     s.shutdown();
 }
+
+/// Story #458: a file that becomes a test file, or stops being one, makes
+/// the measures stale, and the next background measure writes its Tests
+/// edges and the counts of the files it reaches (or removes them).
+#[test]
+fn a_file_turning_into_a_test_file_is_measured_again() {
+    use atlas_core::{EdgeKind, MetricKey};
+    let measure = |s: &IndexSession| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        s.measure_in_background(move |r| tx.send(r.map(|o| o.is_some())).unwrap());
+        rx.recv_timeout(std::time::Duration::from_secs(60))
+            .unwrap()
+            .unwrap()
+    };
+    let r = crate_repo(1, 0, 0);
+    let mut s = open(&r);
+    measure(&s);
+    let (u0, util) = (file_id(&s, "src/u0.rs"), file_id(&s, "src/util.rs"));
+    let state = |s: &IndexSession| {
+        s.with_store(|st| {
+            let current = atlas_index::measure::is_current(st).unwrap();
+            let edges: Vec<_> = atlas_index::measure::stored_tests_edges(st)
+                .unwrap()
+                .into_iter()
+                .map(|e| (e.src, e.dst, e.kind))
+                .collect();
+            let reached = st
+                .metrics(MetricKey::TestsReaching)
+                .unwrap()
+                .into_iter()
+                .find(|(n, _)| *n == util)
+                .map(|(_, v)| v);
+            (current, edges, reached)
+        })
+        .unwrap()
+    };
+    assert_eq!(state(&s), (true, vec![], Some(0.0)));
+    let plain =
+        "use crate::util::helper;\n\npub fn f0() -> u32 {\n    helper()\n}\n\nfn checks() {}\n";
+    put(&r.root, "src/u0.rs", plain);
+    step(
+        &mut s,
+        &r,
+        changed(&["src/u0.rs"]),
+        "a function that is not a test",
+    );
+    s.wait_for_links();
+    measure(&s);
+    assert_eq!(state(&s), (true, vec![], Some(0.0)));
+    // Only the attribute changes: no link row does.
+    put(
+        &r.root,
+        "src/u0.rs",
+        &plain.replace("fn checks", "#[test]\nfn checks"),
+    );
+    step(
+        &mut s,
+        &r,
+        changed(&["src/u0.rs"]),
+        "u0 becomes a test file",
+    );
+    s.wait_for_links();
+    assert!(!state(&s).0, "stale after the edit");
+    assert!(measure(&s));
+    assert_eq!(
+        state(&s),
+        (true, vec![(u0, util, EdgeKind::Tests)], Some(1.0))
+    );
+    assert_edges_match_store(&s, "after the measure");
+    // Only the attribute goes again.
+    put(&r.root, "src/u0.rs", plain);
+    step(&mut s, &r, changed(&["src/u0.rs"]), "u0 is source again");
+    s.wait_for_links();
+    assert!(!state(&s).0, "stale after the second edit");
+    assert!(measure(&s));
+    assert_eq!(state(&s), (true, vec![], Some(0.0)));
+    assert_edges_match_store(&s, "after the second measure");
+    s.shutdown();
+}

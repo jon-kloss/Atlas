@@ -28,6 +28,7 @@ use crate::report::{Comparison, Measurement, Report, Verdict};
 
 mod m0;
 pub mod m1;
+pub mod m2;
 
 pub use m0::{Gate, build, render, skeleton, write};
 

@@ -84,10 +84,10 @@ mod state;
 pub use file::{DiskChange, Encoding, LineEnding, ReadOnlyReason, SaveOutcome};
 pub use lens::{LegendClass, LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
 pub use state::{
-    CameraSummary, ChangedFiles, DockedSizes, DropNotice, DropState, GitState, Highlight,
-    IndexError, IndexPhase, IndexStage, IndexState, LensId, Links, LinksPhase, LiveUpdates,
-    Location, MAX_HIGHLIGHT_LABEL, MAX_HIGHLIGHT_NODES, MAX_UNSAVED, MapInsets, MapMode, RepoInfo,
-    Snapshot, Theme, ZoomLevel,
+    CameraSummary, ChangedFiles, DockedSizes, DropNotice, DropState, GitState, Highlight, History,
+    HistoryPhase, IndexError, IndexPhase, IndexStage, IndexState, LensId, Links, LinksPhase,
+    LiveUpdates, Location, MAX_HIGHLIGHT_LABEL, MAX_HIGHLIGHT_NODES, MAX_UNSAVED, MapInsets,
+    MapMode, RepoInfo, Snapshot, Theme, ZoomLevel,
 };
 
 /// A node id (SDD 5.1) as 16 lowercase hex digits.
@@ -332,6 +332,10 @@ pub enum ApiEvent {
     LinksChanged {
         links: Links,
     },
+    /// The git history was read, or blame moved on (#443).
+    HistoryChanged {
+        history: History,
+    },
     /// A file open in the code panel changed on disk, not by Atlas (#142).
     FileChangedOnDisk {
         disk_change: DiskChange,
@@ -387,6 +391,15 @@ pub trait Backend: Send + Sync {
     fn select(&self, id: NodeId) -> Result<(), ApiError>;
     /// Clears the selection.
     fn clear_selection(&self) -> Result<(), ApiError>;
+    /// The search box's preview (#466): `node` gets the hover highlight
+    /// and, when it is off screen, the camera flies to it at its present
+    /// distance (not a place in the history). `None` ends the preview;
+    /// with `restore` (Esc) the camera flies back to where it was before the
+    /// preview first moved it, without it stays (Enter, which navigates on
+    /// its own). Never changes the selection. The change arrives as
+    /// `hoverChanged`. `notFound` for an id the open repository does not
+    /// have, `noRepository` when none is open.
+    fn preview_node(&self, node: Option<NodeId>, restore: bool) -> Result<(), ApiError>;
     fn set_lens(&self, lens: LensId) -> Result<(), ApiError>;
     fn set_mode(&self, mode: MapMode) -> Result<(), ApiError>;
     fn set_theme(&self, theme: Theme) -> Result<(), ApiError>;

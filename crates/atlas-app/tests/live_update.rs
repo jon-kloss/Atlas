@@ -143,6 +143,7 @@ fn live_round() -> (bool, Duration, String) {
         live: Arc::new(Watching {
             threads: 2,
             links: true,
+            history: false,
         }),
     };
     let repo = OpenRepo::open(root.clone(), options, Arc::new(|| {})).unwrap();
@@ -249,6 +250,7 @@ impl<F: Fn(&Path, &Path) + Send + Sync + 'static> LiveStarter for Gap<F> {
         Watching {
             threads: 2,
             links: true,
+            history: false,
         }
         .start(root, cache_root, events, links)
     }
@@ -353,6 +355,7 @@ fn a_save_changes_connections_and_the_measures_follow() {
         Arc::new(Watching {
             threads: 2,
             links: true,
+            history: false,
         }),
     );
     let current = |m: &Main| {

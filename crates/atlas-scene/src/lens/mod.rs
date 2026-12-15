@@ -303,9 +303,53 @@ pub const DIM_TOWARD_GROUND: f32 = 0.75;
 /// fades toward the paper.
 #[must_use]
 pub fn dim_colour(rgb: [u8; 3], ground: [u8; 3]) -> [u8; 3] {
-    let d = desaturate(rgb, DIM_SATURATION).map(to_linear);
+    dim_by(rgb, ground, 1.0)
+}
+
+/// `rgb` dimmed `k` of the way to [`dim_colour`]: saturation and the move
+/// toward the ground both scale with `k` (0 keeps the colour, 1 is the full
+/// dim).
+fn dim_by(rgb: [u8; 3], ground: [u8; 3], k: f32) -> [u8; 3] {
+    // The full dim keeps the exact constant, so its colours do not move.
+    let sat = if k >= 1.0 {
+        DIM_SATURATION
+    } else {
+        1.0 - k * (1.0 - DIM_SATURATION)
+    };
+    let d = desaturate(rgb, sat).map(to_linear);
     let g = ground.map(to_linear);
-    std::array::from_fn(|i| to_srgb(d[i] + DIM_TOWARD_GROUND * (g[i] - d[i])))
+    let m = k * DIM_TOWARD_GROUND;
+    std::array::from_fn(|i| to_srgb(d[i] + m * (g[i] - d[i])))
+}
+
+/// Strengths inside a highlight set (#449): blast radius lights direct
+/// dependants brightest and each later layer dimmer
+/// (`docs/research/usability-ideas.md` 7.2). A member's tier is 0 (its own
+/// lens colour) to `HIGHLIGHT_TIERS - 1` (the dimmest that is still lit);
+/// a larger tier is drawn as the last.
+pub const HIGHLIGHT_TIERS: usize = 4;
+/// How much of the full dim ([`dim_colour`]) each tier takes. Every tier
+/// stays well short of 1, the look of a file outside the set. Values are an
+/// assumption (#449), to be judged on the Mac.
+pub const TIER_DIM: [f32; HIGHLIGHT_TIERS] = [0.0, 0.3, 0.5, 0.65];
+
+/// `rgb` as drawn at `tier` of a highlight set ([`TIER_DIM`]); tiers past
+/// the last are drawn as the last.
+#[must_use]
+pub fn tier_colour(rgb: [u8; 3], ground: [u8; 3], tier: usize) -> [u8; 3] {
+    let k = TIER_DIM[tier.min(HIGHLIGHT_TIERS - 1)];
+    if k == 0.0 {
+        rgb
+    } else {
+        dim_by(rgb, ground, k)
+    }
+}
+
+fn tier_table(table: &[u32], ground: [u8; 3], tier: usize) -> Vec<u32> {
+    table
+        .iter()
+        .map(|&c| pack(tier_colour(unpack(c), ground, tier)))
+        .collect()
 }
 
 /// The 16 category colours: the eight Okabe-Ito colours, then the same at
@@ -364,13 +408,14 @@ fn metric_values(input: &SceneInput<'_>, v: &[f32]) -> Vec<f32> {
 }
 
 fn check(input: &SceneInput<'_>, values: &LensValues<'_>) -> Result<(), LensError> {
-    check_lit(input, values, None)
+    check_lit(input, values, None, None)
 }
 
 fn check_lit(
     input: &SceneInput<'_>,
     values: &LensValues<'_>,
     lit: Option<&[bool]>,
+    tiers: Option<&[u8]>,
 ) -> Result<(), LensError> {
     let expected = input.files.len();
     let colour_len = match values.colour {
@@ -379,7 +424,8 @@ fn check_lit(
         ColourSource::Classes(c, _) => c.len(),
     };
     let lit_len = lit.map_or(expected, <[bool]>::len);
-    for got in [values.height.len(), colour_len, lit_len] {
+    let tiers_len = tiers.map_or(expected, <[u8]>::len);
+    for got in [values.height.len(), colour_len, lit_len, tiers_len] {
         if got != expected {
             return Err(LensError::LengthMismatch { expected, got });
         }
@@ -654,6 +700,8 @@ struct Scale {
     ramps: Option<ThemeRamps>,
     /// Built with a highlight set: the files outside it are dimmed.
     lit: bool,
+    /// Built with tiers inside the highlight set (#449).
+    tiered: bool,
     /// The kind of colour scale, and the classes of a class scale (by
     /// address): a set of one scale is never reused for another.
     colour: ScaleKind,
@@ -768,6 +816,10 @@ struct Looks<'a> {
     /// table.
     lit: Option<&'a [bool]>,
     dim_table: Vec<u32>,
+    /// Each file's tier inside the highlight set (#449), and the tables of
+    /// tiers 1 and up (tier 0 takes the plain table).
+    tiers: Option<&'a [u8]>,
+    tier_tables: [Vec<u32>; HIGHLIGHT_TIERS],
 }
 
 fn t_of(v: f32, denom: f32) -> f32 {
@@ -791,7 +843,16 @@ impl Looks<'_> {
     fn of(&self, file: usize, shape: Shape) -> (f32, u32) {
         let v = self.values.height[file];
         let dim = self.lit.is_some_and(|m| !m[file]);
-        let table = if dim { &self.dim_table } else { &self.table };
+        let tier = self
+            .tiers
+            .map_or(0, |t| usize::from(t[file]).min(HIGHLIGHT_TIERS - 1));
+        let table = if dim {
+            &self.dim_table
+        } else if tier > 0 {
+            &self.tier_tables[tier]
+        } else {
+            &self.table
+        };
         let h = t_of(v, self.denom_h);
         let colour = match self.values.colour {
             ColourSource::Category(units) => table[category_index(units[file])],
@@ -1018,12 +1079,37 @@ pub fn rebuild_lens_set_lit(
     lit: Option<&[bool]>,
     ramps: ThemeRamps,
 ) -> Result<LensSet, LensError> {
+    rebuild_lens_set_tiered(reuse, input, plan, data, values, lit, None, ramps)
+}
+
+/// Like [`rebuild_lens_set_lit`], with strengths inside the highlight set
+/// (#449): `tiers` holds one entry per file, and a lit file of tier `t`
+/// takes its lens colour dimmed by [`TIER_DIM`]`[t]` ([`tier_colour`]).
+/// Files outside the set are dimmed as always; `tiers` without `lit` does
+/// nothing. With `reuse`, `prev` is taken only when it was built with tiers
+/// too (or without, for `None`), and `dirty` must also name every chunk
+/// whose files changed tier.
+///
+/// # Errors
+/// As [`rebuild_lens_set_lit`]; also when `tiers` is not one per file.
+#[allow(clippy::too_many_arguments)]
+pub fn rebuild_lens_set_tiered(
+    reuse: Reuse<'_>,
+    input: &SceneInput<'_>,
+    plan: &LensPlan,
+    data: &SceneData,
+    values: &LensValues<'_>,
+    lit: Option<&[bool]>,
+    tiers: Option<&[u8]>,
+    ramps: ThemeRamps,
+) -> Result<LensSet, LensError> {
+    let tiers = tiers.filter(|_| lit.is_some());
     let Reuse {
         prev,
         dirty,
         percentiles,
     } = reuse;
-    check_lit(input, values, lit)?;
+    check_lit(input, values, lit, tiers)?;
     if plan.chunks.len() != data.chunks.len()
         || plan
             .chunks
@@ -1061,6 +1147,7 @@ pub fn rebuild_lens_set_lit(
         denom_c,
         ramps: Some(ramps),
         lit: lit.is_some(),
+        tiered: tiers.is_some(),
         colour: ScaleKind::of(&values.colour),
     };
     let table: Vec<u32> = match values.colour {
@@ -1088,6 +1175,13 @@ pub fn rebuild_lens_set_lit(
     } else {
         table.clone()
     };
+    let tier_tables: [Vec<u32>; HIGHLIGHT_TIERS] = std::array::from_fn(|t| {
+        if tiers.is_some() && t > 0 {
+            tier_table(&table, ramps.ground, t)
+        } else {
+            Vec::new()
+        }
+    });
     let looks = Looks {
         values,
         denom_h,
@@ -1096,6 +1190,8 @@ pub fn rebuild_lens_set_lit(
         same,
         lit,
         dim_table,
+        tiers,
+        tier_tables,
     };
     let prev = prev.filter(|p| p.scale == scale);
     let chunks: Vec<Arc<ChunkLens>> = data

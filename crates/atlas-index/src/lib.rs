@@ -41,6 +41,7 @@ mod nodes;
 pub mod owners;
 mod scip_import;
 mod session;
+pub mod tests_edges;
 pub mod text;
 pub mod topic;
 mod update;
@@ -64,5 +65,5 @@ pub use links_update::{
 };
 pub use nodes::should_parse;
 pub use scip_import::ScipSummary;
-pub use session::{IndexSession, LinkListener, SessionOptions, StopTimes};
+pub use session::{HistoryListener, IndexSession, LinkListener, SessionOptions, StopTimes};
 pub use update::{FULL_WALK_PATHS, UpdateStats};

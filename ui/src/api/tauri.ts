@@ -49,6 +49,9 @@ export function createTauriBackend(): ApiBackend {
     async clearSelection() {
       unwrap(await commands.clearSelection());
     },
+    async previewNode(node, restore) {
+      unwrap(await commands.previewNode(node, restore));
+    },
     async setLens(lens) {
       unwrap(await commands.setLens(lens));
     },
@@ -139,8 +142,8 @@ export function createTauriBackend(): ApiBackend {
     async getMinimap() {
       return unwrap(await getMinimap());
     },
-    async setHighlight(label, nodes) {
-      unwrap(await setHighlight(label, nodes));
+    async setHighlight(label, nodes, tiers) {
+      unwrap(await setHighlight(label, nodes, tiers));
     },
     async clearHighlight() {
       unwrap(await commands.clearHighlight());

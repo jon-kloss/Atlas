@@ -181,6 +181,12 @@ export const commands = {
 	 * this one (`cancelled`).
 	 */
 	searchTopic: (query: string, limit: number, options?: InvokeOptions) => typedError<TopicAnswer, ApiError>(__TAURI_INVOKE("search_topic", { query, limit }, options)),
+	/**
+	 * The search box's preview (#466): lights `node` with the hover highlight
+	 * and brings it on screen; `None` ends it, `restore` flying the camera back
+	 * to where it was before the preview.
+	 */
+	previewNode: (node: NodeId | null, restore: boolean, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("preview_node", { node, restore }, options)),
 };
 
 /** Built-in Tauri events */
@@ -261,6 +267,8 @@ export type ApiEvent =
  *  their measures went stale or current again (#422).
  */
 { type: "linksChanged"; links: Links } | 
+/**  The git history was read, or blame moved on (#443). */
+{ type: "historyChanged"; history: History } | 
 /**  A file open in the code panel changed on disk, not by Atlas (#142). */
 { type: "fileChangedOnDisk"; diskChange: DiskChange } | 
 /**
@@ -558,6 +566,56 @@ export type Highlight = {
 	 */
 	generation: number,
 };
+
+/**
+ *  The git history of the open repository (#443). Author names never travel
+ *  here: only counts. `generation` counts the times history data in the map's
+ *  graph changed since the app started, so lenses and panels that show it
+ *  refresh when it moves.
+ */
+export type History = {
+	phase: HistoryPhase,
+	/**
+	 *  Commits read so far (all of them once the phase is past Reading; 0
+	 *  when a warm open found the stored history current).
+	 */
+	commits: number,
+	/**  Files blamed so far, and files to blame; 0 until blame starts. */
+	blameDone: number,
+	blameTotal: number,
+	/**
+	 *  False when the history is shallow or partial: "needs git history"
+	 *  (SDD 17.3). Only meaningful from `Blaming` on.
+	 */
+	complete: boolean,
+	/**
+	 *  Seconds since 1970 of the oldest commit read: "history goes back to
+	 *  DATE". `None` while unknown or when there is none.
+	 */
+	oldestTime?: number | null,
+	generation: number,
+};
+
+/**
+ *  Where the git history of the open repository is (#443, SDD 17.3): read
+ *  in the background after the city and its connections are shown.
+ */
+export type HistoryPhase = 
+/**  No repository is open, or history is not read in this session. */
+"off" | 
+/**  Commits are being read. */
+"reading" | 
+/**
+ *  Commit counts, last changes, authors and changes-with are stored;
+ *  blame (lines per author) is still being read.
+ */
+"blaming" | 
+/**  Everything is stored. */
+"ready" | 
+/**  The folder has no git history to read. */
+"noGit" | 
+/**  Reading the history failed; the details are in the log. */
+"failed";
 
 /**  A line of a file shown with a hit. */
 export type HitLine = {
@@ -1153,6 +1211,8 @@ export type Snapshot = {
 	liveUpdates: LiveUpdates,
 	/**  The connections of the open repository and their measures (#422). */
 	links: Links,
+	/**  Git history and blame of the open repository (#443). */
+	history: History,
 	/**  The last change on disk to a file open in the code panel (#142). */
 	diskChange: DiskChange,
 	/**

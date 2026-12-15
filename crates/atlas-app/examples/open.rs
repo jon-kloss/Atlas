@@ -18,6 +18,9 @@ use atlas_api::{IndexPhase, LensId, Theme};
 use atlas_app::repo::pipeline::ColdIndex;
 use atlas_app::repo::{OpenRepo, RepoOptions, RepoUpdate, SHUTDOWN_LIMIT, validate_root};
 
+/// How long an Off may stand before the live index has started.
+const OFF_GRACE: Duration = Duration::from_secs(120);
+
 const USAGE: &str = "usage: open <folder> [--cache <dir>] [--times N] [--links]";
 
 fn main() {
@@ -73,12 +76,20 @@ fn main() {
         let started = Instant::now();
         let mut done = false;
         let (mut linked, mut measured, mut edges) = (None, None, 0);
+        // The driver publishes an initial Off before the live index starts;
+        // Off is a failure only after a later phase was seen, or when no
+        // later phase comes within OFF_GRACE.
+        let mut started_live = false;
         while !done || (links && measured.is_none()) {
             repo.drain(|u| match u {
                 RepoUpdate::Links(l) => {
                     let ms = started.elapsed().as_secs_f64() * 1e3;
                     if l.phase == atlas_api::LinksPhase::Off {
-                        fail("the connections are off");
+                        if !links || started_live || started.elapsed() > OFF_GRACE {
+                            fail("the connections are off");
+                        }
+                    } else {
+                        started_live = true;
                     }
                     if done && l.phase == atlas_api::LinksPhase::Ready {
                         linked.get_or_insert(ms);

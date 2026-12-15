@@ -790,3 +790,151 @@ fn the_tilt_curve_is_kept_until_the_city_or_view_changes() {
     rig.nav.clear();
     assert_eq!(rig.nav.tilt_curve(&rig.camera, VIEW), None);
 }
+
+#[test]
+fn reveal_moves_only_for_a_node_off_screen_and_records_no_place() {
+    let mut rig = Rig::new();
+    rig.go(fly_to(120, None));
+    let back = rig.nav.history().back_len();
+    // On screen: nothing moves.
+    let here = rig.camera;
+    rig.cmd(NavCommand::Reveal(id(120))).unwrap();
+    assert!(!rig.nav.flying());
+    assert_eq!(rig.camera, here);
+    // A symbol is revealed by its file, which is on screen.
+    rig.cmd(NavCommand::Reveal(id(9000))).unwrap();
+    assert!(!rig.nav.flying());
+    // Off screen: a flight that keeps the distance, heading and tilt and
+    // ends with the plot's centre in view.
+    let far = 210;
+    let (min, max) = {
+        let world = rig.nav.world().unwrap();
+        let slot = world.find(atlas_core::NodeId(far)).unwrap();
+        world_rect(world.rect(slot).unwrap())
+    };
+    let centre = (min + max) * 0.5;
+    assert!(
+        !crate::session::focus::in_view(&rig.camera, VIEW, centre),
+        "the test needs a plot off screen"
+    );
+    rig.go(NavCommand::Reveal(id(far)));
+    assert!(crate::session::focus::in_view(&rig.camera, VIEW, centre));
+    assert_eq!(rig.camera.distance, here.distance);
+    assert_eq!(rig.camera.heading, here.heading);
+    assert_eq!(rig.camera.tilt, here.tilt);
+    // A preview is not a place: Back still returns to where the last
+    // navigation started.
+    assert_eq!(rig.nav.history().back_len(), back);
+    assert_eq!(
+        rig.cmd(NavCommand::Reveal(id(20_000))).unwrap_err().code,
+        ErrorCode::NotFound
+    );
+}
+
+#[test]
+fn a_preview_lights_the_hover_and_none_ends_it() {
+    let (mut s, h, hub, log) = session();
+    let mut main = Main::new();
+    main.call(&mut s, &h, SessionCommand::Nav(fly_to(120, None)))
+        .unwrap();
+    main.call(
+        &mut s,
+        &h,
+        SessionCommand::Preview {
+            node: Some(id(150)),
+            restore: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        s.state().snapshot().hover.as_ref().map(|n| n.id.clone()),
+        Some(id(150))
+    );
+    main.call(
+        &mut s,
+        &h,
+        SessionCommand::Preview {
+            node: None,
+            restore: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(s.state().snapshot().hover, None);
+    let err = main
+        .call(
+            &mut s,
+            &h,
+            SessionCommand::Preview {
+                node: Some(id(20_000)),
+                restore: false,
+            },
+        )
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound);
+    hub.flush();
+    let hovers: Vec<Option<NodeId>> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match &e.event {
+            ApiEvent::HoverChanged { hover } => Some(hover.as_ref().map(|n| n.id.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(hovers, vec![Some(id(150)), None]);
+    // A preview is not a place in the history.
+    assert_eq!(s.nav_mut().history().back_len(), 1);
+}
+
+#[test]
+fn ending_a_preview_with_restore_flies_back_and_without_stays() {
+    let mut rig = Rig::new();
+    rig.go(fly_to(120, None));
+    let home = Pose::of(&rig.camera);
+    let back = rig.nav.history().back_len();
+    // Two previews that move, then Esc: back where the box opened.
+    rig.go(NavCommand::Reveal(id(210)));
+    let first = Pose::of(&rig.camera);
+    assert!(!first.same_place(&home));
+    rig.go(NavCommand::Reveal(id(11)));
+    rig.go(NavCommand::EndPreview { restore: true });
+    assert!(Pose::of(&rig.camera).same_place(&home));
+    assert_eq!(rig.nav.history().back_len(), back);
+    // Ending again does nothing: home was forgotten.
+    let here = rig.camera;
+    rig.cmd(NavCommand::EndPreview { restore: true }).unwrap();
+    assert!(!rig.nav.flying());
+    assert_eq!(rig.camera, here);
+    // Enter: the preview ends without restore and the camera stays.
+    rig.go(NavCommand::Reveal(id(210)));
+    let there = rig.camera;
+    rig.go(NavCommand::EndPreview { restore: false });
+    assert_eq!(rig.camera, there);
+    // A navigation during a preview forgets home too.
+    rig.go(fly_to(120, None));
+    rig.go(NavCommand::Reveal(id(210)));
+    rig.go(fly_to(150, None));
+    let after = rig.camera;
+    rig.go(NavCommand::EndPreview { restore: true });
+    assert_eq!(rig.camera, after);
+}
+
+#[test]
+fn a_preview_during_a_navigation_keeps_its_place_and_returns_to_it() {
+    let mut rig = Rig::new();
+    rig.go(fly_to(120, None));
+    let back = rig.nav.history().back_len();
+    // Enter on a result starts a flight; a preview cuts it short.
+    rig.cmd(fly_to(150, None)).unwrap();
+    let (going, _) = rig.nav.flight.unwrap();
+    rig.now += 3.0 * FRAME_MS;
+    let sel = rig.selection.clone();
+    let mut nav = std::mem::take(&mut rig.nav);
+    nav.frame(&mut rig.ctx_ref(), sel);
+    rig.nav = nav;
+    rig.go(NavCommand::Reveal(id(210)));
+    // The navigation's destination is a place, and Esc returns there.
+    assert_eq!(rig.nav.history().back_len(), back + 1);
+    rig.go(NavCommand::EndPreview { restore: true });
+    assert!(Pose::of(&rig.camera).same_place(&going.to));
+}

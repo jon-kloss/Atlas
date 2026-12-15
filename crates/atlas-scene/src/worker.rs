@@ -43,7 +43,7 @@ use crate::ids::{BuildingIds, FREE};
 use crate::input::{BuildingFlags, FileIn, SceneInput, Shape};
 use crate::lens::{
     ClassDef, ColourSource, LensError, LensId, LensPlan, LensSet, LensValues, Reuse, ThemeRamps,
-    rebuild_lens_set_lit, unit_colour_index, unit_colour_table,
+    rebuild_lens_set_tiered, unit_colour_index, unit_colour_table,
 };
 use crate::paged::Paged;
 use crate::record::{
@@ -216,6 +216,8 @@ pub struct SceneWorker {
     /// The highlight set, and its mask over `source` (one per file).
     highlight: Option<HighlightSet>,
     lit: Option<Arc<[bool]>>,
+    /// The highlight's tiers over `source` (#449), for a tiered set.
+    tiers: Option<Arc<[u8]>>,
 }
 
 /// The 99th percentiles (height, colour) a lens set may keep.
@@ -906,6 +908,7 @@ impl SceneWorker {
             last_update: UpdateStats::default(),
             highlight: None,
             lit: None,
+            tiers: None,
         }
     }
 
@@ -930,6 +933,14 @@ impl SceneWorker {
     /// The highlight's mask over `source`.
     fn mask_of(&self, source: &SceneSource) -> Option<Arc<[bool]>> {
         self.highlight.as_ref().map(|h| h.mask(&source.city).into())
+    }
+
+    /// The highlight's tiers over `source` (#449), for a tiered set.
+    fn tiers_of(&self, source: &SceneSource) -> Option<Arc<[u8]>> {
+        self.highlight
+            .as_ref()
+            .and_then(|h| h.tiers(&source.city))
+            .map(Into::into)
     }
 
     /// Sets the sequential lens ramp of later lens sets: the theme changed
@@ -1323,13 +1334,14 @@ impl SceneWorker {
             self.plan = Some(LensPlan::new(&input, &data));
         }
         let plan = self.plan.as_ref().expect("plan");
-        match rebuild_lens_set_lit(
+        match rebuild_lens_set_tiered(
             reuse,
             &input,
             plan,
             &data,
             &lens.values(),
             self.lit.as_deref(),
+            self.tiers.as_deref(),
             self.config.ramps,
         ) {
             Ok(set) => Some(Arc::new(set)),
@@ -1350,6 +1362,7 @@ impl SceneWorker {
         let input = source.input();
         let ground = SceneData::ground(&input, self.config.leaf_cells);
         self.lit = self.mask_of(&source);
+        self.tiers = self.tiers_of(&source);
         self.source = Some(source.clone());
         self.data = Some(Arc::new(ground));
         self.plan = None;
@@ -1441,6 +1454,7 @@ impl SceneWorker {
         }
         self.highlight = set;
         self.lit = self.source.as_ref().and_then(|s| self.mask_of(s));
+        self.tiers = self.source.as_ref().and_then(|s| self.tiers_of(s));
         if self.stage != Some(SceneStage::Measured) {
             return;
         }
@@ -1599,8 +1613,11 @@ impl SceneWorker {
         // The highlight's mask over the new files, and the new files whose
         // membership changed (or that are new): their chunks' lens values
         // are built again.
+        // A file keeps its tier while its node id stays (a new set is a
+        // fresh switch), so membership alone says which chunks change.
         let old_lit = self.lit.take();
         self.lit = self.mask_of(&source);
+        self.tiers = self.tiers_of(&source);
         let lit_changed: Vec<u32> = match (&old_lit, &self.lit) {
             (Some(a), Some(b)) => b
                 .iter()
