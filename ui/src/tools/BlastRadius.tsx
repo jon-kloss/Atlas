@@ -45,8 +45,8 @@ export function BlastRadius() {
   // Counts requests, so a late answer to an older one is dropped.
   const asked = useRef(0);
   // Writes the lit set and clears it only while it is still this tool's (#518).
-  const lit = useRef(litWriter());
-  const release = () => lit.current.release();
+  const [lit] = useState(litWriter);
+  const release = () => lit.release();
 
   // Clear what the tool lit when the panel closes, and drop any answer
   // still on its way, so it cannot light the map after the panel is gone.
@@ -82,7 +82,7 @@ export function BlastRadius() {
           release();
           return;
         }
-        void lit.current
+        void lit
           .light(text.tools.label(node.name, depth), light.nodes, light.tiers)
           .catch((e: unknown) => console.warn("atlas: could not light the blast radius", e));
       },

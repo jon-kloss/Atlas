@@ -8,6 +8,7 @@ import { App } from "../App";
 import { api } from "../api/client";
 import { ApiFailure } from "../api/backend";
 import { scenarios } from "../api/mock/fixture";
+import { noteLit } from "../state/litSet";
 import { atlasStore, connect, setLocal } from "../state/store";
 import { DEFAULT_CONFIG } from "../shell";
 
@@ -182,6 +183,7 @@ test("while a new selection loads, the old node's answer is not shown; a cut ans
 test("closing the panel leaves a set the search kept (#518)", async () => {
   const clear = vi.spyOn(api, "clearHighlight");
   // Panel opened and closed without a selection: never lit anything.
+  noteLit("Search: kept");
   await act(() => api.setHighlight("Search: kept", [main.id], [0]));
   await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: kept"));
   openTools();
@@ -196,9 +198,23 @@ test("blast radius lit, then search keeps a set: closing the panel leaves the se
   await select(main.id);
   openTools();
   await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Blast radius: main.rs, depth 2"));
+  noteLit("Search: kept");
   await act(() => api.setHighlight("Search: kept", [lib.id], [0]));
   await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: kept"));
   fireEvent.click(screen.getByRole("button", { name: "Tools" }));
   expect(clear).not.toHaveBeenCalled();
   expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: kept");
+});
+
+test("closing the panel right after another writer lit does not clear that set (#518)", async () => {
+  const clear = vi.spyOn(api, "clearHighlight");
+  await select(main.id);
+  openTools();
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Blast radius: main.rs, depth 2"));
+  // The search writes; the panel closes before the mirror has caught up.
+  noteLit("Search: x");
+  void api.setHighlight("Search: x", [lib.id], [0]);
+  fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+  expect(clear).not.toHaveBeenCalled();
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: x"));
 });
