@@ -235,32 +235,38 @@ pub struct Ranked {
     pub value: f32,
 }
 
-/// The files below the container `id`, most valuable first for `lens`,
+/// The files below the container `id` (every file when `None`), most valuable first for `lens`,
 /// ties by path; at most [`RANKED_MAX`] rows, and the number of files there
 /// are. The value is the lens's height value from the lens table (#444): a
 /// measure the graph does not hold yet counts 0, and so does an asset under
 /// the Size lens, which has no lines.
 pub fn ranked_files(
     g: &Graph,
-    id: atlas_core::NodeId,
+    id: Option<atlas_core::NodeId>,
     lens: LensId,
 ) -> Result<(Vec<Ranked>, u32), ApiError> {
-    let root = g
-        .ix(id)
-        .filter(|ix| ix & SYMBOL_BIT == 0 && is_container(g.kind(*ix)))
-        .ok_or_else(not_found)?;
+    let value = |c: Ix| atlas_scene::from_graph::file_value(g, c, crate::repo::scene_lens(lens));
     let mut files: Vec<(f32, Ix)> = Vec::new();
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        for &c in g.children(n) {
-            match g.kind(c) {
-                NodeKind::File => {
-                    let v =
-                        atlas_scene::from_graph::file_value(g, c, crate::repo::scene_lens(lens));
-                    files.push((v, c));
+    if let Some(id) = id {
+        let root = g
+            .ix(id)
+            .filter(|ix| ix & SYMBOL_BIT == 0 && is_container(g.kind(*ix)))
+            .ok_or_else(not_found)?;
+        let mut stack = vec![root];
+        while let Some(n) = stack.pop() {
+            for &c in g.children(n) {
+                match g.kind(c) {
+                    NodeKind::File => files.push((value(c), c)),
+                    k if is_container(k) => stack.push(c),
+                    _ => {}
                 }
-                k if is_container(k) => stack.push(c),
-                _ => {}
+            }
+        }
+    } else {
+        // No container: every file of the repository.
+        for ix in g.nodes() {
+            if g.kind(ix) == NodeKind::File {
+                files.push((value(ix), ix));
             }
         }
     }

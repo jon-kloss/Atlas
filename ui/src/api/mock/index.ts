@@ -227,6 +227,7 @@ export function createMockBackend(
       if (current().repo == null) {
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
       }
+      if (container == null) return mockRankedFiles(scenario.nodes, null, lens);
       const node = scenario.nodes.find((n) => n.id === container);
       if (!node || !["module", "unit", "region"].includes(node.kind)) {
         throw new ApiFailure({ code: "notFound", message: `mock: no container ${container}` });

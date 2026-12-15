@@ -124,7 +124,7 @@ impl RepoNodes {
     /// there are.
     pub fn ranked_files(
         &self,
-        id: atlas_core::NodeId,
+        id: Option<atlas_core::NodeId>,
         lens: atlas_api::LensId,
     ) -> Result<(Vec<super::overview::containers::Ranked>, u32), ApiError> {
         super::overview::containers::ranked_files(&self.graph, id, lens)
@@ -276,7 +276,7 @@ impl NodePaths for SharedPaths {
 
     fn ranked_files(
         &self,
-        container: atlas_core::NodeId,
+        container: Option<atlas_core::NodeId>,
         lens: atlas_api::LensId,
     ) -> Result<(Vec<crate::repo::overview::containers::Ranked>, u32), ApiError> {
         self.nodes()?.ranked_files(container, lens)

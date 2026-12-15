@@ -18,7 +18,8 @@ const VIEWPORT = 320;
 const PLAIN_LIMIT = 50;
 
 interface Props {
-  container: string;
+  /** The container to rank, or `null` for every file of the repository. */
+  container: string | null;
   /** Show only the first rows (the top files of a district); no scrolling. */
   limit?: number;
   title: (n: string) => string;
@@ -58,7 +59,7 @@ export function RankedFiles({ container, limit, title }: Props) {
   const [failed, setFailed] = useState(false);
   const [scrollTop, setScrollTop] = useState(0);
   const latest = useRef(createLatest());
-  const key = `${container}/${lens}`;
+  const key = `${container ?? ""}/${lens}`;
   // A new container or lens starts at the top, as the list element does.
   useEffect(() => setScrollTop(0), [key]);
 

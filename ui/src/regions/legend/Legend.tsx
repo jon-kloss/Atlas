@@ -6,86 +6,17 @@
 // values come from the connections (#444) says when they are missing or
 // from before the last change (`Snapshot.links`).
 
-import { api, type Highlight, type LensInfo, type LensScale, type Links } from "../../api/client";
-import { categoryColour } from "../../theme";
+import { api, type Highlight, type LensInfo, type Links } from "../../api/client";
 import { useHighlight, useLens, useLinks } from "../../state/selectors";
 import * as text from "../../strings";
 import { useLensInfos } from "../lensInfo";
+import { ScaleView, MAX_CHIPS } from "./Scale";
 import { ShapeKey } from "./ShapeKey";
+import { WindowControl, type WindowChoice } from "./WindowControl";
 
-/** Category chips shown before "and N more". */
-export const MAX_CHIPS = 8;
+export { MAX_CHIPS };
 
 const number = new Intl.NumberFormat("en-US");
-
-function ScaleView({ scale, lens }: { scale: LensScale; lens: LensInfo }) {
-  switch (scale.kind) {
-    case "none":
-      return <p className="quiet legend-note">{text.legend.noValues}</p>;
-    case "sequential":
-    case "twoHue": {
-      const range = text.legend.range(
-        scale.min == null ? "?" : number.format(scale.min),
-        scale.max == null ? "?" : number.format(scale.max),
-        scale.unit,
-      );
-      const two = scale.kind === "twoHue";
-      return (
-        <div className="legend-scale">
-          <div
-            className={`legend-bar${two ? " is-two-hue" : ""}`}
-            role="img"
-            aria-label={two ? text.legend.twoHueLabel(scale.unit) : text.legend.barLabel(scale.unit)}
-          />
-          <div className="legend-bar-ends quiet" aria-hidden="true">
-            <span>{text.legend.scaleLow}</span>
-            <span>{text.legend.scaleHigh}</span>
-          </div>
-          <p className="legend-range" data-testid="legend-range">
-            {range}
-          </p>
-        </div>
-      );
-    }
-    case "classes":
-      // Every class carries its name and count: never colour alone.
-      return (
-        <ul className="legend-chips legend-classes" aria-label={text.legend.classList} data-lens={lens.id}>
-          {scale.classes.map((c) => (
-            <li key={c.name} className="legend-chip">
-              <span
-                className="legend-swatch"
-                style={{ background: c.colour ?? "var(--ramp-low)" }}
-                aria-hidden="true"
-              />
-              <span className="legend-chip-name">{c.name}</span>
-              <span className="quiet">{text.legend.classFiles(number.format(c.files), c.files)}</span>
-            </li>
-          ))}
-        </ul>
-      );
-    case "categorical": {
-      const shown = scale.entries.slice(0, MAX_CHIPS);
-      const more = scale.entries.length - shown.length + scale.more;
-      return (
-        <ul className="legend-chips" aria-label={text.legend.unitList} data-lens={lens.id}>
-          {shown.map((entry, i) => (
-            <li key={i} className="legend-chip">
-              <span
-                className="legend-swatch"
-                style={{ background: categoryColour(i).colour }}
-                aria-hidden="true"
-              />
-              {/* Repository text: inserted as text, never as markup. */}
-              <span className="legend-chip-name">{entry.name}</span>
-            </li>
-          ))}
-          {more > 0 && <li className="legend-more quiet">{text.legend.more(more)}</li>}
-        </ul>
-      );
-    }
-  }
-}
 
 /**
  * What the legend says about a lens's connections (#444): `null` when its
@@ -156,6 +87,7 @@ export function LegendView({
   highlight = null,
   links,
   onClearHighlight = clearHighlight,
+  timeWindow = null,
 }: {
   lens: LensInfo | undefined;
   active: string;
@@ -163,6 +95,8 @@ export function LegendView({
   /** The connections' state; without it no connection note is shown. */
   links?: Links;
   onClearHighlight?: () => void;
+  /** The window choice, for a lens that uses one (story 15); `null` hides the control. */
+  timeWindow?: { value: WindowChoice; onChange: (next: WindowChoice) => void } | null;
 }) {
   const connections = lens ? connectionsNote(lens, links) : null;
   return (
@@ -183,6 +117,7 @@ export function LegendView({
             </p>
           )}
           <ScaleView scale={lens.scale} lens={lens} />
+          {timeWindow != null && <WindowControl value={timeWindow.value} onChange={timeWindow.onChange} />}
         </>
       ) : (
         <p className="legend-title">
