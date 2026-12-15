@@ -47,7 +47,7 @@ node 216087f8d7acba12 Symbol/Function path="django/contrib/admin/decorators.py" 
 node 1445f697a291a55f Symbol/Function path="django/contrib/admin/decorators.py" name="register" parent=033954c40d976163 file=033954c40d976163 lines=97-128 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
 node cdd08d34c6f07f6c Symbol/Function path="django/contrib/admin/decorators.py" name="register._model_admin_wrapper" parent=1445f697a291a55f file=033954c40d976163 lines=112-126 lang=Python flags=- hash=-
-  metrics Complexity=5 Unused=2
+  metrics Complexity=5
 node ef2f8db2733d449b File/Source path="django/contrib/admin/locale/af/LC_MESSAGES/django.po" name="django.po" parent=1cb398c859e866f7 file=- lines=0-0 lang=Other flags=STRUCTURE_ONLY hash=909aad4124cc0a06ad9f31c60106745adeb52d9c6b56bb513382240622bdde61
   metrics Loc=588 Bytes=19078 TotalLines=788 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node c73038939a9b2386 File/Asset path="django/contrib/admin/locale/br/LC_MESSAGES/djangojs.mo" name="djangojs.mo" parent=c1318b8e2a95c838 file=- lines=0-0 lang=Other flags=- hash=e5177f0013f8d246936880babe162a5bd91de0f56aa2f6eae2857ed71cded878
@@ -653,7 +653,6 @@ node d2b16874b59fc0c0 File/Source path="django/forms/templates/django/forms/widg
 node b9874d64e6e98a5f File/Source path="django/forms/widgets.py" name="widgets.py" parent=1e271a52e908e078 file=- lines=0-0 lang=Python flags=- hash=ddbc7b31494aa46820573f5f564ff0dde4c9f1044e78f045a780dc5f7551fd43
   metrics Loc=1062 Bytes=42721 TotalLines=1324 FirstCommitTime=1705522552 SymbolCount=148 FileComplexity=285 Reach=634 FanIn=72 FanOut=17 CycleSize=348 TestsReaching=1489
 node d5fe8285470c5917 Symbol/Constant path="django/forms/widgets.py" name="MEDIA_TYPES" parent=b9874d64e6e98a5f file=b9874d64e6e98a5f lines=59-59 lang=Python flags=- hash=-
-  metrics Unused=2
 node 724825a071275662 Symbol/Class path="django/forms/widgets.py" name="MediaOrderConflictWarning" parent=b9874d64e6e98a5f file=b9874d64e6e98a5f lines=62-63 lang=Python flags=- hash=-
   metrics Unused=2
 node 248c4ae24ae35219 Symbol/Class path="django/forms/widgets.py" name="MediaAsset" parent=b9874d64e6e98a5f file=b9874d64e6e98a5f lines=66-121 lang=Python flags=- hash=-
@@ -709,7 +708,7 @@ node 147540c860fa65f2 Symbol/Method path="django/forms/widgets.py" name="Media._
 node cbf451b6ae7bfec5 Symbol/Function path="django/forms/widgets.py" name="media_property" parent=b9874d64e6e98a5f file=b9874d64e6e98a5f lines=279-303 lang=Python flags=- hash=-
   metrics Complexity=1
 node 0285b3eea9fcdec2 Symbol/Function path="django/forms/widgets.py" name="media_property._media" parent=cbf451b6ae7bfec5 file=b9874d64e6e98a5f lines=280-301 lang=Python flags=- hash=-
-  metrics Complexity=6 Unused=2
+  metrics Complexity=6
 node a3285fba9dc5914d Symbol/Class path="django/forms/widgets.py" name="MediaDefiningClass" parent=b9874d64e6e98a5f file=b9874d64e6e98a5f lines=306-317 lang=Python flags=EXPORTED hash=-
 node 46c7430d1a2e687d Symbol/Method path="django/forms/widgets.py" name="MediaDefiningClass.__new__" parent=a3285fba9dc5914d file=b9874d64e6e98a5f lines=311-317 lang=Python flags=EXPORTED hash=-
   metrics Complexity=2
@@ -777,7 +776,6 @@ node e6c59e73be00c4c8 Symbol/Method path="django/forms/widgets.py" name="FileInp
 node 4408ddfea397efb1 Symbol/Method path="django/forms/widgets.py" name="FileInput.use_required_attribute" parent=dc66264028baf394 file=b9874d64e6e98a5f lines=565-566 lang=Python flags=EXPORTED hash=-
   metrics Complexity=2
 node 46d85703d06adb1d Symbol/Constant path="django/forms/widgets.py" name="FILE_INPUT_CONTRADICTION" parent=b9874d64e6e98a5f file=b9874d64e6e98a5f lines=569-569 lang=Python flags=- hash=-
-  metrics Unused=2
 node 689cf1b2ce36a639 Symbol/Class path="django/forms/widgets.py" name="ClearableFileInput" parent=b9874d64e6e98a5f file=b9874d64e6e98a5f lines=572-644 lang=Python flags=EXPORTED hash=-
 node a7f2bc8f7b785c28 Symbol/Method path="django/forms/widgets.py" name="ClearableFileInput.clear_checkbox_name" parent=689cf1b2ce36a639 file=b9874d64e6e98a5f lines=580-585 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
