@@ -118,3 +118,26 @@ test("a change on disk: a clean tab reloads; an unsaved one offers reload, keep 
   const lib = await run<string>(page, `return (await api.readFile(${JSON.stringify(LIB)})).text;`);
   expect(lib).toContain("lib.rs");
 });
+
+test("the find panel's focus ring keeps clear of the checkbox label (#539)", async ({ page, open }) => {
+  const { inspector, content } = await openMain(page, open);
+  await content.click();
+  await page.keyboard.press(`${mod}+f`);
+  const panel = inspector.locator(".cm-search");
+  await expect(panel).toBeVisible();
+  for (const name of ["case", "re", "word"]) {
+    const box = panel.locator(`input[name=${name}]`);
+    await box.focus();
+    const gap = await box.evaluate((el) => {
+      const s = getComputedStyle(el);
+      const ring = parseFloat(s.outlineOffset) + parseFloat(s.outlineWidth);
+      const text = el.nextSibling as Text;
+      const r = document.createRange();
+      r.setStart(text, text.data.length - text.data.trimStart().length);
+      r.setEnd(text, text.data.length - text.data.trimStart().length + 1);
+      const left = r.getBoundingClientRect().left;
+      return left - el.getBoundingClientRect().right - ring;
+    });
+    expect(gap, name).toBeGreaterThanOrEqual(3);
+  }
+});

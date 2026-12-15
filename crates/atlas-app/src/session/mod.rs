@@ -690,6 +690,25 @@ impl Session {
                 let list = close::with_unsaved(&self.state.snapshot().unsaved, node, unsaved)?;
                 self.state.set_unsaved(list)
             }
+            SessionCommand::ShowCode { node, line } => {
+                if line == 0 {
+                    return Err(ApiError::new(ErrorCode::Refused, "lines count from 1"));
+                }
+                let found = self.lookup.node(&node)?;
+                let file = match found.kind {
+                    atlas_api::NodeKind::File => found,
+                    atlas_api::NodeKind::Symbol => {
+                        let id = self.lookup.file_of(&node)?.ok_or_else(|| {
+                            ApiError::new(ErrorCode::NotFound, "the symbol has no file")
+                        })?;
+                        self.lookup.node(&NodeId::from(id))?
+                    }
+                    _ => {
+                        return Err(ApiError::new(ErrorCode::NotFound, "not a file or a symbol"));
+                    }
+                };
+                Some(self.state.request_code(node, file, line))
+            }
             SessionCommand::ConfirmClose { discard } => {
                 self.close
                     .confirm(discard, self.state.snapshot().unsaved.is_empty())?;

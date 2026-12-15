@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type NodeRef } from "../api/client";
 import { ApiFailure } from "../api/backend";
 import type { LinksFrame } from "../api/frame";
+import { litWriter } from "../state/litSet";
 import { useLinks, useSelection } from "../state/selectors";
 import * as text from "../strings";
 import { ExportButton } from "../components/ExportButton";
@@ -44,14 +45,9 @@ export function BlastRadius() {
   const [answer, setAnswer] = useState<Answer>({ status: "idle" });
   // Counts requests, so a late answer to an older one is dropped.
   const asked = useRef(0);
-  // Whether what is lit on the map is this tool's.
-  const lit = useRef(false);
-
-  const release = () => {
-    if (!lit.current) return;
-    lit.current = false;
-    void api.clearHighlight().catch((e: unknown) => console.warn("atlas: could not clear the highlight", e));
-  };
+  // Writes the lit set and clears it only while it is still this tool's (#518).
+  const [lit] = useState(litWriter);
+  const release = () => lit.release();
 
   // Clear what the tool lit when the panel closes, and drop any answer
   // still on its way, so it cannot light the map after the panel is gone.
@@ -87,9 +83,8 @@ export function BlastRadius() {
           release();
           return;
         }
-        lit.current = true;
-        void api
-          .setHighlight(text.tools.label(node.name, depth), light.nodes, light.tiers)
+        void lit
+          .light(text.tools.label(node.name, depth), light.nodes, light.tiers)
           .catch((e: unknown) => console.warn("atlas: could not light the blast radius", e));
       },
       (e: unknown) => {
