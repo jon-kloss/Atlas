@@ -261,3 +261,53 @@ fn time_blame_owners_at_100k_files() {
         second.as_secs_f64() * 1e3
     );
 }
+
+#[test]
+fn summaries_over_a_set_of_files() {
+    let mut s = store();
+    s.write(|w| {
+        w.replace_authors(&[
+            (1, "Author A", "a@example.invalid"),
+            (2, "Author B", "b@example.invalid"),
+        ])?;
+        w.append_history(&[
+            row(A, 300, 1, 5, 1),
+            row(A, 100, 2, 10, 0),
+            row(C, 200, 1, 1, 1),
+        ])?;
+        w.replace_blame(A, &[(1, 30), (2, 10)])?;
+        w.replace_blame(C, &[(1, 5)])
+    })
+    .unwrap();
+    let mut h = s.file_histories(&[A, B, C]).unwrap();
+    h.sort_by_key(|f| f.file.as_i64());
+    let got: Vec<(NodeId, u32, i64, i64)> = h
+        .iter()
+        .map(|f| (f.file, f.commits, f.first, f.last))
+        .collect();
+    // B has no history and is left out; C's id is negative in SQL.
+    assert_eq!(got, vec![(C, 1, 200, 200), (A, 2, 100, 300)]);
+    let t = s.author_totals(&[A, C]).unwrap();
+    assert_eq!(
+        t.iter()
+            .map(|x| (x.author, x.commits, x.lines))
+            .collect::<Vec<_>>(),
+        vec![(1, 2, 35), (2, 1, 10)]
+    );
+    assert_eq!(s.author_totals(&[B]).unwrap(), vec![]);
+    assert_eq!(
+        s.author_names(&[2, 1, 9])
+            .unwrap()
+            .into_iter()
+            .collect::<std::collections::BTreeMap<_, _>>(),
+        [(1, "Author A".to_owned()), (2, "Author B".to_owned())]
+            .into_iter()
+            .collect()
+    );
+    // More files than one chunk.
+    let many: Vec<NodeId> = (0..1200)
+        .map(|i| NodeId(0x10_0000 + i))
+        .chain([A])
+        .collect();
+    assert_eq!(s.file_histories(&many).unwrap().len(), 1);
+}

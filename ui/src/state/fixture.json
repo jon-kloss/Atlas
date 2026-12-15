@@ -103,7 +103,11 @@
     "unsaved": [],
     "closeRequest": 0,
     "highlight": null,
-    "codeRequest": null
+    "codeRequest": null,
+    "focusLinks": {
+      "includePossible": false,
+      "lit": null
+    }
   },
   "snapshot": {
     "seq": 1,
@@ -209,7 +213,11 @@
     "unsaved": [],
     "closeRequest": 0,
     "highlight": null,
-    "codeRequest": null
+    "codeRequest": null,
+    "focusLinks": {
+      "includePossible": false,
+      "lit": null
+    }
   },
   "envelopes": [
     {
@@ -475,10 +483,27 @@
           "generation": 1
         }
       }
+    },
+    {
+      "seq": 25,
+      "event": {
+        "type": "focusLinksChanged",
+        "focusLinks": {
+          "includePossible": true,
+          "lit": {
+            "node": "000000000000002b",
+            "uses": 4,
+            "usedBy": 2,
+            "ribbons": 6,
+            "grouped": false,
+            "symbol": false
+          }
+        }
+      }
     }
   ],
   "final": {
-    "seq": 24,
+    "seq": 25,
     "repo": null,
     "index": {
       "phase": "noRepo",
@@ -618,6 +643,17 @@
       },
       "line": 12,
       "seq": 1
+    },
+    "focusLinks": {
+      "includePossible": true,
+      "lit": {
+        "node": "000000000000002b",
+        "uses": 4,
+        "usedBy": 2,
+        "ribbons": 6,
+        "grouped": false,
+        "symbol": false
+      }
     }
   }
 }

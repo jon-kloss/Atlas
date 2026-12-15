@@ -68,6 +68,7 @@ pub const API_COMMANDS: &[&str] = &[
     "rebuild_index",
     "use_scip_index",
     "clear_highlight",
+    "set_focus_possible",
     "fly_to",
     "jump_to_level",
     "go_up",
@@ -81,6 +82,7 @@ pub const API_COMMANDS: &[&str] = &[
     "close_file",
     "get_overview",
     "get_repo_overview",
+    "get_history",
     "set_unsaved",
     "confirm_close",
     "show_code",
@@ -120,6 +122,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             rebuild_index::<R>,
             use_scip_index::<R>,
             clear_highlight::<R>,
+            set_focus_possible::<R>,
             fly_to::<R>,
             jump_to_level::<R>,
             go_up::<R>,
@@ -133,6 +136,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             files::close_file::<R>,
             get_overview::<R>,
             get_repo_overview::<R>,
+            get_history::<R>,
             set_unsaved::<R>,
             confirm_close::<R>,
             files::show_code::<R>,
@@ -310,6 +314,9 @@ impl Backend for AppBackend {
     }
     fn clear_highlight(&self) -> Result<(), ApiError> {
         self.session.call(SessionCommand::SetHighlight(None))
+    }
+    fn set_focus_possible(&self, include: bool) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::SetFocusPossible(include))
     }
     fn fly_to(&self, target: NavTarget) -> Result<(), ApiError> {
         self.nav(NavCommand::FlyTo(target))
@@ -570,6 +577,16 @@ pub async fn clear_highlight<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiErr
     on_backend(&app, |b| b.clear_highlight()).await
 }
 
+/// Whether the focus (#536) lights and draws Possible connections too
+/// (off by default, SDD 6.2). The change arrives as `focusLinksChanged`.
+#[tauri::command]
+pub async fn set_focus_possible<R: Runtime>(
+    app: AppHandle<R>,
+    include: bool,
+) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.set_focus_possible(include)).await
+}
+
 /// Flies to a node (`target.level` to arrive at a given zoom level).
 /// Resolves once the flight started; the camera's moves arrive as
 /// `cameraChanged` and `locationChanged` events. Fails with `notFound` for
@@ -676,6 +693,22 @@ pub async fn get_repo_overview<R: Runtime>(
 ) -> Result<atlas_api::overview::Overview, ApiError> {
     let paths = node_paths(&app)?;
     blocking(move || paths.repo_overview()).await
+}
+
+/// The History tab's data (#503, SDD 17.1): for a file (or a symbol, which
+/// answers for its file) the commits, first commit, last change, authors by
+/// lines and the files that usually change with it; for a module, unit or
+/// region the same totals below it and its busiest files. Author names, no
+/// e-mails, no commit messages. `noRepository` before the first open,
+/// `notFound` while the index is not ready or for another kind of node.
+#[tauri::command]
+pub async fn get_history<R: Runtime>(
+    app: AppHandle<R>,
+    node: NodeId,
+) -> Result<atlas_api::history::HistoryInfo, ApiError> {
+    let id = node.parse()?;
+    let paths = node_paths(&app)?;
+    blocking(move || paths.history(id)).await
 }
 
 /// Opens a file or symbol in the editor (#146, SDD 13.2): VS Code unless

@@ -483,6 +483,20 @@ fn generate_fixture() -> Fixture {
             generation: 1,
         }),
     });
+    // A focus lit by the repository thread (#536).
+    hub.publish(atlas_api::ApiEvent::FocusLinksChanged {
+        focus_links: atlas_api::FocusLinks {
+            include_possible: true,
+            lit: Some(atlas_api::FocusLit {
+                node: id(43),
+                uses: 4,
+                used_by: 2,
+                ribbons: 6,
+                grouped: false,
+                symbol: false,
+            }),
+        },
+    });
     hub.flush();
     let envelopes = log.lock().unwrap().clone();
     Fixture {
@@ -927,4 +941,66 @@ fn links_changed_moves_the_generation_with_files_only() {
     );
     assert!(s.links_changed(LinksPhase::Ready, false, Some((vec![id(6)], false))));
     assert_eq!(s.state().snapshot().links.generation, 2);
+}
+
+/// The focus (#536): with a repository open, every change of the selection
+/// asks the repository thread to focus on it, with the Possible toggle as
+/// it is; the toggle publishes once and asks again; what the focus lit is
+/// published as `focusLinksChanged`.
+#[test]
+fn a_selection_asks_for_a_focus_and_the_toggle_goes_with_it() {
+    use crate::session::focus_links::FocusAsk;
+    let (mut s, h, hub) = session();
+    // No repository: no focus asked.
+    call(&mut s, &h, SessionCommand::Select(id(7))).unwrap();
+    assert!(s.take_repo_requests().is_empty());
+    assert!(s.set_repo(Some(atlas_api::RepoInfo {
+        name: "r".into(),
+        branch: None,
+        root_label: "~/r".into(),
+        levels: atlas_api::RepoInfo::all_levels(),
+        git: atlas_api::GitState::None,
+        detached_at: None,
+    })));
+    let (_, log) = subscribe(&hub, "main");
+    call(&mut s, &h, SessionCommand::Select(id(8))).unwrap();
+    let ask = |n: u64, include_possible| {
+        RepoRequest::Focus(Some(FocusAsk {
+            node: atlas_core::NodeId(n),
+            include_possible,
+        }))
+    };
+    assert_eq!(s.take_repo_requests(), [ask(8, false)]);
+    call(&mut s, &h, SessionCommand::SetFocusPossible(true)).unwrap();
+    assert_eq!(s.take_repo_requests(), [ask(8, true)]);
+    // The same value again: nothing.
+    call(&mut s, &h, SessionCommand::SetFocusPossible(true)).unwrap();
+    assert!(s.take_repo_requests().is_empty());
+    // Esc clears the selection, and the focus with it.
+    call(&mut s, &h, SessionCommand::ClearSelection).unwrap();
+    assert_eq!(s.take_repo_requests(), [RepoRequest::Focus(None)]);
+    let lit = atlas_api::FocusLit {
+        node: id(8),
+        uses: 2,
+        used_by: 1,
+        ribbons: 3,
+        grouped: false,
+        symbol: false,
+    };
+    assert!(s.set_focus_lit(Some(lit.clone())));
+    assert!(!s.set_focus_lit(Some(lit.clone())), "unchanged: no event");
+    let want = atlas_api::FocusLinks {
+        include_possible: true,
+        lit: Some(lit),
+    };
+    assert_eq!(hub.snapshot().unwrap().focus_links, want);
+    // Another selection: the old counts go at once, never shown for it.
+    call(&mut s, &h, SessionCommand::Select(id(9))).unwrap();
+    assert_eq!(s.take_repo_requests(), [ask(9, true)]);
+    assert_eq!(hub.snapshot().unwrap().focus_links.lit, None);
+    let got: Vec<_> = events(&hub, &log)
+        .into_iter()
+        .filter(|e| matches!(e, ApiEvent::FocusLinksChanged { .. }))
+        .collect();
+    assert_eq!(got.len(), 3, "{got:?}");
 }

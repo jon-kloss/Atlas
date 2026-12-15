@@ -98,7 +98,7 @@ pub(crate) struct Updater {
     repo_name: String,
     threads: usize,
     parse_cache: bool,
-    queries: Queries,
+    queries: std::sync::Arc<Queries>,
     pool: rayon::ThreadPool,
     git: Option<GitRepo>,
     head: Option<[u8; 20]>,
@@ -131,6 +131,9 @@ pub(crate) struct Updater {
     stale: bool,
     /// The full-text index is filled: keep it current (story #315).
     text: bool,
+    /// A background fill of the full-text index runs (story #436): keep
+    /// the words of every file written, though the table is not complete.
+    text_fill: bool,
     /// Keep edges current (story #306): parse with references and
     /// re-resolve in each update's transaction.
     pub(crate) link_state: Option<crate::links_update::LinkState>,
@@ -250,7 +253,7 @@ impl Updater {
         parse_cache: bool,
         store: &Store,
     ) -> Result<Updater> {
-        let queries = Queries::new().map_err(AtlasError::Parse)?;
+        let queries = std::sync::Arc::new(Queries::new().map_err(AtlasError::Parse)?);
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
             .stack_size(WORKER_STACK)
@@ -286,6 +289,7 @@ impl Updater {
             container_ids: std::cell::OnceCell::new(),
             stale: false,
             text: text::complete(store)?,
+            text_fill: false,
             link_state: None,
         })
     }
@@ -294,6 +298,25 @@ impl Updater {
         let mut o = WalkOptions::new(&self.root);
         o.threads = self.threads;
         o
+    }
+
+    /// The largest file parsed, as the repository's config sets it.
+    /// The compiled queries, shared with the background text fill so it
+    /// compiles none of its own (shutdown never waits for a compile).
+    pub(crate) fn queries(&self) -> std::sync::Arc<Queries> {
+        std::sync::Arc::clone(&self.queries)
+    }
+
+    pub(crate) fn max_parse(&self) -> u64 {
+        self.max_parse
+    }
+
+    /// A background fill of the full-text index starts (`true`) or ends:
+    /// while it runs every update writes the words of the files it writes.
+    pub(crate) fn set_text_fill(&mut self, on: bool, store: &Store) -> Result<()> {
+        self.text_fill = on;
+        self.text = on || text::complete(store)?;
+        Ok(())
     }
 
     /// Apply one watcher batch.
@@ -316,7 +339,7 @@ impl Updater {
             self.ids.clear();
             self.units.clear();
             self.tree = Tree::default();
-            self.text = text::complete(store)?;
+            self.text = self.text_fill || text::complete(store)?;
             self.stale = false;
         }
         // The listing is taken out for the update and put back at the end.

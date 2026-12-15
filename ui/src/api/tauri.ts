@@ -118,6 +118,9 @@ export function createTauriBackend(): ApiBackend {
     async listSymbols(file) {
       return unwrap(await listSymbols(file));
     },
+    async getHistory(node) {
+      return unwrap(await commands.getHistory(node));
+    },
     async getRepoOverview() {
       return unwrap(await commands.getRepoOverview());
     },
@@ -171,6 +174,9 @@ export function createTauriBackend(): ApiBackend {
     },
     async clearHighlight() {
       unwrap(await commands.clearHighlight());
+    },
+    async setFocusPossible(include) {
+      unwrap(await commands.setFocusPossible(include));
     },
     async getHighlightMarks() {
       return unwrap(await getHighlightMarks());
