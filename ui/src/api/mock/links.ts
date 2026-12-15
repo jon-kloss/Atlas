@@ -6,9 +6,9 @@
 // - f(n-2) calls f0 (Likely, twice): f0 … f(n-2) are one cycle;
 // - f0 uses a type of f(n-1) (Possible only): f(n-1) is possibly unused;
 // - f1 changes with f0 (no sites);
-// - with 25 files or more, f0 also imports f2 … f22 (Resolved), so its
-//   Overview has more rows than one section shows (#480). They add no new
-//   cycle and no new dependant.
+// - in a scenario with `manyImports`, f0 also imports f2 … f22 (Resolved), so
+//   its Overview has more rows than one section shows (#480). They add no
+//   new cycle; f2 … f22 gain f0 as a dependant.
 //
 // A module, unit or region stands for every file; a symbol for the first file.
 // Rust's rules are in crates/atlas-app/src/repo/queries.rs.
@@ -45,10 +45,10 @@ const KIND_ORDER: readonly EdgeKind[] = [
 ];
 
 /** The edges of `n` files, as above. */
-export function mockEdges(n: number): MockEdge[] {
+export function mockEdges(n: number, manyImports = false): MockEdge[] {
   const out: MockEdge[] = [];
   for (let i = 0; i + 1 < n - 1; i++) out.push({ src: i, dst: i + 1, kind: "imports", confidence: "resolved", count: 1 });
-  if (n >= 25) for (let i = 2; i <= 22; i++) out.push({ src: 0, dst: i, kind: "imports", confidence: "resolved", count: 1 });
+  if (manyImports && n >= 25) for (let i = 2; i <= 22; i++) out.push({ src: 0, dst: i, kind: "imports", confidence: "resolved", count: 1 });
   if (n >= 3) out.push({ src: n - 2, dst: 0, kind: "calls", confidence: "likely", count: 2 });
   if (n >= 2) out.push({ src: 0, dst: n - 1, kind: "usesType", confidence: "possible", count: 1 });
   if (n >= 2) out.push({ src: 1, dst: 0, kind: "changesWith", confidence: "likely", count: 4 });
@@ -82,13 +82,13 @@ const accepts = (e: MockEdge, includePossible: boolean) =>
  * The link queries over `nodes()`. `hasRepo()` false answers `noRepository`,
  * as Rust does before the first open.
  */
-export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean): LinksApi {
+export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean, manyImports: () => boolean = () => false): LinksApi {
   const files = () => nodes().filter((n) => n.kind === "file");
   const fail = (code: "noRepository" | "notFound", message: string) => new ApiFailure({ code, message: `mock: ${message}` });
   const ready = () => {
     if (!hasRepo()) throw fail("noRepository", "no repository is open");
     const f = files();
-    return { f, edges: mockEdges(f.length) };
+    return { f, edges: mockEdges(f.length, manyImports()) };
   };
   /** The node, and the file indexes it stands for. */
   const find = (f: NodeRef[], id: NodeId): { node: NodeRef; at: number[] } => {

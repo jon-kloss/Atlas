@@ -26,6 +26,8 @@ export interface Scenario {
   lensUnits?: MockUnits;
   /** Units in the city the minimap shows (#134); default 3. Over 24 they are regions. */
   units?: number;
+  /** The first file imports 22 others (#480), so its Overview has a "Show all". */
+  manyImports?: boolean;
   /** How many files `listParseProblems` names (made up, in path order). */
   problems?: number;
   /** The recent repositories the mock starts with (#137); none by default. */
@@ -261,6 +263,7 @@ export const scenarios: Record<string, Scenario> = {
     },
     script: [],
     nodes: LINKS_NODES,
+    manyImports: true,
     lensUnits: SMALL_UNITS,
   },
   // The git history being read after the city is shown (#443): blame under
