@@ -126,10 +126,25 @@ fn parse_frames(v: &str) -> Result<u32, String> {
     )
 }
 
+/// A usage error: exit code 2, as for `atlas index`.
+#[derive(Debug)]
+struct Usage(&'static str);
+
+impl std::fmt::Display for Usage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Usage {}
+
 fn run() -> Result<()> {
     let cli = Cli::parse();
     if cli.threads == Some(0) && cli.suite == "index-links" {
-        bail!("--threads must be at least 1 (as for `atlas index`); leave it out for the default");
+        return Err(Usage(
+            "--threads must be at least 1 (as for `atlas index`); leave it out for the default",
+        )
+        .into());
     }
     let mut ctx = Context::new(&cli.host_label)?;
     ctx.options = atlas_bench::Options {
@@ -422,7 +437,11 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e:#}");
-            ExitCode::FAILURE
+            if e.downcast_ref::<Usage>().is_some() {
+                ExitCode::from(2)
+            } else {
+                ExitCode::FAILURE
+            }
         }
     }
 }

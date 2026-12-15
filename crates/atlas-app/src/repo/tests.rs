@@ -172,6 +172,8 @@ pub(super) struct Main {
     index: Vec<IndexState>,
     stages: Vec<SceneStage>,
     batches: usize,
+    /// Lens sets the scene sent (a lens shown or its values changed).
+    lens_sets: usize,
     ready: Vec<OpenTiming>,
     branch_seen: bool,
     git: Option<atlas_api::GitState>,
@@ -217,6 +219,7 @@ fn open_live(
         index: Vec::new(),
         stages: Vec::new(),
         batches: 0,
+        lens_sets: 0,
         ready: Vec::new(),
         branch_seen: false,
         git: None,
@@ -254,8 +257,10 @@ impl Main {
                 RepoUpdate::Scene(b) => {
                     self.batches += 1;
                     for d in &b.diffs {
-                        if let SceneDiff::Stage(s) = d {
-                            self.stages.push(*s);
+                        match d {
+                            SceneDiff::Stage(s) => self.stages.push(*s),
+                            SceneDiff::LensSet { .. } => self.lens_sets += 1,
+                            _ => {}
                         }
                     }
                 }
@@ -788,6 +793,17 @@ mod live_fake {
             });
         }
 
+        /// The store written and the graph reloaded with no event, as the
+        /// measure stage does before it reports (#444).
+        pub fn quietly(&self, write: impl FnOnce(&mut WriteTx<'_>) -> atlas_core::Result<()>) {
+            let mut guard = self.inner.lock().unwrap();
+            let inner = guard.as_mut().expect("live index running");
+            let store = inner.session.current_mut().unwrap();
+            store.write(write).unwrap();
+            let g = Graph::load(store, Load::Structure).unwrap();
+            *self.graph.lock().unwrap() = Some(Arc::new(g));
+        }
+
         /// One update as the watcher thread runs it: `Updating`, `delay`
         /// of work, the store written and the graph reloaded, `Changed`
         /// when `change` is not empty, `Updated`.
@@ -1192,7 +1208,7 @@ fn shutdown_does_not_wait_for_a_live_index_still_opening() {
 }
 
 #[test]
-fn a_ready_index_publishes_both_lenses_with_real_scales() {
+fn a_ready_index_publishes_every_lens_with_real_scales() {
     use atlas_api::LensScale;
     let (_tmp, root, cache) = dirs();
     let fake = Fake::new(10, 0);
@@ -1200,13 +1216,37 @@ fn a_ready_index_publishes_both_lenses_with_real_scales() {
     m.until(LIMIT, |m| !m.ready.is_empty() && !m.lenses.is_empty());
     let l = m.lenses.last().unwrap();
     let ids: Vec<_> = l.iter().map(|i| i.id).collect();
-    assert_eq!(ids, [LensId::Structure, LensId::Size]);
+    assert_eq!(
+        ids,
+        [
+            LensId::Structure,
+            LensId::Size,
+            LensId::Dependencies,
+            LensId::Cycles,
+            LensId::Unused
+        ]
+    );
     assert!(
         matches!(&l[0].scale, LensScale::Categorical { entries, .. } if !entries.is_empty()),
         "{:?}",
         l[0].scale
     );
-    assert!(l[0].note.is_some());
+    assert!(l[0].note.is_none());
+    assert!(l[0].uses_connections && !l[1].uses_connections);
+    assert!(
+        matches!(&l[2].scale, LensScale::TwoHue { min, max, .. } if *min == 0.0 && *max == 0.0),
+        "{:?}",
+        l[2].scale
+    );
+    // No measures: every file is in the quiet class.
+    let LensScale::Classes { classes } = &l[3].scale else {
+        panic!("{:?}", l[3].scale);
+    };
+    assert_eq!(classes.len(), 2);
+    assert!(classes[0].files > 0 && classes[1].files == 0);
+    assert_eq!(classes[0].colour, None);
+    assert_eq!(classes[1].colour.as_deref(), Some("#D55E00"));
+    assert!(l[4].note.as_deref().is_some_and(|n| n.contains("M3")));
     let LensScale::Sequential { min, max, unit } = &l[1].scale else {
         panic!("{:?}", l[1].scale);
     };
@@ -1434,6 +1474,33 @@ fn link_changes_reach_the_interface_and_measures_wait_for_quiet() {
         "measured after {:?}",
         asked[2].duration_since(saved_at)
     );
+}
+
+/// #444: when a measure run lands, the shown lens is sent to the scene
+/// again with the new values and the legends carry the new ranges, with no
+/// file change needed.
+#[test]
+fn new_measures_reach_the_lenses() {
+    use atlas_api::LensScale;
+    let (_tmp, _root, _cache, mut m, ctl) = open_with_live(9);
+    let id = row(&fake_path(4)).id;
+    ctl.quietly(|w| {
+        w.set_metrics(&[
+            (id, atlas_core::MetricKey::FanOut, 4.0),
+            (id, atlas_core::MetricKey::Reach, 6.0),
+        ])
+    });
+    let before = m.lens_sets;
+    let c = ctl.clone();
+    let has_fan_out = |m: &Main| {
+        m.lenses
+            .last()
+            .is_some_and(|l| matches!(l[2].scale, LensScale::TwoHue { max, .. } if max == 4.0))
+    };
+    on_watcher(&mut m, move || c.links(Vec::new(), 0), has_fan_out);
+    assert!(m.links.last().unwrap().measures_current);
+    // Structure (shown) reads reach: the scene got the new values.
+    m.until(LIMIT, |m| m.lens_sets > before);
 }
 
 fn ask(label: &str, nodes: Vec<NodeId>) -> Option<crate::session::HighlightAsk> {

@@ -1069,12 +1069,12 @@ fn run(
 }
 
 /// Reads the SCIP index and plans its Exact edges over the files held.
-fn plan_scip(
+pub(crate) fn plan_scip<H: std::borrow::Borrow<Held>>(
     path: &Path,
     pool: &rayon::ThreadPool,
     root: &Path,
     files: &[FileRow],
-    held: &[Held],
+    held: &[H],
 ) -> Result<scip_import::Plan> {
     let t = Instant::now();
     let index = ScipIndex::read(path, scip::DEFAULT_MAX_BYTES)
@@ -1084,6 +1084,7 @@ fn plan_scip(
     let cover: Vec<CoverFile<'_>> = files
         .iter()
         .zip(held)
+        .map(|(f, h)| (f, h.borrow()))
         .map(|(f, h)| CoverFile {
             id: f.id,
             path: String::from_utf8_lossy(f.path.as_bytes()).into_owned(),
@@ -1104,7 +1105,7 @@ fn plan_scip(
 }
 
 /// Records the imported index in `meta`, or clears the record.
-fn set_scip_meta(store: &mut Store, s: Option<&ScipSummary>) -> Result<()> {
+pub(crate) fn set_scip_meta(store: &mut Store, s: Option<&ScipSummary>) -> Result<()> {
     use scip_import::meta::{SCIP_BLAKE3, SCIP_DOCUMENTS, SCIP_TOOL};
     let keys = [SCIP_BLAKE3, SCIP_TOOL, SCIP_DOCUMENTS];
     let vals: Option<[String; 3]> = s.map(|s| {
@@ -1134,7 +1135,7 @@ fn set_scip_meta(store: &mut Store, s: Option<&ScipSummary>) -> Result<()> {
 }
 
 /// Removes the record of an imported SCIP index.
-fn delete_scip_meta(store: &Store) -> Result<()> {
+pub(crate) fn delete_scip_meta(store: &Store) -> Result<()> {
     use scip_import::meta::{SCIP_BLAKE3, SCIP_DOCUMENTS, SCIP_TOOL};
     store
         .raw_connection()
