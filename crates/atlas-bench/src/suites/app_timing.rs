@@ -109,6 +109,11 @@ pub fn open_report(ctx: &Context, i: &OpenInput) -> Result<Report> {
          of the whole run (cold open included), Linux only."
             .into(),
     );
+    r.notes.push(
+        "`edges` here counts file-to-file connections in the live graph; the `index-links` \
+         report counts every resolver edge, so the two numbers differ by design."
+            .into(),
+    );
     Ok(r)
 }
 
@@ -209,6 +214,29 @@ mod tests {
         let r = open_report(&ctx, &i).unwrap();
         assert_eq!(get(&r, "warm.ready_ms").verdict, Verdict::Fail);
         assert!(r.to_json().is_ok());
+    }
+
+    #[test]
+    fn the_open_report_says_what_edges_counts() {
+        let ctx = Context::new("test").unwrap();
+        let i = OpenInput {
+            repo_name: "demo".into(),
+            cold: Some(t(9000.0, 12)),
+            edges: Some(5),
+            links: true,
+            ..OpenInput::default()
+        };
+        let r = open_report(&ctx, &i).unwrap();
+        assert!(
+            r.notes.iter().any(|n| n.contains("`edges`")
+                && n.contains("file-to-file")
+                && n.contains("index-links")),
+            "{:?}",
+            r.notes
+        );
+        assert_eq!(r.params["links"], true);
+        let r = open_report(&ctx, &OpenInput { links: false, ..i }).unwrap();
+        assert_eq!(r.params["links"], false);
     }
 
     #[test]
