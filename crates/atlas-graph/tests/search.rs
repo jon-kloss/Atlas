@@ -265,15 +265,15 @@ fn a_symbol_added_before_its_file_is_linked_later() {
     }
 }
 
-/// Every entry as search sees it, in entry order: id, kind, texts, owner's
-/// id, rank. Two indexes with the same entries in the same order search the
-/// same.
-/// id, is a file, full text, short name, owner's id, rank bits.
+/// One entry as search sees it: id, is a file, full text, short name,
+/// owner's id, rank bits.
 type Entry = (u64, bool, Vec<u8>, Vec<u8>, Option<u64>, u32);
 
 /// One change: ids removed, rows added.
 type Change = (Vec<NodeId>, Vec<NameRow>);
 
+/// Every live entry, in entry order. Two indexes with the same entries in
+/// the same order search the same.
 fn entries(ix: &NameIndex) -> Vec<Entry> {
     (0..ix.len())
         .filter(|&e| search_alive(ix, e))
@@ -432,6 +432,9 @@ fn planned_ranks_equal_set_file_ranks_and_a_stale_plan_is_refused() {
     let plan = b.plan_file_ranks(rank);
     assert!(b.apply_file_ranks(plan).is_ok());
     assert_eq!(entries(&a), entries(&b));
+    // A plan made on another index of the same length is not taken.
+    let other = NameIndex::build(fixture_rows()).plan_file_ranks(|_| 7.0);
+    assert!(b.clone().apply_file_ranks(other).is_err());
     let stale = b.plan_file_ranks(|_| 7.0);
     b.apply(&[], [file(9, "z.rs", 0.0)]);
     assert!(b.apply_file_ranks(stale).is_err());

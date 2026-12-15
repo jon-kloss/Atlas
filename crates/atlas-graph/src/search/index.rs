@@ -199,7 +199,7 @@ impl NameRow {
 ///
 /// Entry indexes are valid until the next change ([`NameIndex::apply`],
 /// [`NameIndex::apply_plan`], [`NameIndex::compact`]).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct NameIndex {
     pub(crate) ids: Vec<NodeId>,
     pub(crate) kind: Vec<u8>,
@@ -221,8 +221,34 @@ pub struct NameIndex {
     /// when the file arrives in a later [`NameIndex::apply`].
     orphans: Vec<(u32, NodeId)>,
     /// Changes on every change through `&mut self`: a plan made at an
-    /// older generation is made again ([`NameIndex::apply_plan`]).
+    /// older generation is made again ([`NameIndex::apply_plan`]). Each new
+    /// index starts at its own base, so a plan made on another index is
+    /// never taken for one of this.
     generation: u64,
+}
+
+/// The generation base of the next new index: 2^32 apart.
+static NEXT_BASE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+impl Default for NameIndex {
+    fn default() -> Self {
+        NameIndex {
+            ids: Vec::new(),
+            kind: Vec::new(),
+            text: Vec::new(),
+            start: Vec::new(),
+            short: Vec::new(),
+            owner: Vec::new(),
+            mask: Vec::new(),
+            first: Vec::new(),
+            starts: Vec::new(),
+            full_starts: Vec::new(),
+            rank: Vec::new(),
+            dead: 0,
+            orphans: Vec::new(),
+            generation: NEXT_BASE.fetch_add(1 << 32, std::sync::atomic::Ordering::Relaxed),
+        }
+    }
 }
 
 /// A change worked out by [`NameIndex::plan_apply`] under a shared borrow
