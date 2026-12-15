@@ -84,3 +84,25 @@ test("Esc on another rail button leaves the Tools panel and the focus alone", as
   await expect(page.getByLabel("Tool panel")).toBeVisible();
   await expect(lenses).toBeFocused();
 });
+
+// #587: a short docked column with a notice keeps a useful inspector, and the
+// legend scrolls inside its box instead of being cut mid-line.
+for (const [scenario, size] of [
+  ["error", { width: 300, height: 500 }],
+  ["error", { width: 300, height: 400 }],
+  ["history-short", { width: 300, height: 500 }],
+] as const) {
+  test(`short docked inspector column, ${scenario} at ${size.width}x${size.height}`, async ({ page, open }) => {
+    await page.setViewportSize(size);
+    await as(page, "inspector");
+    await open(scenario);
+    const inspector = page.getByRole("complementary", { name: "Inspector" });
+    await expect(inspector).toBeVisible();
+    expect((await inspector.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(110);
+    expect((await fit(page)).doc).toBeLessThanOrEqual(size.height);
+    // The corner scrolls inside itself when its content does not fit.
+    const corner = page.getByLabel("Minimap and legend");
+    const overflow = await corner.evaluate((el) => getComputedStyle(el).overflowY);
+    expect(overflow).toBe("auto");
+  });
+}
