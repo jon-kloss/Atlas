@@ -134,3 +134,56 @@ for (const size of [{ width: 1280, height: 800 }, { width: 1024, height: 640 }] 
     await page.screenshot({ path: info.outputPath(`blast-lit-${size.width}x${size.height}.png`) });
   });
 }
+
+/** Scrolls the card to its end and says whether its deepest last element is fully inside it. */
+async function endReachable(page: Page, card: string) {
+  return page.locator(card).first().evaluate((el) => {
+    const host = el as HTMLElement;
+    let leaf: Element = host;
+    // The deepest last element that is drawn (a closed <details> hides its list).
+    while (leaf.lastElementChild && leaf.lastElementChild.getBoundingClientRect().height > 0) {
+      leaf = leaf.lastElementChild;
+      // A closed <details> shows only its summary.
+      if (leaf instanceof HTMLDetailsElement && !leaf.open) {
+        leaf = leaf.querySelector("summary") ?? leaf;
+        break;
+      }
+    }
+    host.scrollTop = host.scrollHeight;
+    const b = leaf.getBoundingClientRect();
+    const h = host.getBoundingClientRect();
+    return { ok: b.bottom <= h.bottom + 0.5 && b.top >= h.top - 0.5, leaf: `${leaf.tagName}.${leaf.className}`, b: [b.top, b.bottom], h: [h.top, h.bottom] };
+  });
+}
+
+for (const size of [{ width: 1280, height: 800 }, { width: 1024, height: 640 }] as const) {
+  test(`a Tour line lit: the legend's last row is reachable, ${size.width}x${size.height}`, async ({ page, open }, info) => {
+    await page.setViewportSize(size);
+    await open("briefing");
+    await page.getByRole("button", { name: /Show me around/ }).click();
+    const card = page.getByTestId("tour-card");
+    await card.getByRole("button", { name: "Next" }).click();
+    await expect(page.getByTestId("legend-highlight")).toContainText("Tour: The front door.");
+    const r = await endReachable(page, '[data-region="map-corner"]');
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    await page.screenshot({ path: info.outputPath(`tour-lit-${size.width}x${size.height}.png`) });
+  });
+
+  test(`Path between lit: legend and the Tools panel's last element are reachable, ${size.width}x${size.height}`, async ({ page, open }, info) => {
+    await page.setViewportSize(size);
+    await open("links-many");
+    await page.getByRole("navigation", { name: "Tool rail" }).getByRole("button", { name: "Tools" }).click();
+    const panel = page.getByLabel("Tool panel");
+    await panel.getByRole("radio", { name: "Path between" }).check();
+    await page.evaluate(`(async () => { await import("/e2eApi.js"); await window.__atlasApi.select("0000000000000002"); })()`);
+    await panel.getByRole("button", { name: "Use selection for From" }).click();
+    await page.evaluate(`(async () => { await import("/e2eApi.js"); await window.__atlasApi.select("0000000000000001"); })()`);
+    await panel.getByRole("button", { name: "Use selection for To" }).click();
+    await expect(page.getByTestId("legend-highlight")).toContainText("Path:");
+    const r = await endReachable(page, '[data-region="map-corner"]');
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    const p = await endReachable(page, '[data-region="tool-panel"]');
+    expect(p.ok, JSON.stringify(p)).toBe(true);
+    await page.screenshot({ path: info.outputPath(`path-lit-${size.width}x${size.height}.png`) });
+  });
+}
