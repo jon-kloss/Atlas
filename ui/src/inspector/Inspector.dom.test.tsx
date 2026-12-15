@@ -252,7 +252,13 @@ test("switching the lens ranks the module's files again", async () => {
     await api.setLens("structure");
     await new Promise((r) => setTimeout(r, 20));
   });
-  await screen.findByText("The Structure lens has no height: files are in path order.");
+  // Structure ranks by reach (#444): the mock has no connections, so every
+  // value is 0 and the files are in path order.
+  await waitFor(() =>
+    expect(screen.getAllByTestId("ranked-row")[0].getAttribute("aria-label")).toMatch(/0 files that depend on it/),
+  );
+  // The mock's connections are not measured: the list says so.
+  expect(screen.getByTestId("ranked-not-measured")).toBeTruthy();
   const after = screen.getAllByTestId("ranked-row").map((r) => r.getAttribute("aria-label") ?? "");
   expect(after.some((l) => /lines/.test(l))).toBe(false);
   expect(after.map((l) => l.split(".")[0])).toEqual([...after.map((l) => l.split(".")[0])].sort());
@@ -415,6 +421,29 @@ test("Show all in the Overview rows opens the Connections tab (#447, #448)", asy
   const button = await screen.findAllByTestId("edges-show-all");
   fireEvent.click(button[0]);
   expect(screen.getByRole("tab", { name: "Connections" }).getAttribute("aria-selected")).toBe("true");
+});
+
+test("Enter on a connection row opens the Code tab and focus goes to it, not the body (#533)", async () => {
+  const rows = Array.from({ length: 60 }, (_, i) => i + 1).map((k) => ({
+    id: (k + 1000).toString(16).padStart(16, "0"), kind: "file", direction: "out", edgeKind: "imports",
+    confidence: "resolved", depth: 0, level: null, count: 1, group: 0, line: 0, name: `g${k}.rs`, path: `src/g${k}.rs`,
+  })) as LinkRow[];
+  const frame = async (id: string): Promise<LinksFrame> =>
+    ({ meta: { total: 60, grain: "file", includePossible: false, summary: { query: "connections", node: { id }, groups: [] } }, rows }) as unknown as LinksFrame;
+  const sites = async () => ({ meta: {}, rows: [] }) as never;
+  const api = await open("inspector", (a) => ({ ...a, getConnections: frame, getEdgeSites: sites }) as Api);
+  await select(api, id(1));
+  fireEvent.click((await screen.findAllByTestId("edges-show-all"))[0]);
+  await act(async () => {
+    atlasStore.setState((s) => ({
+      mirror: s.mirror && { ...s.mirror, links: { phase: "ready", measuresCurrent: true, generation: 1, nodes: [], more: false } as never },
+    }));
+  });
+  const row = (await screen.findAllByTestId("connections-row"))[0];
+  row.focus();
+  fireEvent.click(row);
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Code" }).getAttribute("aria-selected")).toBe("true"));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Code" })));
 });
 
 test("with no repository the inspector shows one line saying so (#487)", async () => {

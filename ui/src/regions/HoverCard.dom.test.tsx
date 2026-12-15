@@ -1,15 +1,19 @@
 // The hover readout (#131): text from `hoverChanged`, following the pointer
 // over the map, hidden over panels and while a button is held, and never
 // taking pointer events.
-import { afterEach, expect, test } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { api } from "../api/client";
 import type { NodeRef, Snapshot } from "../api/bindings";
 import fixture from "../state/fixture.json";
 import { createAtlasStore, type AtlasStore } from "../state/store";
 import { HoverCard, HoverLine, cardPosition, kindLabel } from "./HoverCard";
 import { stopSideNavigation } from "../input/InputSurface";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const node: NodeRef = {
   id: "42",
@@ -141,4 +145,26 @@ test("side buttons do not navigate the webview; other buttons are left alone", (
     stopSideNavigation(e);
     expect(e.defaultPrevented).toBe(stopped);
   }
+});
+
+test("under a class lens the readout names the file's class, never colour alone (#444)", async () => {
+  const ask = vi.spyOn(api, "getOverview").mockResolvedValue({
+    kind: "file",
+    lensValues: [{ lens: "unused", value: 40, class: "Possibly unused" }],
+  } as unknown as Awaited<ReturnType<typeof api.getOverview>>);
+  const store = storeWith(node);
+  act(() => {
+    const m = store.getState().mirror!;
+    store.setState({ mirror: { ...m, lens: "unused" } });
+  });
+  render(<HoverLine store={store} />);
+  await waitFor(() => expect(screen.getByTestId("hover-class").textContent).toBe("Unused: Possibly unused"));
+  expect(ask).toHaveBeenCalledWith("42");
+  // Another lens: no class line, and nothing asked again.
+  act(() => {
+    const m = store.getState().mirror!;
+    store.setState({ mirror: { ...m, lens: "size" } });
+  });
+  expect(screen.queryByTestId("hover-class")).toBeNull();
+  expect(ask).toHaveBeenCalledTimes(1);
 });

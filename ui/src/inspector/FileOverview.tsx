@@ -2,7 +2,7 @@
 // for later milestones (summary, imports, used by, risk markers) are not here.
 
 import { useEffect, useState } from "react";
-import { api, type FileOverview as FileData, type SymbolRow } from "../api/client.ts";
+import { api, type FileOverview as FileData, type LensId, type SymbolRow } from "../api/client.ts";
 import { inspectorStrings as t } from "../strings.ts";
 import { EdgeRows } from "./overview/EdgeRows.tsx";
 import { useConnections } from "./overview/useConnections.ts";
@@ -39,7 +39,7 @@ export function FileOverview({ data, onShowAll }: { data: FileData; onShowAll?: 
   const rows = partial && all?.data === data ? all.rows : data.symbols;
   const lenses = data.lensValues
     .map((v) => ({ lens: v.lens, text: lensLine(v, data.kindOfFile) }))
-    .filter((x): x is { lens: "structure" | "size"; text: string } => x.text != null);
+    .filter((x): x is { lens: LensId; text: string } => x.text != null);
 
   return (
     <div className="overview">

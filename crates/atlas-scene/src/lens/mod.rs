@@ -1,15 +1,19 @@
 //! Lenses: per-file values turned into the height and colour of every
 //! building and merged block (SDD 4.1 "Height", 4.4, 9).
 //!
-//! M1 ships [`LensId::Structure`] (colour = unit, height = reach) and
-//! [`LensId::Size`] (colour and height = lines of code). The caller gives one
+//! The lenses themselves are rows of one table, [`defs::DEFS`]: a lens is a
+//! row with its words and value functions (see [`defs`] for how to add
+//! one). This module is the part every lens shares: the caller gives one
 //! value per file in [`LensValues`]; [`build_lens_set`] returns a
-//! [`LensSet`] laid out like [`SceneData`] (chunk by chunk), which the renderer writes into
-//! one of the two per-instance slots and blends on the GPU.
+//! [`LensSet`] laid out like [`SceneData`] (chunk by chunk), which the
+//! renderer writes into one of the two per-instance slots and blends on the
+//! GPU.
 //!
 //! Everything here is pure and deterministic in colour. Heights use `ln`,
 //! which may differ in the last bit between platforms: they are display data
 //! and never reach the lock file, so compare them with a tolerance.
+
+pub mod defs;
 
 use std::sync::Arc;
 
@@ -22,26 +26,38 @@ use crate::data::{
 use crate::ids::BuildingIds;
 use crate::input::{SHAPE_COUNT, SceneInput, Shape};
 
-/// Lenses shipped in M1.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum LensId {
-    /// Colour = unit, height = reach.
-    Structure,
-    /// Colour and height = non-blank, non-comment lines of code.
-    Size,
+pub use defs::{ColourDef, DEFS, FileMetrics, Hues, LensDef, LensId};
+
+/// The colour of one class of a class scale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClassColour {
+    /// The quiet end of the theme's ramp ([`ThemeRamps::low`]): the class
+    /// with nothing to report.
+    Quiet,
+    /// The same sRGB colour in both themes.
+    Fixed([u8; 3]),
 }
 
-impl LensId {
-    pub const ALL: [LensId; 2] = [LensId::Structure, LensId::Size];
-
+impl ClassColour {
+    /// The sRGB colour under `ramps`.
     #[must_use]
-    pub const fn name(self) -> &'static str {
+    pub const fn rgb(self, ramps: ThemeRamps) -> [u8; 3] {
         match self {
-            LensId::Structure => "Structure",
-            LensId::Size => "Size",
+            ClassColour::Quiet => ramps.low,
+            ClassColour::Fixed(c) => c,
         }
     }
 }
+
+/// One class of a class scale (Cycles: member or not; Unused: how sure).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClassDef {
+    pub name: &'static str,
+    pub colour: ClassColour,
+}
+
+/// The most classes one scale has.
+pub const MAX_CLASSES: usize = 8;
 
 /// What colours a file.
 #[derive(Clone, Copy, Debug)]
@@ -51,6 +67,12 @@ pub enum ColourSource<'a> {
     Category(&'a [u32]),
     /// A value per file on a one-hue ramp, log scale to the 99th percentile.
     Sequential(&'a [f32]),
+    /// A value per file on the two-hue ramp (low good, high bad), log scale
+    /// to the 99th percentile.
+    TwoHue(&'a [f32]),
+    /// A class per file, an index into the classes (at most
+    /// [`MAX_CLASSES`]); an index past them takes the first class.
+    Classes(&'a [u8], &'static [ClassDef]),
 }
 
 /// Per-file inputs of a lens, one entry per file in
@@ -92,20 +114,30 @@ pub struct ThemeRamps {
     /// The theme's ground (SDD 4.4 tokens): what files outside a highlight
     /// set dim toward ([`Lit`]).
     pub ground: [u8; 3],
+    /// sRGB of the two-hue ramp at value 0 (the good end).
+    pub two_low: [u8; 3],
+    /// sRGB of the two-hue ramp at the 99th percentile (the bad end).
+    pub two_high: [u8; 3],
 }
 
 impl ThemeRamps {
-    /// Night: dark to bright, ending on "Depends on" `#5CC8FF`.
+    /// Night: dark to bright, ending on "Depends on" `#5CC8FF`; two hues
+    /// from dark blue to Okabe-Ito orange.
     pub const NIGHT: ThemeRamps = ThemeRamps {
         low: [0x10, 0x28, 0x3A],
         high: [0x5C, 0xC8, 0xFF],
         ground: [0x07, 0x0B, 0x18],
+        two_low: [0x12, 0x40, 0x5A],
+        two_high: [0xE6, 0x9F, 0x00],
     };
-    /// Blueprint: light to dark ink, ending on "Depends on" `#0072B2`.
+    /// Blueprint: light to dark ink, ending on "Depends on" `#0072B2`; two
+    /// hues from pale blue to Okabe-Ito vermilion.
     pub const BLUEPRINT: ThemeRamps = ThemeRamps {
         low: [0xD6, 0xE8, 0xF5],
         high: [0x00, 0x72, 0xB2],
         ground: [0xF4, 0xF1, 0xEA],
+        two_low: [0xCF, 0xE3, 0xEE],
+        two_high: [0xD5, 0x5E, 0x00],
     };
 }
 
@@ -125,6 +157,25 @@ pub enum LegendScale {
         low: [u8; 3],
         high: [u8; 3],
     },
+    /// The two-hue ramp, laid out as [`LegendScale::Sequential`].
+    TwoHue {
+        unit: &'static str,
+        min: f32,
+        p99: f32,
+        max: f32,
+        low: [u8; 3],
+        high: [u8; 3],
+    },
+    /// Named classes, in scale order.
+    Classes(Vec<LegendClass>),
+}
+
+/// One class of a legend: its name, colour and how many files are in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LegendClass {
+    pub name: &'static str,
+    pub colour: ClassColour,
+    pub files: u32,
 }
 
 /// What the interface shows for a lens.
@@ -294,12 +345,11 @@ pub fn tier_colour(rgb: [u8; 3], ground: [u8; 3], tier: usize) -> [u8; 3] {
     }
 }
 
-fn tier_table<const N: usize>(table: &[u32; N], ground: [u8; 3], tier: usize) -> [u32; N] {
-    std::array::from_fn(|i| pack(tier_colour(unpack(table[i]), ground, tier)))
-}
-
-fn dim_table<const N: usize>(table: &[u32; N], ground: [u8; 3]) -> [u32; N] {
-    std::array::from_fn(|i| pack(dim_colour(unpack(table[i]), ground)))
+fn tier_table(table: &[u32], ground: [u8; 3], tier: usize) -> Vec<u32> {
+    table
+        .iter()
+        .map(|&c| pack(tier_colour(unpack(c), ground, tier)))
+        .collect()
 }
 
 /// The 16 category colours: the eight Okabe-Ito colours, then the same at
@@ -331,8 +381,8 @@ pub(crate) fn unit_colour_index(u: u32) -> usize {
     category_index(u)
 }
 
-fn ramp_table(r: ThemeRamps) -> [u32; RAMP_STEPS] {
-    let (lo, hi) = (r.low.map(to_linear), r.high.map(to_linear));
+fn ramp_table(low: [u8; 3], high: [u8; 3]) -> [u32; RAMP_STEPS] {
+    let (lo, hi) = (low.map(to_linear), high.map(to_linear));
     std::array::from_fn(|i| {
         let t = i as f32 / (RAMP_STEPS - 1) as f32;
         pack(std::array::from_fn(|c| {
@@ -370,7 +420,8 @@ fn check_lit(
     let expected = input.files.len();
     let colour_len = match values.colour {
         ColourSource::Category(c) => c.len(),
-        ColourSource::Sequential(c) => c.len(),
+        ColourSource::Sequential(c) | ColourSource::TwoHue(c) => c.len(),
+        ColourSource::Classes(c, _) => c.len(),
     };
     let lit_len = lit.map_or(expected, <[bool]>::len);
     let tiers_len = tiers.map_or(expected, <[u8]>::len);
@@ -651,6 +702,29 @@ struct Scale {
     lit: bool,
     /// Built with tiers inside the highlight set (#449).
     tiered: bool,
+    /// The kind of colour scale, and the classes of a class scale (by
+    /// address): a set of one scale is never reused for another.
+    colour: ScaleKind,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ScaleKind {
+    #[default]
+    Category,
+    Sequential,
+    TwoHue,
+    Classes(usize),
+}
+
+impl ScaleKind {
+    fn of(c: &ColourSource<'_>) -> ScaleKind {
+        match c {
+            ColourSource::Category(_) => ScaleKind::Category,
+            ColourSource::Sequential(_) => ScaleKind::Sequential,
+            ColourSource::TwoHue(_) => ScaleKind::TwoHue,
+            ColourSource::Classes(_, classes) => ScaleKind::Classes(classes.as_ptr() as usize),
+        }
+    }
 }
 
 /// Height and colour of everything the renderer draws, laid out like
@@ -733,20 +807,19 @@ struct Looks<'a> {
     values: &'a LensValues<'a>,
     denom_h: f32,
     denom_c: f32,
-    category: [u32; 16],
-    ramp: [u32; RAMP_STEPS],
+    /// The colour table of the scale: categories, a ramp of
+    /// [`RAMP_STEPS`] or classes.
+    table: Vec<u32>,
     /// The colour follows the height values (the Size lens).
     same: bool,
     /// The highlight set, one per file: files outside it take the dimmed
-    /// tables.
+    /// table.
     lit: Option<&'a [bool]>,
-    dim_category: [u32; 16],
-    dim_ramp: [u32; RAMP_STEPS],
+    dim_table: Vec<u32>,
     /// Each file's tier inside the highlight set (#449), and the tables of
-    /// tiers 1 and up (tier 0 takes the plain tables).
+    /// tiers 1 and up (tier 0 takes the plain table).
     tiers: Option<&'a [u8]>,
-    tier_category: [[u32; 16]; HIGHLIGHT_TIERS],
-    tier_ramp: [[u32; RAMP_STEPS]; HIGHLIGHT_TIERS],
+    tier_tables: [Vec<u32>; HIGHLIGHT_TIERS],
 }
 
 fn t_of(v: f32, denom: f32) -> f32 {
@@ -762,7 +835,7 @@ fn height_of(t: f32, shape: Shape) -> f32 {
     shape_height(shape, MIN_HEIGHT + (MAX_HEIGHT - MIN_HEIGHT) * t)
 }
 
-fn lut_of(table: &[u32; RAMP_STEPS], t: f32) -> u32 {
+fn lut_of(table: &[u32], t: f32) -> u32 {
     table[(t * (RAMP_STEPS - 1) as f32).round() as usize]
 }
 
@@ -773,30 +846,26 @@ impl Looks<'_> {
         let tier = self
             .tiers
             .map_or(0, |t| usize::from(t[file]).min(HIGHLIGHT_TIERS - 1));
-        let (category, ramp) = if dim {
-            (&self.dim_category, &self.dim_ramp)
+        let table = if dim {
+            &self.dim_table
         } else if tier > 0 {
-            (&self.tier_category[tier], &self.tier_ramp[tier])
+            &self.tier_tables[tier]
         } else {
-            (&self.category, &self.ramp)
+            &self.table
         };
-        match self.values.colour {
-            ColourSource::Category(units) => (
-                height_of(t_of(v, self.denom_h), shape),
-                category[category_index(units[file])],
-            ),
-            ColourSource::Sequential(c) => {
-                if self.same {
-                    let t = t_of(v, self.denom_h);
-                    (height_of(t, shape), lut_of(ramp, t))
-                } else {
-                    (
-                        height_of(t_of(v, self.denom_h), shape),
-                        lut_of(ramp, t_of(c[file], self.denom_c)),
-                    )
-                }
+        let h = t_of(v, self.denom_h);
+        let colour = match self.values.colour {
+            ColourSource::Category(units) => table[category_index(units[file])],
+            ColourSource::Sequential(_) | ColourSource::TwoHue(_) if self.same => lut_of(table, h),
+            ColourSource::Sequential(c) | ColourSource::TwoHue(c) => {
+                lut_of(table, t_of(c[file], self.denom_c))
             }
-        }
+            ColourSource::Classes(c, _) => {
+                let k = usize::from(c[file]);
+                table[if k < table.len() { k } else { 0 }]
+            }
+        };
+        (height_of(h, shape), colour)
     }
 }
 
@@ -1053,21 +1122,22 @@ pub fn rebuild_lens_set_tiered(
             got: plan.chunks.len(),
         });
     }
-    let same = match values.colour {
-        ColourSource::Sequential(c) => std::ptr::eq(c, values.height),
-        ColourSource::Category(_) => false,
+    let ramp_values = match values.colour {
+        ColourSource::Sequential(c) | ColourSource::TwoHue(c) => Some(c),
+        ColourSource::Category(_) | ColourSource::Classes(..) => None,
     };
+    let same = ramp_values.is_some_and(|c| std::ptr::eq(c, values.height));
     let (p_h, p_c) = percentiles.unwrap_or_else(|| {
         let p_h = p99(&metric_values(input, values.height));
-        let p_c = match values.colour {
-            ColourSource::Sequential(c) if !same => p99(&metric_values(input, c)),
+        let p_c = match ramp_values {
+            Some(c) if !same => p99(&metric_values(input, c)),
             _ => 0.0,
         };
         (p_h, p_c)
     });
     let denom_h = clean(p_h).ln_1p();
-    let denom_c = match values.colour {
-        ColourSource::Sequential(_) if !same => p_c.ln_1p(),
+    let denom_c = match ramp_values {
+        Some(_) if !same => p_c.ln_1p(),
         _ => 0.0,
     };
     let scale = Scale {
@@ -1078,42 +1148,50 @@ pub fn rebuild_lens_set_tiered(
         ramps: Some(ramps),
         lit: lit.is_some(),
         tiered: tiers.is_some(),
+        colour: ScaleKind::of(&values.colour),
     };
-    let category = category_table();
-    let ramp = ramp_table(ramps);
-    let (dim_category, dim_ramp) = if lit.is_some() {
-        (
-            dim_table(&category, ramps.ground),
-            dim_table(&ramp, ramps.ground),
-        )
+    let table: Vec<u32> = match values.colour {
+        ColourSource::Category(_) => category_table().to_vec(),
+        ColourSource::Sequential(_) => ramp_table(ramps.low, ramps.high).to_vec(),
+        ColourSource::TwoHue(_) => ramp_table(ramps.two_low, ramps.two_high).to_vec(),
+        ColourSource::Classes(_, classes) => {
+            let t: Vec<u32> = classes
+                .iter()
+                .take(MAX_CLASSES)
+                .map(|c| pack(c.colour.rgb(ramps)))
+                .collect();
+            if t.is_empty() {
+                vec![pack(ramps.low)]
+            } else {
+                t
+            }
+        }
+    };
+    let dim_table = if lit.is_some() {
+        table
+            .iter()
+            .map(|&c| pack(dim_colour(unpack(c), ramps.ground)))
+            .collect()
     } else {
-        (category, ramp)
+        table.clone()
     };
+    let tier_tables: [Vec<u32>; HIGHLIGHT_TIERS] = std::array::from_fn(|t| {
+        if tiers.is_some() && t > 0 {
+            tier_table(&table, ramps.ground, t)
+        } else {
+            Vec::new()
+        }
+    });
     let looks = Looks {
         values,
         denom_h,
         denom_c,
-        category,
-        ramp,
+        table,
         same,
         lit,
-        dim_category,
-        dim_ramp,
+        dim_table,
         tiers,
-        tier_category: std::array::from_fn(|t| {
-            if tiers.is_some() {
-                tier_table(&category, ramps.ground, t)
-            } else {
-                category
-            }
-        }),
-        tier_ramp: std::array::from_fn(|t| {
-            if tiers.is_some() {
-                tier_table(&ramp, ramps.ground, t)
-            } else {
-                ramp
-            }
-        }),
+        tier_tables,
     };
     let prev = prev.filter(|p| p.scale == scale);
     let chunks: Vec<Arc<ChunkLens>> = data
@@ -1155,14 +1233,18 @@ pub fn legend(
     ramps: ThemeRamps,
 ) -> Result<Legend, LensError> {
     check(input, values)?;
+    let def = lens.def();
+    let range = |v: &[f32]| {
+        let (lo, hi) = v.iter().fold((f32::INFINITY, 0.0f32), |(lo, hi), &x| {
+            (lo.min(x), hi.max(x))
+        });
+        (if v.is_empty() { 0.0 } else { lo }, hi)
+    };
     let h = metric_values(input, values.height);
-    let (min, max) = h.iter().fold((f32::INFINITY, 0.0f32), |(lo, hi), &v| {
-        (lo.min(v), hi.max(v))
-    });
-    let min = if h.is_empty() { 0.0 } else { min };
-    // Both M1 lenses colour by a sequential value only as lines of code.
-    let colour_unit = match lens {
-        LensId::Size | LensId::Structure => "lines",
+    let (min, max) = range(&h);
+    let colour_unit = match def.colour {
+        ColourDef::Height { unit } | ColourDef::Ramp { unit, .. } => unit,
+        ColourDef::Units | ColourDef::Classes { .. } => "",
     };
     let colour = match values.colour {
         ColourSource::Category(_) => LegendScale::Categories {
@@ -1170,36 +1252,59 @@ pub fn legend(
         },
         ColourSource::Sequential(c) => {
             let v = metric_values(input, c);
-            let (lo, hi) = v.iter().fold((f32::INFINITY, 0.0f32), |(lo, hi), &x| {
-                (lo.min(x), hi.max(x))
-            });
+            let (lo, hi) = range(&v);
             LegendScale::Sequential {
                 unit: colour_unit,
-                min: if v.is_empty() { 0.0 } else { lo },
+                min: lo,
                 p99: p99(&v),
                 max: hi,
                 low: ramps.low,
                 high: ramps.high,
             }
         }
-    };
-    let (height_unit, note) = match lens {
-        LensId::Structure => (
-            "files that depend on it",
-            Some(
-                "Height needs connections between files, which arrive later: every tower is one unit tall for now.",
-            ),
-        ),
-        LensId::Size => ("lines", None),
+        ColourSource::TwoHue(c) => {
+            let v = metric_values(input, c);
+            let (lo, hi) = range(&v);
+            LegendScale::TwoHue {
+                unit: colour_unit,
+                min: lo,
+                p99: p99(&v),
+                max: hi,
+                low: ramps.two_low,
+                high: ramps.two_high,
+            }
+        }
+        ColourSource::Classes(c, classes) => {
+            let classes = &classes[..classes.len().min(MAX_CLASSES)];
+            let mut files = vec![0u32; classes.len()];
+            for (f, &k) in input.files.iter().zip(c) {
+                if f.shape != Shape::Ghost && !files.is_empty() {
+                    let k = usize::from(k);
+                    let k = if k < files.len() { k } else { 0 };
+                    files[k] += 1;
+                }
+            }
+            LegendScale::Classes(
+                classes
+                    .iter()
+                    .zip(files)
+                    .map(|(c, files)| LegendClass {
+                        name: c.name,
+                        colour: c.colour,
+                        files,
+                    })
+                    .collect(),
+            )
+        }
     };
     Ok(Legend {
-        name: lens.name(),
+        name: def.name,
         colour,
-        height_unit,
+        height_unit: def.height_unit,
         min,
         max,
         p99: p99(&h),
-        note,
+        note: def.note,
     })
 }
 
@@ -1302,12 +1407,26 @@ mod tests {
             let [r, g, b] = unpack(c);
             0.2126 * to_linear(r) + 0.7152 * to_linear(g) + 0.0722 * to_linear(b)
         };
-        let night = ramp_table(ThemeRamps::NIGHT);
+        let r = ThemeRamps::NIGHT;
+        let night = ramp_table(r.low, r.high);
         assert_eq!(night[0], pack(ThemeRamps::NIGHT.low));
         assert_eq!(night[255], pack(ThemeRamps::NIGHT.high));
         assert!(night.windows(2).all(|w| lum(w[0]) <= lum(w[1])));
-        let blue = ramp_table(ThemeRamps::BLUEPRINT);
+        let r = ThemeRamps::BLUEPRINT;
+        let blue = ramp_table(r.low, r.high);
         assert_eq!(blue[255], pack(ThemeRamps::BLUEPRINT.high));
         assert!(blue.windows(2).all(|w| lum(w[0]) >= lum(w[1])));
+        // The two-hue ramps run the same way as the one-hue ones, so their
+        // order reads without colour too.
+        // Channels move in opposite directions, so rounding to 8 bits can
+        // step back by a hair: within 0.002 of luminance.
+        let r = ThemeRamps::NIGHT;
+        let two = ramp_table(r.two_low, r.two_high);
+        assert!(two.windows(2).all(|w| lum(w[0]) <= lum(w[1]) + 0.002));
+        assert!(lum(two[0]) + 0.2 < lum(two[255]));
+        let r = ThemeRamps::BLUEPRINT;
+        let two = ramp_table(r.two_low, r.two_high);
+        assert!(two.windows(2).all(|w| lum(w[0]) + 0.002 >= lum(w[1])));
+        assert!(lum(two[0]) > lum(two[255]) + 0.2);
     }
 }
