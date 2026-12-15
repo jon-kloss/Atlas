@@ -522,7 +522,7 @@ fn unused(idx: &Index, symbols: bool, possible: bool) -> Result<Value, Fail> {
         "possibly_unused_symbols": possible_count,
     });
     // Symbols the index could not store (id collision) are not counted above.
-    let not_stored = crate::index::symbols_not_stored(&idx.store);
+    let not_stored = crate::index::symbols_not_stored(&idx.store).unwrap_or(0);
     if not_stored > 0 {
         out["symbols_not_stored"] = json!(not_stored);
         out["capped"] = json!(true);

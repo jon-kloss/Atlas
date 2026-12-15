@@ -248,9 +248,9 @@ fn index(path: &Path, cache: Option<&Path>) -> Section {
                     if source > 0 {
                         let share = without as f64 / source as f64 * 100.0;
                         let all = size as f64 / source as f64 * 100.0;
-                        j["index_share_of_source_percent"] = json!((all * 10.0).round() / 10.0);
-                        j["index_share_without_parse_cache_percent"] =
-                            json!((share * 10.0).round() / 10.0);
+                        j["index_share_of_source_percent"] = json!((share * 10.0).round() / 10.0);
+                        j["index_share_with_parse_cache_percent"] =
+                            json!((all * 10.0).round() / 10.0);
                         let budget = if source >= BUDGET_FROM_SOURCE {
                             format!(
                                 "SDD 19 budget: 15% from {} of source",
