@@ -41,3 +41,13 @@ fn from_format_args() -> u32 {
 }
 
 pub fn in_macro_rules(_: u32) {}
+
+// Items of the binary crate: an integration test under `tests/` cannot see
+// them, so its calls by the same names find nothing (#496).
+struct BinLogger;
+
+impl BinLogger {
+    fn flush_bin_log(&self) {}
+}
+
+fn bin_only_helper() {}
