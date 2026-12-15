@@ -67,10 +67,13 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
   const tab = held ? "code" : chosen;
   const prefix = useId();
   // The button is gone once the tab opens: focus moves to the tab (#566).
+  // Only when the tab really changes: the effect that moves focus runs on a change of tab.
   const showAll = () => {
-    refocus.current = true;
+    if (!held && tab !== CONNECTIONS_TAB) refocus.current = true;
     setTab(CONNECTIONS_TAB);
   };
+  const showAllRef = useRef(showAll);
+  showAllRef.current = showAll;
   // At the Code zoom level the panel opens on the code at the symbol in view
   // (SDD 4.2 level 5), until the selection moves to something else.
   const location = useLocation();
@@ -88,7 +91,7 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
   }, [location.level, location.symbol, location.file]);
   // "Show all" in the Overview and a connection row switch tabs (#448).
   const [jump, setJump] = useState<{ selectionId: string; target: CodeTarget } | null>(null);
-  useEffect(() => onShowConnectionsTab(() => setTab(CONNECTIONS_TAB)), []);
+  useEffect(() => onShowConnectionsTab(() => showAllRef.current()), []);
   // A jump from a connection row is used once: leaving the Code tab drops it.
   useEffect(() => {
     if (tab !== "code") setJump(null);

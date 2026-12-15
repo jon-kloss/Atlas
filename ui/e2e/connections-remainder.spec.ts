@@ -81,9 +81,10 @@ test("Show all moves focus to the Connections tab", async ({ page, open }) => {
   await expect(inspector.getByRole("tab", { name: "Connections" })).toBeFocused();
 });
 
+// In sorted order, so the rows are in this order whether or not the tab sorts them.
 const ARABIC = [
-  "حزمة/الوحدات/المكونات/المتحكمات/لوحة_الاتصالات.ts",
   "src/مجلد/ملف_طويل_جدا_للاختبار.rs",
+  "حزمة/الوحدات/المكونات/المتحكمات/لوحة_الاتصالات.ts",
 ];
 
 test("docked at 360 px, a right-to-left path shortens each part from its own end", async ({ page, open }) => {
