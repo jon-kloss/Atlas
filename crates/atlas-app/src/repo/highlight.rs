@@ -38,19 +38,44 @@ pub fn resolve(graph: &Graph, nodes: &[NodeId]) -> (Vec<NodeId>, u32) {
     let mut files = Vec::with_capacity(nodes.len());
     let mut missed = 0u32;
     for &id in nodes {
-        let file = graph.ix(id).and_then(|n| match graph.kind(n) {
-            NodeKind::File => Some(n),
-            NodeKind::Symbol => graph.file(n).filter(|&f| graph.kind(f) == NodeKind::File),
-            _ => None,
-        });
-        match file {
-            Some(f) => files.push(graph.id(f)),
+        match file_of(graph, id) {
+            Some(f) => files.push(f),
             None => missed = missed.saturating_add(1),
         }
     }
     files.sort_unstable();
     files.dedup();
     (files, missed)
+}
+
+/// Like [`resolve`], with a tier per node (#449, aligned with `nodes`;
+/// a node past the end of `tiers` takes tier 0): each file once, with the
+/// lowest (brightest) tier any of its nodes asked for, sorted by id.
+#[must_use]
+pub fn resolve_tiered(graph: &Graph, nodes: &[NodeId], tiers: &[u8]) -> (Vec<(NodeId, u8)>, u32) {
+    let mut files = Vec::with_capacity(nodes.len());
+    let mut missed = 0u32;
+    for (i, &id) in nodes.iter().enumerate() {
+        match file_of(graph, id) {
+            Some(f) => files.push((f, tiers.get(i).copied().unwrap_or(0))),
+            None => missed = missed.saturating_add(1),
+        }
+    }
+    files.sort_unstable();
+    files.dedup_by_key(|(id, _)| *id);
+    (files, missed)
+}
+
+/// The file `id` lights: a file itself, a symbol its file.
+fn file_of(graph: &Graph, id: NodeId) -> Option<NodeId> {
+    graph
+        .ix(id)
+        .and_then(|n| match graph.kind(n) {
+            NodeKind::File => Some(n),
+            NodeKind::Symbol => graph.file(n).filter(|&f| graph.kind(f) == NodeKind::File),
+            _ => None,
+        })
+        .map(|f| graph.id(f))
 }
 
 /// What the interface and the map are told about `ask` lit as `lit` (one

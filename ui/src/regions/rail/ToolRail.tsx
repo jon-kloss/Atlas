@@ -1,11 +1,13 @@
-// The rail's tools (#135, SDD 17.1). Only tools that exist are listed: M1
-// has Lenses; Flows, Failure, History, Tours and Agents arrive with their
+// The rail's tools (#135, SDD 17.1). Only tools that exist are listed:
+// Lenses, and Tools (#449: blast radius, later path, cycles and unused;
+// QUESTIONS 50); Flows, Failure, History, Tours and Agents arrive with their
 // own stories. Each item is a toggle button (icon plus label) that opens
 // its panel beside the rail.
 
 import { toggleTool, type ToolId } from "../../state/store";
 import { useOpenTool } from "../../state/selectors";
-import { LensesIcon } from "../../icons";
+import { LensesIcon, ToolsIcon } from "../../icons";
+import { ToolsPanel } from "../../tools/ToolsPanel";
 import * as text from "../../strings";
 import { LensesPanel } from "./LensesPanel";
 import type { ReactNode } from "react";
@@ -19,6 +21,7 @@ interface Tool {
 
 export const TOOLS: Tool[] = [
   { id: "lenses", label: text.rail.lenses, icon: <LensesIcon />, panel: () => <LensesPanel /> },
+  { id: "tools", label: text.tools.rail, icon: <ToolsIcon />, panel: () => <ToolsPanel /> },
 ];
 
 /** The rail's buttons. */

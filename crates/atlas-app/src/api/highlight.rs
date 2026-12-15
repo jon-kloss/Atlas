@@ -3,7 +3,9 @@
 //! - `set_highlight`: the page sends the node ids as a raw body, eight bytes
 //!   per id, little-endian (a search can name more ids than a JSON command
 //!   may carry), and the label in the `x-atlas-label` header,
-//!   percent-encoded as `encodeURIComponent` writes it. Resolves once the
+//!   percent-encoded as `encodeURIComponent` writes it. With the
+//!   `x-atlas-tiers` header set to `1`, one tier byte per id follows the ids
+//!   (#449: blast radius lit by depth, 0 brightest). Resolves once the
 //!   request is queued; what is lit arrives as `highlightChanged`.
 //! - `get_highlight_marks`: the lit buildings as a `rects` frame in the
 //!   minimap's coordinates, fetched again when `highlight.generation`
@@ -24,6 +26,8 @@ use crate::session::{HighlightAsk, SessionCommand, SessionHandle};
 
 /// The header that carries the label.
 pub const LABEL_HEADER: &str = "x-atlas-label";
+/// The header that says a tier byte per id follows the ids (#449).
+pub const TIERS_HEADER: &str = "x-atlas-tiers";
 
 fn refused(m: impl Into<String>) -> ApiError {
     ApiError::new(ErrorCode::Refused, m)
@@ -52,7 +56,19 @@ pub fn percent_decode(s: &str) -> Result<String, ApiError> {
 
 /// The request a body and label make: ids in body order (the repository
 /// thread sorts them), the label cut to [`MAX_HIGHLIGHT_LABEL`] characters.
-pub fn ask_from(body: &[u8], label: &str) -> Result<HighlightAsk, ApiError> {
+/// With `tiered`, the body is the ids and then one tier byte per id.
+pub fn ask_from(body: &[u8], label: &str, tiered: bool) -> Result<HighlightAsk, ApiError> {
+    let (body, tiers) = if tiered {
+        if !body.len().is_multiple_of(9) {
+            return Err(refused(
+                "the body is not 8-byte ids followed by a tier byte each",
+            ));
+        }
+        let (ids, tiers) = body.split_at(body.len() / 9 * 8);
+        (ids, Some(Arc::<[u8]>::from(tiers)))
+    } else {
+        (body, None)
+    };
     let (ids, rest) = body.as_chunks::<8>();
     if !rest.is_empty() {
         return Err(refused("the body is not a whole number of 8-byte ids"));
@@ -72,6 +88,7 @@ pub fn ask_from(body: &[u8], label: &str) -> Result<HighlightAsk, ApiError> {
             .iter()
             .map(|b| atlas_core::NodeId(u64::from_le_bytes(*b)))
             .collect::<Arc<[_]>>(),
+        tiers,
     })
 }
 
@@ -92,7 +109,11 @@ pub async fn set_highlight<R: Runtime>(
         .transpose()?
         .unwrap_or("")
         .to_owned();
-    let ask = ask_from(&request_bytes(request.body())?, &label)?;
+    let tiered = request
+        .headers()
+        .get(TIERS_HEADER)
+        .is_some_and(|v| v.as_bytes() == b"1");
+    let ask = ask_from(&request_bytes(request.body())?, &label, tiered)?;
     let session = app
         .try_state::<SessionHandle>()
         .map(|s| s.inner().clone())
@@ -151,22 +172,47 @@ mod tests {
     fn the_body_is_little_endian_ids() {
         let ids = [1u64 << 60, 7, u64::MAX];
         let body: Vec<u8> = ids.iter().flat_map(|i| i.to_le_bytes()).collect();
-        let ask = ask_from(&body, "a%20b").unwrap();
+        let ask = ask_from(&body, "a%20b", false).unwrap();
         assert_eq!(ask.label, "a b");
         assert_eq!(
             ask.nodes.iter().map(|n| n.0).collect::<Vec<_>>(),
             ids.to_vec()
         );
-        assert!(ask_from(&[], "").unwrap().nodes.is_empty());
+        assert!(ask_from(&[], "", false).unwrap().nodes.is_empty());
         assert_eq!(
-            ask_from(&body[..9], "").unwrap_err().code,
+            ask_from(&body[..9], "", false).unwrap_err().code,
             ErrorCode::Refused
         );
         let long = "x".repeat(MAX_HIGHLIGHT_LABEL + 50);
         assert_eq!(
-            ask_from(&[], &long).unwrap().label.chars().count(),
+            ask_from(&[], &long, false).unwrap().label.chars().count(),
             MAX_HIGHLIGHT_LABEL
         );
+    }
+
+    #[test]
+    fn a_tiered_body_is_the_ids_then_a_tier_byte_each() {
+        let ids = [3u64, 1 << 40];
+        let mut body: Vec<u8> = ids.iter().flat_map(|i| i.to_le_bytes()).collect();
+        assert_eq!(ask_from(&body, "", false).unwrap().tiers, None);
+        body.extend([0, 2]);
+        let ask = ask_from(&body, "", true).unwrap();
+        assert_eq!(
+            ask.nodes.iter().map(|n| n.0).collect::<Vec<_>>(),
+            ids.to_vec()
+        );
+        assert_eq!(ask.tiers.as_deref(), Some(&[0u8, 2][..]));
+        assert_eq!(
+            ask_from(&[], "", true).unwrap().tiers.as_deref(),
+            Some(&[][..])
+        );
+        // A missing tier byte, or ids without the flag, are refused.
+        for (b, tiered) in [(&body[..17], true), (&body[..], false)] {
+            assert_eq!(
+                ask_from(b, "", tiered).unwrap_err().code,
+                ErrorCode::Refused
+            );
+        }
     }
 
     #[test]

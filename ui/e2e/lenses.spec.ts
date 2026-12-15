@@ -13,8 +13,8 @@ test("Lenses opens beside the rail, switches lens by keyboard, and the legend fo
   await page.setViewportSize({ width: 1280, height: 800 });
   await open("small");
   const rail = page.getByRole("navigation", { name: "Tool rail" });
-  // Only the tool that exists is on the rail.
-  await expect(rail.getByRole("button")).toHaveText(["Lenses"]);
+  // Only the tools that exist are on the rail.
+  await expect(rail.getByRole("button")).toHaveText(["Lenses", "Tools"]);
   await expect(page.getByLabel("Tool panel")).toHaveCount(0);
 
   const button = rail.getByRole("button", { name: "Lenses" });
