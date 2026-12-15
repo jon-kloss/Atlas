@@ -129,6 +129,7 @@ export function searchSymbolOf(
   id: string,
   generated = false,
 ): { symbol: NodeRef; file: NodeRef } | undefined {
+  if (!/^[0-9a-f]{1,16}$/i.test(id)) return undefined;
   // Symbol ids carry their file's id: look in that file alone.
   const fileId = (BigInt(`0x${id}`) & ((1n << 60n) - 1n)) >> 4n;
   const owner = nodes.filter((n) => n.kind === "file" && BigInt(`0x${n.id}`) === fileId);

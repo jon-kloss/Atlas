@@ -8,7 +8,7 @@ import { createApi, type Api } from "../api/client";
 import { createMockBackend } from "../api/mock/index";
 import { applyEvent } from "../state/reduce";
 import { atlasStore, createAtlasStore } from "../state/store";
-import { SearchBox, SearchKey } from "./SearchBox";
+import { forgetLastQuery, SearchBox, SearchKey } from "./SearchBox";
 import { getKeptLabel, setKeptLabel } from "./kept";
 import type { KeyValue } from "./recent";
 
@@ -67,6 +67,7 @@ function key(k: string, init: KeyboardEventInit = {}) {
 const highlight = () => atlasStore.getState().mirror?.highlight ?? null;
 
 beforeEach(() => {
+  forgetLastQuery();
   atlasStore.setState(createAtlasStore().getState());
   (globalThis as { __atlasPreviewCalls?: unknown[] }).__atlasPreviewCalls = [];
   setKeptLabel(null);

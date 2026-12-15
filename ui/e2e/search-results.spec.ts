@@ -202,3 +202,50 @@ test("docked rail: the field keeps its height, the list scrolls, the kept set is
   await expect(kept).toHaveCount(0);
   expect(await run<unknown>(page, "return (await api.getSnapshot()).highlight;")).toBeNull();
 });
+
+test("a chip that lists nothing says so; Tab out and Shift+Tab back keeps the query and results", async ({ page, open, shot }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open("search");
+  await page.keyboard.press("Control+K");
+  await page.keyboard.type("tests");
+  await expect(results(page).getByRole("group", { name: "Strong matches" })).toBeVisible();
+  await page.getByRole("button", { name: "Likely", exact: true }).click();
+  await expect(page.getByTestId("search-chip-empty")).toHaveText("No Likely matches.");
+  await shot("results-chip-empty");
+  await page.getByRole("button", { name: "Likely", exact: true }).click();
+
+  // Tab through the chips and out, then back.
+  await field(page).focus();
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(field(page)).toBeFocused();
+  await expect(field(page)).toHaveValue("tests");
+  await expect(results(page).getByRole("group", { name: "Strong matches" })).toBeVisible();
+});
+
+test("docked: Ctrl+End keeps the field's height; Tab out keeps the box; a chosen row's query comes back", async ({ page, open, shot }) => {
+  await docked(page);
+  await page.setViewportSize({ width: 400, height: 800 });
+  await open("search");
+  await page.getByRole("navigation", { name: "Tool rail" }).getByRole("button", { name: "Search" }).click();
+  await page.keyboard.type("config");
+  await expect(results(page).getByRole("group", { name: "Likely matches" })).toBeVisible();
+  await page.keyboard.press("Control+End");
+  const box = (await page.locator(".search-field").boundingBox())!;
+  expect(box.height).toBeGreaterThanOrEqual(40);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  await shot("results-docked-ctrl-end");
+
+  // Tab past the last chip leaves the webview: the box and its results stay.
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+  await expect(results(page).getByRole("group", { name: "Likely matches" })).toBeVisible();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("button", { name: "Mentioned", exact: true })).toBeFocused();
+
+  // Choose a row: the box closes; reopened, it holds the query again.
+  await results(page).getByRole("option").first().click();
+  await expect(page.getByLabel("Tool panel")).toHaveCount(0);
+  await page.getByRole("navigation", { name: "Tool rail" }).getByRole("button", { name: "Search" }).click();
+  await expect(field(page)).toHaveValue("config");
+  await expect(results(page).getByRole("option").first()).toBeVisible();
+});

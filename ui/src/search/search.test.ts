@@ -248,7 +248,9 @@ test("counts: the back end's totals, narrowed by chips, never fewer than the hit
   assert.deepEqual(textCount(text, 2, true), { n: 2, capped: true });
   assert.deepEqual(answerCount({ hits: [1, 2], total: 0, totalCapped: false }), { n: 2, capped: false });
   const topic = { hits: [1], total: 60, totalCapped: false, counts: { strong: 10, likely: 20, mentioned: 30 } };
-  assert.deepEqual(topicCount(topic, new Set()), { n: 60, capped: false });
-  assert.deepEqual(topicCount(topic, new Set(["strong", "mentioned"] as const)), { n: 40, capped: false });
+  assert.deepEqual(topicCount(topic, new Set(), 1), { n: 60, capped: false });
+  // With chips: what is listed, and more when the back end counted more than it sent.
+  assert.deepEqual(topicCount(topic, new Set(["strong", "mentioned"] as const), 1), { n: 1, capped: true });
+  assert.deepEqual(topicCount(topic, new Set(["strong"] as const), 10), { n: 10, capped: false });
   assert.deepEqual(addCounts({ n: 1, capped: false }, { n: 2, capped: true }), { n: 3, capped: true });
 });

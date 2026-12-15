@@ -4,12 +4,13 @@
 // mock shaped like the back end (not a topic, waiting line, no text index).
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useSyncExternalStore } from "react";
 import { createApi, type Api } from "../api/client";
 import { createMockBackend } from "../api/mock/index";
 import { applyEvent } from "../state/reduce";
-import { atlasStore, createAtlasStore } from "../state/store";
-import { KeptLine, SearchBox, SearchKey } from "./SearchBox";
-import { setKeptLabel } from "./kept";
+import { atlasStore, createAtlasStore, setSearchOpen } from "../state/store";
+import { forgetLastQuery, KeptLine, SearchBox, SearchKey } from "./SearchBox";
+import { getKeptLabel, setKeptLabel } from "./kept";
 import { onCodeRequest, type CodeRequest } from "./openCode";
 import type { KeyValue } from "./recent";
 
@@ -65,6 +66,7 @@ async function type(text: string, ms = 20) {
 const key = (k: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(field(), { key: k, ...init });
 
 beforeEach(() => {
+  forgetLastQuery();
   atlasStore.setState(createAtlasStore().getState());
   setKeptLabel(null);
 });
@@ -242,4 +244,104 @@ test("no text index yet: text: says so, once, with the back end's note (#521 ite
   expect(screen.getByText(/no text index/)).toBeTruthy();
   expect(screen.queryByText("Nothing matches.")).toBeNull();
   await waitFor(() => expect(status()).toBe(""));
+});
+
+test("a pressed strength chip with nothing listed says so, and the count is what is listed (#521 item 10)", async () => {
+  await open("search");
+  await type("tests", 700);
+  fireEvent.click(screen.getByRole("button", { name: "Likely" }));
+  await settle();
+  expect(screen.getByTestId("search-chip-empty").textContent).toBe("No Likely matches.");
+  const names = Number(/(\d[\d,]*)/.exec(status())![1].replace(/,/g, ""));
+  // Names and commands only: no topic match is listed.
+  expect(within(list()).queryByRole("group", { name: /matches|Mentioned/ })).toBeNull();
+  expect(names).toBeGreaterThan(0);
+
+  await type("config", 700);
+  fireEvent.click(screen.getByRole("button", { name: "Likely" }));
+  fireEvent.click(screen.getByRole("button", { name: "Mentioned" }));
+  await settle();
+  // The back end counted Mentioned matches but sent the stronger ones first.
+  expect(screen.getByTestId("search-chip-empty").textContent).toMatch(/^[\d,]+ Mentioned matches are not listed/);
+  expect(status()).toMatch(/^More than [\d,]+ results$/);
+});
+
+function DockedBox() {
+  // As the docked rail: the box is mounted only while open.
+  const isOpen = useSyncExternalStore(atlasStore.subscribe, () => atlasStore.getState().local.searchOpen);
+  return isOpen ? <SearchBox docked storage={memory()} /> : <button type="button">Lenses</button>;
+}
+
+async function openDocked() {
+  const api = createApi(createMockBackend("small"));
+  held.api = api;
+  const snapshot = await api.subscribe((envelope) => {
+    const mirror = atlasStore.getState().mirror;
+    if (mirror) atlasStore.setState({ mirror: applyEvent(mirror, envelope) });
+  });
+  atlasStore.setState({ mirror: snapshot, connection: "live", local: { ...atlasStore.getState().local, searchOpen: true } });
+  render(<DockedBox />);
+  await settle(30);
+  return api;
+}
+
+test("docked: the box reopens with the last query after a row was chosen (#521 item 11)", async () => {
+  await openDocked();
+  await type("lib", 50);
+  fireEvent.click(options()[0]);
+  await settle(50);
+  expect(screen.queryByRole("combobox")).toBeNull();
+  act(() => setSearchOpen(true));
+  await settle(50);
+  expect((field() as HTMLInputElement).value).toBe("lib");
+  expect(options().length).toBeGreaterThan(0);
+});
+
+test("docked: focus leaving the webview keeps the box and its results; another control closes it (#521 item 12)", async () => {
+  await openDocked();
+  await type("lib", 50);
+  fireEvent.blur(field(), { relatedTarget: null });
+  await settle();
+  expect(atlasStore.getState().local.searchOpen).toBe(true);
+  expect(options().length).toBeGreaterThan(0);
+  const other = document.createElement("button");
+  document.body.append(other);
+  fireEvent.blur(field(), { relatedTarget: other });
+  await settle();
+  expect(atlasStore.getState().local.searchOpen).toBe(false);
+  other.remove();
+});
+
+test("a failed keep leaves the set kept before as the search's (#521 review)", async () => {
+  const api = await open("big");
+  await type("src/file1", 50);
+  key("Enter", { shiftKey: true });
+  await settle(50);
+  const before = atlasStore.getState().mirror!.highlight!.label;
+  expect(getKeptLabel()).toBe(before);
+  vi.spyOn(api, "setHighlight").mockRejectedValue(new Error("refused"));
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  fireEvent.focus(field());
+  await type("src/file2", 50);
+  key("Enter", { shiftKey: true });
+  await settle(50);
+  expect(getKeptLabel()).toBe(before);
+});
+
+test("the kept read-out is said once, not again when the lit count changes", async () => {
+  const api = await open("big", { docked: true });
+  await type("src/file1", 50);
+  key("Enter", { shiftKey: true });
+  await settle(50);
+  const region = () => screen.getByTestId("search-kept").querySelector("[aria-live]")!.textContent;
+  const said = region();
+  expect(said).toMatch(/^Kept \d+ files? lit on the map\.$/);
+  // The same set again from elsewhere (a live update): no new read-out.
+  const label = atlasStore.getState().mirror!.highlight!.label;
+  await act(async () => {
+    await api.setHighlight(label, ["0000000000000001", "0000000000000002"], [0, 0]);
+  });
+  await settle();
+  expect(atlasStore.getState().mirror!.highlight!.lit).toBe(2);
+  expect(region()).toBe(said);
 });

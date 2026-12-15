@@ -37,7 +37,7 @@ import {
   type Row,
 } from "./model";
 import { baseName, requestCode } from "./openCode";
-import { filterText, filterTopic, isTopicQuery, keptLabel, nameLight, searchOwns, setKeptLabel, textLight, topicLight, type Light } from "./kept";
+import { STRENGTHS, filterText, filterTopic, getKeptLabel, isTopicQuery, keptLabel, nameLight, searchOwns, setKeptLabel, textLight, topicLight, type Light } from "./kept";
 import { TextChips, TextRow } from "./TextHits";
 import { TopicChips, TopicRow } from "./TopicHits";
 import { classify, matchRuns } from "./query";
@@ -196,10 +196,20 @@ export function SearchButton({ store = atlasStore }: { store?: AtlasStore }) {
 export function KeptLine({ store = atlasStore, visible = false }: { store?: AtlasStore; visible?: boolean }) {
   const highlight = useHighlight(store);
   const kept: Highlight | null = highlight != null && searchOwns(highlight) ? highlight : null;
+  // Read out once, when a Shift+Enter's set arrives; a later change of its
+  // count (a live index update) is the legend's to show, not to announce.
+  const [said, setSaid] = useState("");
+  useEffect(() => {
+    if (kept == null) setSaid("");
+    else if (announceKept) {
+      announceKept = false;
+      setSaid(results.kept(kept.lit));
+    }
+  }, [kept]);
   return (
     <div className={`search-kept${visible ? " is-visible" : ""}`} data-testid="search-kept" data-active={kept ? "true" : "false"}>
       <p className="search-sr" role="status" aria-live="polite" aria-atomic="true">
-        {kept ? results.kept(kept.lit) : ""}
+        {said}
       </p>
       {visible && kept && (
         <div className="search-kept-line" role="group" aria-label={results.keptRail.region}>
@@ -224,6 +234,16 @@ export function KeptLine({ store = atlasStore, visible = false }: { store?: Atla
   );
 }
 
+/** A Shift+Enter is waiting for its set: the kept line reads it out once (#521). */
+let announceKept = false;
+
+/** The query the box last held, for the page's life (#521). */
+let lastQuery = "";
+/** Tests start from an empty box. */
+export function forgetLastQuery(): void {
+  lastQuery = "";
+}
+
 /** What the box needs from outside; tests pass their own. */
 export interface SearchDeps {
   store?: AtlasStore;
@@ -243,7 +263,13 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
   const { lenses } = useLensInfos();
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
-  const [query, setQuery] = useState("");
+  // The last query outlives the box: the docked box unmounts as it closes,
+  // and reopens with it selected, as the overlay box does (#521).
+  const [query, setQueryState] = useState(() => lastQuery);
+  const setQuery = useCallback((q: string) => {
+    lastQuery = q;
+    setQueryState(q);
+  }, []);
   const [answer, setAnswer] = useState<Answer>(IDLE);
   const [landmarks, setLandmarks] = useState<Answer>(IDLE);
   const [expanded, setExpanded] = useState<ReadonlySet<GroupId>>(new Set());
@@ -589,15 +615,19 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
     if (recentKey) setRecent(rememberRecent(keyValue, recentKey, query));
     inputRef.current?.blur();
     // The box closes where it is: the camera stays, the set stays lit.
+    const previous = getKeptLabel();
     // The label is the search's before the set arrives, so the kept line
     // (KeptLine) knows the set as the search's the moment it shows (#521).
     void close(false)
       .then(() => {
         setKeptLabel(k.label);
+        announceKept = true;
         return api.setHighlight(k.label, k.light.nodes, k.light.tiers);
       })
       .catch((e: unknown) => {
-        setKeptLabel(null);
+        // The set lit before stays lit, and stays the search's if it was.
+        setKeptLabel(previous);
+        announceKept = false;
         console.error("atlas: could not keep the results lit", e);
       });
   };
@@ -648,6 +678,11 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
   const rootRef = useRef<HTMLDivElement>(null);
   const onBlur = (e: React.FocusEvent) => {
     if (rootRef.current?.contains(e.relatedTarget as Node | null)) return;
+    // Docked, the box is the rail column's panel and closing unmounts it:
+    // focus leaving the webview (Tab past the last control, a click on the
+    // map) keeps it, as a tool's panel stays, so Shift+Tab comes back to it
+    // with its results (#521). Another control of the rail closes it.
+    if (docked && e.relatedTarget == null) return;
     // A click elsewhere keeps the view: the user is already looking there.
     void close(false);
   };
@@ -657,7 +692,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
     kind.kind === "text"
       ? textCount(textFound, textShown.length, textChips.size > 0)
       : kind.kind === "names"
-        ? addCounts(answerCount(shown), topicCount(topicFound, topicChips), { n: commands.length, capped: false })
+        ? addCounts(answerCount(shown), topicCount(topicFound, topicChips, topicShown.length), { n: commands.length, capped: false })
         : NO_COUNT;
   const textNotes = kind.kind === "text" && textFound.status === "ok" && textFound.notes.length > 0;
   const status = statusLine(
@@ -666,7 +701,8 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
     count,
     rows.length,
     repo != null,
-    textNotes && textShown.length === 0,
+    // A note explains an empty list only when the back end sent nothing; chips that hide every hit do not.
+    textNotes && textFound.hits.length === 0,
   );
   const topicNotes = kind.kind === "names" && topicFound.status === "ok" ? topicFound.notes : [];
   const firstTopicGroup = groups.find((x) => x.id.startsWith("topic-"))?.id;
@@ -731,6 +767,11 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
           {kind.kind === "names" && topicFound.hits.length > 0 && (
             <TopicChips shown={topicChips} onToggle={(s) => setTopicChips((c) => toggled(c, s))} />
           )}
+          {kind.kind === "names" && topicFound.hits.length > 0 && topicChips.size > 0 && topicShown.length === 0 && (
+            <p className="search-note" data-testid="search-chip-empty">
+              {chipEmptyLine(topicChips, topicFound.counts)}
+            </p>
+          )}
           <div id={listId} role="listbox" aria-label={text.listLabel} className="search-list">
             {groups.map((g) => (
               <div key={g.id} role="group" aria-labelledby={`${listId}-${g.id}`} className="search-group">
@@ -741,7 +782,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
                   <div className="search-group-note quiet" role="presentation">
                     {topicFound.topic != null
                       ? results.topicTitle(topicFound.topic)
-                      : results.notATopic(kind.kind === "names" ? kind.text.trim() : "")}
+                      : results.notATopic(answeredWord(topicFound.query))}
                   </div>
                 )}
                 {g.id.startsWith("topic-") && g.id === groups.find((x) => x.id.startsWith("topic-"))?.id && (
@@ -817,7 +858,8 @@ function statusLine(
   explained: boolean,
 ): string {
   if (kind.kind === "later" || (kind.kind === "text" && (kind.text === "" || status === "notReady"))) return "";
-  const matches = results.matches(Math.max(count.n, rows > 0 ? 1 : 0), count.capped);
+  // No count from the back end (the empty box, a failed answer): the rows listed.
+  const matches = count.n > 0 ? results.matches(count.n, count.capped) : results.matches(rows, false);
   if (!hasRepo || status === "noRepository") return rows > 0 ? matches : text.noRepository;
   if (status === "notReady") return rows > 0 ? matches : text.notReady;
   if (status === "failed") return text.failed;
@@ -826,6 +868,20 @@ function statusLine(
   // A note above already says why nothing is listed (no text index).
   if (rows === 0 && status === "ok") return explained ? "" : text.noMatches;
   return matches;
+}
+
+/** The word a topic answer is for (its query, which is a plain word). */
+function answeredWord(query: string): string {
+  const q = classify(query);
+  return q.kind === "names" ? q.text.trim() : query.trim();
+}
+
+/** Pressed strength chips that list nothing (#521): none found, or none of them sent. */
+function chipEmptyLine(chips: ReadonlySet<Strength>, counts: StrengthCounts): string {
+  const pressed = STRENGTHS.filter((s) => chips.has(s));
+  const kinds = pressed.map((s) => results.chip[s]).join(" or ");
+  const found = pressed.reduce((n, s) => n + counts[s], 0);
+  return found > 0 ? results.chipCut(kinds, found) : results.chipEmpty(kinds);
 }
 
 /** Why some evidence was not searched, from the back end, as given. */
@@ -865,7 +921,9 @@ export function rowLabel(row: Row): string {
       return results.rowLabel([
         row.hit.path,
         text.kindFile,
-        r ? (r.line ? `${r.text}, ${results.lineLabel(r.line.line, r.line.text)}` : r.text) : null,
+        r?.text,
+        r && r.count > 1 ? results.placesLabel(r.count) : null,
+        r?.line ? results.lineLabel(r.line.line, r.line.text) : null,
       ]);
     }
     case "recent":

@@ -446,3 +446,18 @@ test("a code request from the search box opens the Code tab at the hit's line (#
   expect(screen.getByRole("tab", { name: "Code" }).getAttribute("aria-selected")).toBe("true");
   await waitFor(() => expect(screen.getByTestId("code-tab").textContent).toContain("src/main.rs"));
 });
+
+test("a code request that arrives before its selection waits for it; another selection's inspector stays (#521)", async () => {
+  const { requestCode } = await import("../search/openCode");
+  const api = await open();
+  await select(api, id(2));
+  await screen.findByRole("tab", { name: "Overview" });
+  await act(async () => {
+    requestCode({ selection: id(1), file: id(1), name: "main.rs", path: "src/main.rs", line: 2 });
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  // Not this selection's: the Overview stays.
+  expect(screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true");
+  await select(api, id(1));
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Code" }).getAttribute("aria-selected")).toBe("true"));
+});

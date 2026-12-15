@@ -175,15 +175,20 @@ export function textCount(
   return filtered ? { n: shown, capped: a.truncated } : answerCount(a);
 }
 
-/** Topic matches after the strength chips: the back end counts each strength. */
+/**
+ * Topic matches after the strength chips (#521): the back end's count with
+ * no chip pressed; otherwise the matches listed, and more may exist when the
+ * back end counted more of those strengths than it sent.
+ */
 export function topicCount(
   a: { hits: readonly unknown[]; total: number; totalCapped: boolean; counts: StrengthCounts },
   chips: ReadonlySet<Strength>,
+  shown: number,
 ): Count {
   if (chips.size === 0) return answerCount(a);
-  let n = 0;
-  for (const s of chips) n += a.counts[s];
-  return { n, capped: a.totalCapped };
+  let found = 0;
+  for (const s of chips) found += a.counts[s];
+  return { n: shown, capped: found > shown };
 }
 
 /** The node a row stands for, if any: what the map previews. */

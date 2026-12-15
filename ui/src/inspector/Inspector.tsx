@@ -16,7 +16,7 @@ import { useLocation, useSelection } from "../state/selectors.ts";
 import { codeStrings, connectionsStrings, inspectorStrings as t } from "../strings.ts";
 import { ConnectionsTab } from "./ConnectionsTab.tsx";
 import { CONNECTIONS_TAB, onShowConnectionsTab } from "./showTab.ts";
-import { onCodeRequest } from "../search/openCode.ts";
+import { onCodeRequest, type CodeRequest } from "../search/openCode.ts";
 import { OpenInEditor } from "./OpenInEditor.tsx";
 import { FileOverview } from "./FileOverview.tsx";
 import { Header } from "./Header.tsx";
@@ -86,15 +86,19 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
   // "Show all" in the Overview and a connection row switch tabs (#448).
   const [jump, setJump] = useState<{ selectionId: string; target: CodeTarget } | null>(null);
   useEffect(() => onShowConnectionsTab(() => setTab(CONNECTIONS_TAB)), []);
-  // Enter on a text hit in the search box (#521): the code at its first line.
-  useEffect(
-    () =>
-      onCodeRequest((r) => {
-        setJump({ selectionId: r.selection, target: { id: r.file, kind: "file", name: r.name, path: r.path, line: r.line } });
-        setTab("code");
-      }),
-    [],
-  );
+  // Enter on a text hit in the search box (#521): the code at its first
+  // line, once the hit is the selection here (the request can arrive before
+  // the selection does).
+  const [codeAsked, setCodeAsked] = useState<CodeRequest | null>(null);
+  useEffect(() => onCodeRequest(setCodeAsked), []);
+  const selectedId = selection?.id ?? null;
+  useEffect(() => {
+    if (codeAsked == null || codeAsked.selection !== selectedId) return;
+    const r = codeAsked;
+    setCodeAsked(null);
+    setJump({ selectionId: r.selection, target: { id: r.file, kind: "file", name: r.name, path: r.path, line: r.line } });
+    setTab("code");
+  }, [codeAsked, selectedId]);
   // A jump from a connection row is used once: leaving the Code tab drops it.
   useEffect(() => {
     if (tab !== "code") setJump(null);

@@ -45,6 +45,10 @@ export const searchResults = {
     text: (query: string): string => `${query} (text)`,
     names: (query: string): string => `${query} (names)`,
   },
+  /** Pressed strength chips with nothing listed (#521); `kinds` is "Mentioned" or "Likely or Mentioned". */
+  chipEmpty: (kinds: string): string => `No ${kinds} matches.`,
+  chipCut: (kinds: string, n: number): string =>
+    `${n.toLocaleString("en")} ${kinds} ${n === 1 ? "match is" : "matches are"} not listed: the strongest matches come first. Type a more exact word.`,
   keptNothing: "Nothing to keep: no results.",
   /**
    * Read out after Shift+Enter (#521): the files lit, the number the

@@ -20,10 +20,11 @@ export function TopicRow({ hit }: { hit: TopicHit }): ReactNode {
         {hit.reasons.slice(0, REASONS_SHOWN).map((r, i) => (
           <span key={i} className="search-line">
             <span>{r.text}</span>
+            {/* The row's name says "in N places" (rowLabel). */}
             {r.count > 1 && (
               <>
                 {" "}
-                <span className="quiet" aria-label={text.placesLabel(r.count)}>
+                <span className="quiet" aria-hidden="true">
                   {text.places(r.count)}
                 </span>
               </>
