@@ -160,7 +160,7 @@ export function createMockSearch(
           file: e.file,
           columns: ["comment"],
           lines: [{ line: 3, text: line }],
-          matchingLines: 1 + (hits.length % 3 === 1 ? 2 : 0),
+          matchingLines: [1, 3, 2][hits.length % 3] ?? 1,
         });
       }
       const max = Math.max(1, Math.min(limit, MAX_HITS.text));
