@@ -29,6 +29,9 @@ export function ToolRail({ children, panel, onEscape }: Slot & { panel?: ReactNo
     // Esc with the focus inside the panel, or on the rail beside an open
     // panel, closes it (#549, #577), unless something nearer took the key.
     if (e.key !== "Escape" || e.defaultPrevented || !onEscape) return;
+    // Another rail button (Lenses, say) is not this panel's: leave the key and the focus alone (#606).
+    const t = e.target as HTMLElement;
+    if (t.matches?.("button.rail-tool") && t.getAttribute("aria-expanded") !== "true") return;
     e.preventDefault();
     e.stopPropagation();
     onEscape();
