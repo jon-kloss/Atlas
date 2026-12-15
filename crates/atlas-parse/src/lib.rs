@@ -241,14 +241,15 @@ impl<'q> ThreadCtx<'q> {
     }
 
     /// Parse and count; with `problems`, also find the syntax errors (a walk
-    /// of the error subtrees, only when the tree has one).
+    /// of the error subtrees, only when the tree has one). Returns the tree
+    /// with the file's deadline, for later stages to share.
     fn run(
         &mut self,
         lang: Lang,
         bytes: &[u8],
         problems: bool,
         mut on_symbol: impl FnMut(&[u8]),
-    ) -> (ParseOutput, Option<ParseProblem>, Option<Tree>) {
+    ) -> (ParseOutput, Option<ParseProblem>, Option<(Tree, Instant)>) {
         let mut out = ParseOutput {
             bytes: bytes.len() as u64,
             ..ParseOutput::default()
@@ -301,7 +302,7 @@ impl<'q> ThreadCtx<'q> {
         } else {
             problems::syntax_errors(&tree, deadline)
         };
-        (out, problem, Some(tree))
+        (out, problem, Some((tree, deadline)))
     }
 }
 
@@ -393,6 +394,34 @@ mod deadline_tests {
         assert!(f.outcome.parsed && f.outcome.timed_out, "{:?}", f.outcome);
         assert!(f.symbols.is_empty());
         assert_eq!(f.problem, Some(ParseProblem::TimedOut));
+    }
+
+    /// The walks for words and for comment lines stop at a deadline that
+    /// has passed, and match the unbounded results before it (#553).
+    #[test]
+    fn text_and_line_walks_stop_at_the_deadline() {
+        let q = Queries::new().unwrap();
+        let mut ctx = ctx(&q);
+        let src = "// note\nlet a = `x`; /* c */\n".repeat(5_000).into_bytes();
+        let mut out = ParseOutput::default();
+        let (tree, _) = ctx.parse_tree(Lang::JavaScript, &src, &mut out).unwrap();
+        let s = q.get(Lang::JavaScript).unwrap();
+        let later = Instant::now() + Duration::from_secs(600);
+        let passed = Instant::now();
+
+        let full = count_lines(&tree, &src, &s.comment_ids);
+        assert_eq!(full.comment, 5_000);
+        let bounded = lines::count_lines_until(&tree, &src, &s.comment_ids, later);
+        assert_eq!(bounded, Some(full));
+        assert_eq!(
+            lines::count_lines_until(&tree, &src, &s.comment_ids, passed),
+            None
+        );
+
+        let words = text::extract(&tree, &src, &[], &s.text_kinds, &s.comment_ids, later);
+        assert!(words.is_some_and(|w| !w.rows.is_empty()));
+        let words = text::extract(&tree, &src, &[], &s.text_kinds, &s.comment_ids, passed);
+        assert!(words.is_none());
     }
 
     #[test]

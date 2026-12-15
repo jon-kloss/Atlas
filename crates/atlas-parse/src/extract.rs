@@ -9,7 +9,7 @@ use atlas_core::{Lang, SymbolKind};
 use tree_sitter::{Node, QueryCursorOptions, QueryMatch, StreamingIterator};
 
 use crate::lang::{FileState, LangSpec, Role, text};
-use crate::lines::{LineCounts, count_lines, count_lines_plain};
+use crate::lines::{LineCounts, count_lines_plain, count_lines_until};
 use crate::problems::{outcome_problem, syntax_errors};
 use crate::{FileParse, ParseOutput, ParseProblem, Span, Symbol, ThreadCtx};
 
@@ -25,7 +25,9 @@ use crate::{FileParse, ParseOutput, ParseProblem, Span, Symbol, ThreadCtx};
 /// With [`ThreadCtx::refs`] on, the file's imports and references are
 /// extracted too, under the same deadline ([`FileParse::refs`]). When only
 /// they run past it, the symbols are kept, the references are empty and the
-/// file is marked timed out (so it is not cached).
+/// file is marked timed out (so it is not cached). The same holds when the
+/// words ([`ThreadCtx::text`]) or the line counts run past it; the file then
+/// gets [`count_lines_plain`] counts and no words.
 pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FileParse {
     #[cfg(test)]
     {
@@ -33,11 +35,18 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
     }
     let queries = ctx.queries;
     let Some(ex) = queries.get(lang).and_then(|s| s.extract.as_ref()) else {
-        let (outcome, problem, tree) = ctx.run(lang, bytes, true, |_| {});
+        let (mut outcome, mut problem, tree) = ctx.run(lang, bytes, true, |_| {});
         // No symbols: every word belongs to the file's remainder row.
         let text = match (&tree, queries.get(lang)) {
-            (Some(tree), Some(s)) if ctx.text && !outcome.timed_out => {
-                crate::text::extract(tree, bytes, &[], &s.text_kinds, &s.comment_ids)
+            (Some((tree, deadline)), Some(s)) if ctx.text && !outcome.timed_out => {
+                crate::text::extract(tree, bytes, &[], &s.text_kinds, &s.comment_ids, *deadline)
+                    .unwrap_or_else(|| {
+                        // The words ran past the deadline: the file timed out.
+                        outcome.timed_out = true;
+                        outcome.symbols = 0;
+                        problem = Some(ParseProblem::TimedOut);
+                        crate::FileText::default()
+                    })
             }
             _ => crate::FileText::default(),
         };
@@ -158,19 +167,36 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
     }
     let has_test_marker = file.has_test_marker;
     let comment_ids = queries.get(lang).map_or(&[][..], |s| &s.comment_ids[..]);
+    // The words and the line counts share the deadline too (#553). Once any
+    // stage has run past it they are not worked out: the file is timed out
+    // and gets the plain line counts, as when the parse itself times out.
+    let mut timed_out = refs_timed_out;
     let text = match queries.get(lang) {
-        Some(s) if ctx.text => {
-            crate::text::extract(&tree, bytes, &symbols, &s.text_kinds, comment_ids)
+        Some(s) if ctx.text && !timed_out => {
+            crate::text::extract(&tree, bytes, &symbols, &s.text_kinds, comment_ids, deadline)
+                .unwrap_or_else(|| {
+                    timed_out = true;
+                    crate::FileText::default()
+                })
         }
         _ => crate::FileText::default(),
     };
-    let lines = if ctx.count_lines {
-        count_lines(&tree, bytes, comment_ids)
-    } else {
+    let lines = if !ctx.count_lines {
         LineCounts::default()
+    } else if timed_out {
+        count_lines_plain(bytes)
+    } else {
+        count_lines_until(&tree, bytes, comment_ids, deadline).unwrap_or_else(|| {
+            timed_out = true;
+            count_lines_plain(bytes)
+        })
     };
+    if timed_out && !refs_timed_out {
+        // As for references: keep the symbols, return no references.
+        found = crate::refs::Found::default();
+    }
     outcome.symbols = u32::try_from(symbols.len()).unwrap_or(u32::MAX);
-    let problem = if refs_timed_out {
+    let problem = if timed_out {
         outcome.timed_out = true;
         Some(ParseProblem::TimedOut)
     } else {
