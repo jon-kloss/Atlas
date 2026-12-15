@@ -1,6 +1,6 @@
 # Unused list accuracy (#548)
 
-Measured 2026-12-15 in a Linux cloud container (4 cores). The "before" tables are from main `71ffabe`. The "after" counts are from this branch, which is based on main `1e229b7`. Between those two commits only #499 (parse time limits) landed, and the four golden snapshots, which hold the unused marks, are identical on both. Repositories are at the pins of `testdata/repos.toml`, test repositories at the pins of `testdata/repos.toml`, with `atlas index <repo> --links` then `atlas query unused <repo> --symbols --include-possible`. Source was read as text only; no analysed code was run.
+Measured 2026-12-15 in a Linux cloud container (4 cores). The "before" tables are from main `71ffabe`. The "after" counts are from this branch, which is based on main `1e229b7`. Between those two commits only #499 (parse time limits) landed, and the four golden snapshots, which hold the unused marks, are identical on both. Repositories are at the pins of `testdata/repos.toml`, indexed with `atlas index <repo> --links` then `atlas query unused <repo> --symbols --include-possible`. Source was read as text only; no analysed code was run.
 
 ## What is listed (before this fix)
 
@@ -59,4 +59,4 @@ It is #461 (pull request #468, merge `8be28e6`): `8be28e6^1` lists 310 unused an
 
 After the fixes: ripgrep lists 2 unused and 75 possibly unused, tokio 6 and 370, django 329 and 6, excalidraw 449 and 16.
 
-Proposed rules that change SDD 6.5 are held for Jon (open question 45).
+Proposed rules that change SDD 6.5 are held for Jon (open question 45) in pull request #555. Its description gives the counts after each rule; these counts are without them.
