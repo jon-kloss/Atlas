@@ -1,5 +1,5 @@
 // With nothing selected (#139): the facts about the whole repository that the
-// index gives, headed "Shape" (SDD 11.1). The rest of the briefing is M4.
+// index gives, headed "Shape" (SDD 11.1), under the briefing and tour (#367).
 
 import { useEffect, useRef, useState } from "react";
 import { api, type RepoOverview as RepoData } from "../../api/client.ts";
@@ -7,6 +7,7 @@ import { useChangedFiles, useIndex, useRepo } from "../../state/selectors.ts";
 import { inspectorStrings as t } from "../../strings.ts";
 import { createLatest, formatCount, formatCountText, kindOfFileLabel } from "../overview.ts";
 import { Languages } from "./Languages.tsx";
+import { FirstOpenPanel } from "../../tour/FirstOpenPanel.tsx";
 
 export function RepoOverview() {
   const index = useIndex();
@@ -53,6 +54,7 @@ export function RepoOverview() {
         </h2>
         <p className="inspector-kind">{t.shapeTitle}</p>
       </header>
+      <FirstOpenPanel />
       <div className="overview" role="region" aria-label={t.shapeLabel}>
         <dl className="overview-facts" aria-label={t.metricsLabel}>
           <dt>{t.rowFiles}</dt>

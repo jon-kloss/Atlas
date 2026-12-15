@@ -3,7 +3,7 @@
 // its children; later stories fill them. Search arrived with #466; Ask
 // belongs to M4 (an absent region, not an empty box).
 
-import type { ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { IdentityContent } from "./identity/IdentityContent";
 import "./identity/identity.css";
 
@@ -24,14 +24,28 @@ export function IdentityBar({ children }: Slot) {
  * Left edge. The rail itself is always visible; `panel` is the one open
  * tool's panel, drawn beside it (#135).
  */
-export function ToolRail({ children, panel }: Slot & { panel?: ReactNode }) {
+export function ToolRail({ children, panel, onEscape }: Slot & { panel?: ReactNode; onEscape?: () => void }) {
+  const closeOnEscape = (e: KeyboardEvent) => {
+    // Esc with the focus inside the panel, or on the rail beside an open
+    // panel, closes it (#549, #577), unless something nearer took the key.
+    if (e.key !== "Escape" || e.defaultPrevented || !onEscape) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onEscape();
+  };
   return (
     <>
-      <nav className="region region-rail" data-region="rail" data-panel aria-label="Tool rail">
+      <nav className="region region-rail" data-region="rail" data-panel aria-label="Tool rail" onKeyDown={panel != null ? closeOnEscape : undefined}>
         {children}
       </nav>
       {panel != null && (
-        <section className="region region-tool-panel" data-region="tool-panel" data-panel aria-label="Tool panel">
+        <section
+          className="region region-tool-panel"
+          data-region="tool-panel"
+          data-panel
+          aria-label="Tool panel"
+          onKeyDown={closeOnEscape}
+        >
           {panel}
         </section>
       )}
