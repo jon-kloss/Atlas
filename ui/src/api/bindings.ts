@@ -691,13 +691,6 @@ export type Grain =
 /**  Some edges used join symbols (read from the store). */
 "symbol";
 
-/**  The smallest and largest height value of a lens, in `unit` (#564). */
-export type HeightRange = {
-	min: number | null,
-	max: number | null,
-	unit: string,
-};
-
 /**
  *  A feature a stop hands the user to (decision 0039). The interface shows
  *  only the hand-offs whose feature exists.
@@ -717,6 +710,13 @@ export type Handoff =
 { feature: "timeline" } | 
 /**  Learning mode (SDD 11.7). */
 { feature: "learningMode" };
+
+/**  The smallest and largest height value of a lens, in `unit` (#564). */
+export type HeightRange = {
+	min: number | null,
+	max: number | null,
+	unit: string,
+};
 
 /**
  *  What is lit on the map (#348): the legend's first line, "Search:
