@@ -6,9 +6,9 @@ mod common;
 
 use atlas_layout::{SyntheticParams, generate};
 use atlas_scene::{
-    Budget, BuildingFlags, Caps, Focus, LabelFace, LabelFrame, LabelKind, LabelParams, Labeler,
-    LodParams, PlacedLabel, SceneData, SceneInput, Selection, Shape, SyntheticLabels, TextMeasure,
-    ZoomLevel, select, synthetic_input, synthetic_unit_count,
+    Budget, BuildingFlags, Caps, Focus, LABEL_PRIORITY, LabelFace, LabelFrame, LabelKind,
+    LabelParams, Labeler, LodParams, PlacedLabel, SceneData, SceneInput, Selection, Shape,
+    SyntheticLabels, TextMeasure, ZoomLevel, select, synthetic_input, synthetic_unit_count,
 };
 use common::{Cam, LEAF_CELLS};
 use glam::dcamera::rh::{proj::directx as proj64, view as view64};
@@ -79,6 +79,12 @@ fn world() -> World {
 /// as a real repository's often are: the ten tallest files of one district,
 /// and three more files of it as hubs (#604).
 fn crowded_world() -> World {
+    crowded_world_marked(true)
+}
+
+/// [`crowded_world`], with the flags set only when `marked`: the same city
+/// with no landmarks or hubs, to count the names they crowd out.
+fn crowded_world_marked(marked: bool) -> World {
     let city = generate(&SyntheticParams {
         buildings: 20_000,
         seed: 7,
@@ -98,11 +104,15 @@ fn crowded_world() -> World {
     let landmarks: Vec<u32> = members[..10].to_vec();
     let hubs: Vec<u32> = members[10..13].to_vec();
     for &f in &landmarks {
-        files[f as usize].flags |= BuildingFlags::LANDMARK;
         files[f as usize].shape = Shape::Tower;
+        if marked {
+            files[f as usize].flags |= BuildingFlags::LANDMARK;
+        }
     }
     for &f in &hubs {
-        files[f as usize].flags |= BuildingFlags::HUB;
+        if marked {
+            files[f as usize].flags |= BuildingFlags::HUB;
+        }
     }
     let scene = SceneData::build(
         &SceneInput::new(&city, &files, synthetic_unit_count(&city)),
@@ -272,18 +282,41 @@ fn assert_no_overlap(labels: &[PlacedLabel], what: &str) {
     }
 }
 
+/// Screen position of `p` under `cam`, y down, as the labeler projects.
+fn project(cam: &Cam, p: [f64; 3]) -> [f32; 2] {
+    let m = matrix(cam);
+    let dot = |i: usize| m[0][i] * p[0] + m[1][i] * p[1] + m[2][i] * p[2] + m[3][i];
+    let w = dot(3);
+    [
+        ((dot(0) / w + 1.0) * 0.5 * cam.viewport.x) as f32,
+        ((1.0 - dot(1) / w) * 0.5 * cam.viewport.y) as f32,
+    ]
+}
+
+/// Distance from `a` to the nearest point of the box `r`, px.
+fn distance(a: [f32; 2], r: [f32; 4]) -> f32 {
+    let dx = (r[0] - a[0]).max(a[0] - r[2]).max(0.0);
+    let dy = (r[1] - a[1]).max(a[1] - r[3]).max(0.0);
+    dx.hypot(dy)
+}
+
 #[test]
 fn crowded_landmarks_are_all_labelled_in_the_whole_view() {
     // #604: ten landmarks a few pixels apart in one district at Systems
     // level; all ten on screen, so all ten are labelled inside the 60,
     // nothing overlapping, at the display scales of a plain and a HiDPI
-    // screen of 2560 by 1440.
+    // screen of 2560 by 1440. No landmark or hub label covers another
+    // one's building. Prints, per view, the farthest a landmark label
+    // ends from its building and the district names and hub marks dropped
+    // (district names against the same city with nothing marked).
     let w = crowded_world();
+    let plain = crowded_world_marked(false);
+    let mut farthest = 0.0f32;
     for (tilt, heading) in [(0.0, 0.0), (0.5, 0.0), (0.9, 0.7)] {
         let mut cam = whole_city(&w);
         cam.tilt = tilt;
         cam.heading = heading;
-        for scale in [1.0, 2.0] {
+        for scale in [1.0f32, 2.0] {
             let what = format!("tilt {tilt}, scale {scale}");
             let labels = place_at(&w, &cam, ZoomLevel::Systems, scale);
             assert!(labels.len() <= 60, "{what}: {} labels", labels.len());
@@ -299,6 +332,100 @@ fn crowded_landmarks_are_all_labelled_in_the_whole_view() {
                 assert!(got.iter().all(|h| hubs.contains(h)), "{what}");
             }
             assert_no_overlap(&labels, &what);
+            // Where each marked building is on screen.
+            let spots: Vec<(u64, [f32; 2])> = w
+                .scene
+                .spots
+                .iter()
+                .map(|s| {
+                    let at = project(&cam, [s.centre[0], s.centre[1], f64::from(s.height)]);
+                    (u64::from(s.file), at)
+                })
+                .collect();
+            let half = 3.0 * scale;
+            let mut far = 0.0f32;
+            for l in labels
+                .iter()
+                .filter(|l| matches!(l.key.kind, LabelKind::Landmark | LabelKind::Hub))
+            {
+                let own = spots.iter().find(|s| s.0 == l.key.id).unwrap().1;
+                if l.key.kind == LabelKind::Landmark {
+                    far = far.max(distance(own, l.rect));
+                }
+                for &(id, at) in &spots {
+                    let r = l.rect;
+                    let covers = id != l.key.id
+                        && at != own
+                        && r[0] < at[0] + half
+                        && at[0] - half < r[2]
+                        && r[1] < at[1] + half
+                        && at[1] - half < r[3];
+                    assert!(
+                        !covers,
+                        "{what}: {} {:?} {:?} covers marked file {id} at {at:?}",
+                        l.text, l.slot, l.rect
+                    );
+                }
+            }
+            farthest = farthest.max(far);
+            let districts = |l: &[PlacedLabel]| {
+                l.iter()
+                    .filter(|l| l.key.kind == LabelKind::District)
+                    .count()
+            };
+            let base = place_at(&plain, &cam, ZoomLevel::Systems, scale);
+            // Placement time of this crowded frame, fresh labeler each time
+            // (the worst case: nothing kept), median of 21; meaningful in a
+            // release build.
+            let mut times: Vec<f64> = (0..21)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    let _ = place_at(&w, &cam, ZoomLevel::Systems, scale);
+                    t.elapsed().as_secs_f64() * 1000.0
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            eprintln!(
+                "{what}: farthest landmark label {far:.0} px from its building; district names {} of {} ({} dropped); hub marks {} of 3; select and place {:.3} ms median",
+                districts(&labels),
+                districts(&base),
+                districts(&base).saturating_sub(districts(&labels)),
+                got.len(),
+                times[10]
+            );
         }
+    }
+    eprintln!("farthest over all views: {farthest:.0} px");
+}
+
+#[test]
+fn the_priority_order_is_landmarks_then_district_names_then_hubs() {
+    // #604, QUESTIONS 62: the working default the orchestrator approved.
+    let at = |k: LabelKind| LABEL_PRIORITY.iter().position(|g| g.contains(&k)).unwrap();
+    assert!(at(LabelKind::Landmark) < at(LabelKind::District));
+    assert!(at(LabelKind::Region) < at(LabelKind::Hub));
+    assert!(at(LabelKind::District) < at(LabelKind::Hub));
+    assert!(at(LabelKind::Hub) < at(LabelKind::Module));
+    for k in LabelKind::ALL {
+        assert_eq!(
+            LABEL_PRIORITY.iter().filter(|g| g.contains(&k)).count(),
+            1,
+            "{k:?}"
+        );
+    }
+}
+
+#[test]
+fn crowded_landmarks_keep_their_labels_when_module_names_fill_the_cap() {
+    // #604 review: the columns are tried before module names, so 60 module
+    // names cannot crowd a landmark out at Modules level.
+    let w = crowded_world();
+    let cam = whole_city(&w);
+    for scale in [1.0f32, 2.0] {
+        let labels = place_at(&w, &cam, ZoomLevel::Modules, scale);
+        assert!(labels.len() <= 60);
+        let want: Vec<u64> = w.landmarks.iter().map(|&f| u64::from(f)).collect();
+        assert_eq!(ids(&labels, LabelKind::Landmark), want, "scale {scale}");
+        assert_no_overlap(&labels, "modules");
     }
 }

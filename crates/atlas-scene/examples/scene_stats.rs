@@ -291,8 +291,8 @@ fn marks(graph: &Graph, out: &OwnedSceneInput, data: &SceneData) {
 /// Ribbons per zoom level that shows highways, Possible edges off and on,
 /// with hub edges kept and left out.
 fn ribbons(graph: &Graph, out: &OwnedSceneInput) {
-    let t = Instant::now();
     let hubs = hubs_of(graph, out);
+    let t = Instant::now();
     let table = table_from_graph(graph, out, &hubs);
     let s = table.stats();
     println!(
