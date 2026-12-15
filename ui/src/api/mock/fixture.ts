@@ -17,7 +17,7 @@ import type {
 import { EMPTY_SNAPSHOT } from "../../state/reduce.ts";
 import { INSPECTOR_NODES, SYMBOL_NODES } from "./overview.ts";
 import type { MockSearchOptions } from "./search.ts";
-import { BRIEFING_NODES, FIRST_OPEN_UNSEEN, MOCK_BRIEFING } from "./briefing.ts";
+import { BRIEFING_NODES, FIRST_OPEN_UNSEEN, MOCK_BRIEFING, MOCK_BRIEFING_EMPTY, MOCK_BRIEFING_NO_LINKS } from "./briefing.ts";
 
 export interface Scenario {
   /** What `getSnapshot` and `subscribe` return first. */
@@ -559,12 +559,45 @@ export const scenarios: Record<string, Scenario> = {
       location: { level: "files" },
       repo: { name: "notes", branch: "main", rootLabel: "~/src/notes", levels: ["systems", "modules", "files", "symbols", "code"], git: "full" },
       index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 6 },
+      links: { phase: "ready", measuresCurrent: true, generation: 1, nodes: [], more: false },
     },
     script: [],
     nodes: BRIEFING_NODES,
     units: 2,
     lensUnits: { names: ["app", "core"], minLines: 4, maxLines: 310 },
     briefing: MOCK_BRIEFING,
+    firstOpen: FIRST_OPEN_UNSEEN,
+  },
+  // The same repository with its connections not found (#578): the rows and
+  // stops that need them say so.
+  "briefing-nolinks": {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 5,
+      location: { level: "files" },
+      repo: { name: "notes", branch: "main", rootLabel: "~/src/notes", levels: ["systems", "modules", "files", "symbols", "code"], git: "full" },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 6 },
+    },
+    script: [],
+    nodes: BRIEFING_NODES,
+    units: 2,
+    lensUnits: { names: ["app", "core"], minLines: 4, maxLines: 310 },
+    briefing: MOCK_BRIEFING_NO_LINKS,
+    firstOpen: FIRST_OPEN_UNSEEN,
+  },
+  // A repository with no files: a briefing with no stops, so no tour (#578).
+  "briefing-empty": {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 5,
+      location: { level: "files" },
+      repo: { name: "blank", branch: "main", rootLabel: "~/src/blank", levels: ["systems", "modules", "files", "symbols", "code"], git: "none" },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 0 },
+    },
+    script: [],
+    nodes: [],
+    units: 0,
+    briefing: MOCK_BRIEFING_EMPTY,
     firstOpen: FIRST_OPEN_UNSEEN,
   },
   // No repository is open: like Rust, everything works but `select`.

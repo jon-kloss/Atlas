@@ -223,7 +223,9 @@ export function Minimap() {
         role="img"
         aria-label={MINIMAP.label}
         aria-describedby="minimap-hint"
-        tabIndex={0}
+        // Arrow keys move the view only when there is a city (SDD 9 asks for
+        // the drag; the keys are an addition). With none, there is no stop (#587).
+        tabIndex={rects ? 0 : -1}
         style={{ width: "100%", height: "100%" }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
