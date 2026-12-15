@@ -78,8 +78,8 @@ test("a folder dragged over the drop target leaves it the only outlined thing", 
 
 test("the map shows a focus ring when it has the focus", async ({ page, open, shot }) => {
   await open("small");
-  await page.keyboard.press("Tab");
   const surface = page.locator(".input-surface");
+  await page.keyboard.press("Tab");
   await expect(surface).toBeFocused();
   const style = await surface.evaluate((el) => {
     const s = getComputedStyle(el);
@@ -101,7 +101,7 @@ test("docked: the Resize inspector ring is drawn inside the handle", async ({ pa
     return { style: s.outlineStyle, offset: s.outlineOffset };
   });
   expect(style).toEqual({ style: "solid", offset: "-2px" });
-  // Wholly inside the webview: not half outside its left edge.
+  // Wholly inside the webview, so the inset ring is whole.
   const box = await handle.boundingBox();
   expect(box && box.x).toBeGreaterThanOrEqual(0);
   await shot("docked-resize-focus");
@@ -119,7 +119,10 @@ test("Open in editor looks different while pressed", async ({ page, open, shot }
   await button.hover();
   const hover = await bg();
   await page.mouse.down();
-  await expect.poll(bg).not.toBe(hover);
-  await shot("open-in-editor-pressed");
-  await page.mouse.up();
+  try {
+    await expect.poll(bg).not.toBe(hover);
+    await shot("open-in-editor-pressed");
+  } finally {
+    await page.mouse.up();
+  }
 });

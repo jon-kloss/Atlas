@@ -143,10 +143,3 @@
 .docked-inspector .status-stack:empty {
   display: none;
 }
-
-/* The docked inspector's webview ends at the column's left edge, so a handle
-   centred on that edge is half outside it and clipped; here it sits wholly
-   inside, and its focus ring is whole (#520). */
-.docked-inspector .inspector-handle {
-  left: 0;
-}
