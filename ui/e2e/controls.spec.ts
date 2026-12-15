@@ -136,3 +136,22 @@ for (const theme of themes) {
     await shot(`controls-find-panel-${theme}`);
   });
 }
+
+for (const theme of themes) {
+  test(`Tools open with nothing selected at 1280x800: the last line is reachable, ${theme}`, async ({ page, open }, info) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await open("links");
+    await setTheme(page, theme);
+    await page.getByRole("navigation", { name: "Tool rail" }).getByRole("button", { name: "Tools" }).click();
+    const panel = page.getByLabel("Tool panel");
+    const last = panel.getByText(/Select a file, symbol or folder on the map/);
+    await expect(last).toBeVisible();
+    const m = await panel.evaluate((el) => ({ over: el.scrollHeight > el.clientHeight, gutter: (el as HTMLElement).offsetWidth - el.clientWidth }));
+    if (m.over) expect(m.gutter, "a scrollbar the person can see").toBeGreaterThanOrEqual(8);
+    await page.screenshot({ path: info.outputPath(`tools-empty-800-${theme}.png`) });
+    await last.scrollIntoViewIfNeeded();
+    const box = (await last.boundingBox())!;
+    const pb = (await panel.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(pb.y + pb.height);
+  });
+}
