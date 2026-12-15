@@ -221,6 +221,63 @@ fn missing_plot_and_orphan_plot_are_counted() {
     assert_eq!(out.graph_ix.len(), out.source.files.len());
 }
 
+/// The graph lenses read the measure stage's metrics through the lens
+/// table (#444): Structure height is reach, Dependencies fan-in over a
+/// two-hue fan-out, Cycles and Unused classes; files with no metric read 0.
+#[test]
+fn graph_lenses_read_the_measures() {
+    let mut f = fixture();
+    let ids: Vec<NodeId> = f.files.iter().map(|x| x.0).collect();
+    let (a, b, c) = (ids[0], ids[2], ids[3]);
+    f.store
+        .write(|w| {
+            w.set_metrics(&[
+                (a, MetricKey::Reach, 7.0),
+                (a, MetricKey::FanIn, 3.0),
+                (a, MetricKey::FanOut, 2.0),
+                (a, MetricKey::CycleSize, 2.0),
+                (b, MetricKey::CycleSize, 2.0),
+                (b, MetricKey::Unused, 2.0),
+                (c, MetricKey::Unused, 1.0),
+            ])
+        })
+        .unwrap();
+    let g = Graph::load(&f.store, Load::Structure).unwrap();
+    let out = scene_input(&g, &f.layout);
+    let at = |id: NodeId| out.source.files.iter().position(|x| x.node == id).unwrap();
+    let st = lens_values(&g, &out, LensId::Structure);
+    assert_eq!(st.height[at(a)], 7.0);
+    assert_eq!(st.height[at(b)], 0.0);
+    let dep = lens_values(&g, &out, LensId::Dependencies);
+    assert_eq!(dep.height[at(a)], 3.0);
+    let LensColour::TwoHue(fan_out) = &dep.colour else {
+        panic!("{:?}", dep.colour)
+    };
+    assert_eq!((fan_out[at(a)], fan_out[at(b)]), (2.0, 0.0));
+    let cyc = lens_values(&g, &out, LensId::Cycles);
+    let LensColour::Classes(member, classes) = &cyc.colour else {
+        panic!("{:?}", cyc.colour)
+    };
+    assert_eq!(classes.len(), 2);
+    assert_eq!((member[at(a)], member[at(b)], member[at(c)]), (1, 1, 0));
+    assert_eq!(cyc.height[at(b)], 2.0);
+    let unused = lens_values(&g, &out, LensId::Unused);
+    let LensColour::Classes(class, _) = &unused.colour else {
+        panic!("{:?}", unused.colour)
+    };
+    assert_eq!((class[at(a)], class[at(b)], class[at(c)]), (0, 2, 1));
+    // Lines that could be removed: the file's lines when it is marked.
+    let lines = |id: NodeId| f.files.iter().find(|x| x.0 == id).unwrap().4 as f32;
+    assert_eq!(unused.height[at(a)], 0.0);
+    assert_eq!(unused.height[at(b)], lines(b));
+    assert_eq!(unused.height[at(c)], lines(c));
+    for l in LensId::ALL {
+        let v = lens_values(&g, &out, l);
+        assert_eq!(v.height.len(), out.source.files.len(), "{l:?}");
+        atlas_scene::legend(l, &out.input(), &v.values(), atlas_scene::ThemeRamps::NIGHT).unwrap();
+    }
+}
+
 #[test]
 fn lens_values_and_names() {
     let f = fixture();

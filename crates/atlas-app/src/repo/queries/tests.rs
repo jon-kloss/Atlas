@@ -357,6 +357,7 @@ fn unknown_nodes_are_not_found() {
             from: NodeId(A1),
             to: NodeId(999),
             max: 0,
+            include_possible: false,
         },
         Query::Sites {
             src: NodeId(999),
@@ -573,6 +574,7 @@ fn paths_between_files_and_symbols() {
                 from: NodeId(from),
                 to: NodeId(to),
                 max: 0,
+                include_possible: false,
             },
         );
         let LinksSummary::Paths {
@@ -606,6 +608,61 @@ fn paths_between_files_and_symbols() {
     );
     assert_eq!(ask_paths(DELTA, T).1, PathDirection::None);
     assert_eq!(ask_paths(ALPHA, A1).3, vec![]);
+}
+
+#[test]
+fn paths_carry_confidence_and_honour_possible() {
+    let s = store();
+    let g = graph(&s);
+    let ask_paths = |from, to, include_possible| {
+        let (meta, rows) = ask(
+            &g,
+            &s,
+            Query::Paths {
+                from: NodeId(from),
+                to: NodeId(to),
+                max: 0,
+                include_possible,
+            },
+        );
+        let LinksSummary::Paths { direction, .. } = meta.summary else {
+            panic!()
+        };
+        let steps: Vec<(u64, Option<C>)> = rows.iter().map(|r| (r.id, r.confidence)).collect();
+        (direction, meta.include_possible, steps)
+    };
+    // Weakest link Likely: t.rs -> one.rs (Likely) -> three.rs (Exact). The
+    // first row carries the path's weakest link, the others their own edge.
+    assert_eq!(
+        ask_paths(T, B1, false),
+        (
+            PathDirection::FromTo,
+            false,
+            vec![
+                (T, Some(C::Likely)),
+                (A1, Some(C::Likely)),
+                (B1, Some(C::Exact))
+            ]
+        )
+    );
+    // three.rs reaches two.rs only through a Possible edge: without the
+    // toggle the answer is the other way round, with it the short path.
+    let (direction, flag, steps) = ask_paths(B1, A2, false);
+    assert_eq!(
+        (direction, flag, steps.len()),
+        (PathDirection::ToFrom, false, 3)
+    );
+    assert_eq!(
+        ask_paths(B1, A2, true),
+        (
+            PathDirection::FromTo,
+            true,
+            vec![(B1, Some(C::Possible)), (A2, Some(C::Possible))]
+        )
+    );
+    // Inside one file: a symbol edge, with its confidence.
+    let (_, _, steps) = ask_paths(BETA, ALPHA, true);
+    assert!(steps.iter().all(|s| s.1.is_some()));
 }
 
 #[test]
@@ -1038,6 +1095,7 @@ fn measure_queries_on_a_synthetic_store() {
                 from: leaf_id,
                 to: hub_id,
                 max: 0,
+                include_possible: false,
             },
         ),
         (
@@ -1117,6 +1175,7 @@ fn two_symbols_of_one_file_are_linked_by_their_own_edge() {
                 from: NodeId(from),
                 to: NodeId(to),
                 max: 0,
+                include_possible: false,
             },
         );
         let LinksSummary::Paths {

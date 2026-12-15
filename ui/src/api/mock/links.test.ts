@@ -54,6 +54,11 @@ test("sites, blast radius, paths, cycles, unused and hubs", async () => {
   const back = await b.getPathsBetween(main.id, lib.id, null);
   assert.deepEqual(back.rows.map((r) => [r.id, r.count]), [[main.id, 0], [lib.id, 1]]);
   assert.deepEqual((await b.getPathsBetween(main.id, lib.id, 0)).rows.length, 2);
+  assert.deepEqual(back.rows.map((r) => r.confidence), ["resolved", "resolved"]);
+  const viaPossible = await b.getPathsBetween(lib.id, bold.id, null, true);
+  assert.equal(viaPossible.meta.summary.query === "paths" && viaPossible.meta.summary.direction, "fromTo");
+  assert.equal(viaPossible.meta.includePossible, true);
+  assert.deepEqual(viaPossible.rows.map((r) => [r.id, r.confidence]), [[lib.id, "possible"], [main.id, "likely"], [bold.id, "possible"]]);
   const cycles = await b.listCycles(false, false);
   assert.deepEqual(cycles.rows.map((r) => r.id).sort(), [main.id, lib.id].sort());
   assert.deepEqual(cycles.meta.summary.query === "cycles" && cycles.meta.summary.sizes, [2]);
@@ -70,12 +75,6 @@ test("no repository, and an unknown node", async () => {
   const b = createMockBackend("small", (run) => run());
   await assert.rejects(b.getConnections("00000000000000ff"), code("notFound"));
   await assert.rejects(b.getBlastRadius("00000000000000ff", 1, false), code("notFound"));
-});
-
-test("the structure note about later connections goes once connections exist (#489)", async () => {
-  const { mockLenses, SMALL_UNITS } = await import("./fixture.ts");
-  assert.match(mockLenses(SMALL_UNITS, false)[0].note ?? "", /arrive later/);
-  assert.equal(mockLenses(SMALL_UNITS, true)[0].note, null);
 });
 
 test("the mock agrees with itself on districts and legend values (#489)", async () => {

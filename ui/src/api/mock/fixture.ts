@@ -13,7 +13,7 @@ import type {
   ZoomLevel,
 } from "../bindings.ts";
 import { EMPTY_SNAPSHOT } from "../../state/reduce.ts";
-import { INSPECTOR_NODES } from "./overview.ts";
+import { INSPECTOR_NODES, SYMBOL_NODES } from "./overview.ts";
 
 export interface Scenario {
   /** What `getSnapshot` and `subscribe` return first. */
@@ -64,19 +64,19 @@ export const MANY_UNITS: MockUnits = {
 };
 
 /**
- * The lens descriptions as Rust words them (crates/atlas-app/src/repo/lenses.rs),
- * with values only when `units` is given.
+ * The lens descriptions as Rust words them (the lens table in
+ * crates/atlas-scene/src/lens/defs.rs), with values only when `units` is
+ * given. The graph lenses' counts are made up.
  */
-export function mockLenses(units: MockUnits | null, linked = false): LensInfo[] {
+export function mockLenses(units: MockUnits | null): LensInfo[] {
   return [
     {
       id: "structure",
       name: "Structure",
       colourMeans: "Colour shows which unit a file belongs to.",
-      heightMeans: "Height shows how many files depend on a file.",
-      note: linked
-        ? null
-        : "Height needs connections between files, which arrive later: every tower is one unit tall for now.",
+      heightMeans: "Height shows how many files depend on a file, directly or through others.",
+      note: null,
+      usesConnections: true,
       scale: units
         ? { kind: "categorical", entries: units.names.map((name) => ({ name })), more: 0 }
         : { kind: "none" },
@@ -87,8 +87,53 @@ export function mockLenses(units: MockUnits | null, linked = false): LensInfo[] 
       colourMeans: "Colour shows lines of code, from the Fewer end of the scale to the More end.",
       heightMeans: "Height shows lines of code.",
       note: null,
+      usesConnections: false,
       scale: units
         ? { kind: "sequential", min: units.minLines, max: units.maxLines, unit: "lines" }
+        : { kind: "none" },
+    },
+    {
+      id: "dependencies",
+      name: "Dependencies",
+      colourMeans: "Colour shows how many files a file needs, from few to many.",
+      heightMeans: "Height shows how many files need a file.",
+      note: null,
+      usesConnections: true,
+      scale: units ? { kind: "twoHue", min: 0, max: 14, unit: "files it needs" } : { kind: "none" },
+    },
+    {
+      id: "cycles",
+      name: "Cycles",
+      colourMeans: "Colour shows whether a file is part of a dependency cycle.",
+      heightMeans: "Height shows how many files are in its cycle.",
+      note: null,
+      usesConnections: true,
+      scale: units
+        ? {
+            kind: "classes",
+            classes: [
+              { name: "Not in a cycle", colour: null, files: 112 },
+              { name: "In a cycle", colour: "#D55E00", files: 8 },
+            ],
+          }
+        : { kind: "none" },
+    },
+    {
+      id: "unused",
+      name: "Unused",
+      colourMeans: "Colour shows how sure Atlas is that nothing uses a file.",
+      heightMeans: "Height shows the lines that could be removed.",
+      note: "Provisional until entry points exist (M3).",
+      usesConnections: true,
+      scale: units
+        ? {
+            kind: "classes",
+            classes: [
+              { name: "In use", colour: null, files: 109 },
+              { name: "Possibly unused", colour: "#EAAE7F", files: 7 },
+              { name: "Unused", colour: "#D55E00", files: 4 },
+            ],
+          }
         : { kind: "none" },
     },
   ];
@@ -250,6 +295,21 @@ export const scenarios: Record<string, Scenario> = {
       links: { phase: "updating", measuresCurrent: false, generation: 3, nodes: [], more: false },
     },
     script: [],
+    nodes: [...SMALL_NODES, SMALL_UNIT, SMALL_MODULE, ...SYMBOL_NODES],
+    lensUnits: SMALL_UNITS,
+  },
+  // Connections found and measured: the graph lenses have current values
+  // (#444).
+  lenses: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      location: { level: "files" },
+      repo: repo("small"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
+      links: { phase: "ready", measuresCurrent: true, generation: 1, nodes: [], more: false },
+    },
+    script: [],
     nodes: SMALL_NODES,
     lensUnits: SMALL_UNITS,
   },
@@ -262,9 +322,10 @@ export const scenarios: Record<string, Scenario> = {
       location: { level: "files" },
       repo: repo("small"),
       index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 27 },
+      links: { phase: "ready", measuresCurrent: true, generation: 1, nodes: [], more: false },
     },
     script: [],
-    nodes: LINKS_NODES,
+    nodes: [...LINKS_NODES, SMALL_UNIT, SMALL_MODULE, ...SYMBOL_NODES],
     manyImports: true,
     lensUnits: SMALL_UNITS,
   },

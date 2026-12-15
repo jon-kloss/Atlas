@@ -21,6 +21,18 @@ pub struct LegendEntry {
     pub name: String,
 }
 
+/// One class of a class scale.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LegendClass {
+    pub name: String,
+    /// `#RRGGBB`, the same in every theme; `None` is the theme's quiet
+    /// colour (the low end of its ramp, `--ramp-low`).
+    pub colour: Option<String>,
+    /// Files in the class, generated and vendored files left out.
+    pub files: u32,
+}
+
 /// How a lens colours the map.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -36,6 +48,14 @@ pub enum LensScale {
     /// A ramp from the smallest to the largest real value, in `unit`.
     #[serde(rename_all = "camelCase")]
     Sequential { min: f64, max: f64, unit: String },
+    /// A ramp through two hues, the low end good and the high end bad
+    /// (SDD 9 "Colour scales"), from the smallest to the largest value.
+    #[serde(rename_all = "camelCase")]
+    TwoHue { min: f64, max: f64, unit: String },
+    /// A few named classes, in scale order (Cycles: member or not; Unused:
+    /// how sure).
+    #[serde(rename_all = "camelCase")]
+    Classes { classes: Vec<LegendClass> },
     /// No values yet: no repository is open, or it is still being indexed.
     None,
 }
@@ -52,6 +72,10 @@ pub struct LensInfo {
     pub height_means: String,
     /// A caveat to show under the legend, when the lens has one.
     pub note: Option<String>,
+    /// The values come from the connections between files: missing while
+    /// they are not found, stale while `Snapshot.links.measuresCurrent` is
+    /// false.
+    pub uses_connections: bool,
     pub scale: LensScale,
 }
 
@@ -68,6 +92,7 @@ mod tests {
             colour_means: "c".into(),
             height_means: "h".into(),
             note: None,
+            uses_connections: false,
             scale: LensScale::Sequential {
                 min: 1.0,
                 max: 900.0,
@@ -78,7 +103,7 @@ mod tests {
         assert_eq!(
             v,
             json!({"id": "size", "name": "Size", "colourMeans": "c", "heightMeans": "h",
-                   "note": null,
+                   "note": null, "usesConnections": false,
                    "scale": {"kind": "sequential", "min": 1.0, "max": 900.0, "unit": "lines"}})
         );
         assert_eq!(serde_json::from_value::<LensInfo>(v).unwrap(), info);
@@ -95,6 +120,41 @@ mod tests {
         assert_eq!(
             serde_json::to_value(LensScale::None).unwrap(),
             json!({"kind": "none"})
+        );
+        assert_eq!(
+            serde_json::to_value(LensScale::TwoHue {
+                min: 0.0,
+                max: 4.0,
+                unit: "files".into()
+            })
+            .unwrap(),
+            json!({"kind": "twoHue", "min": 0.0, "max": 4.0, "unit": "files"})
+        );
+        let classes = LensScale::Classes {
+            classes: vec![
+                LegendClass {
+                    name: "Not in a cycle".into(),
+                    colour: None,
+                    files: 9,
+                },
+                LegendClass {
+                    name: "In a cycle".into(),
+                    colour: Some("#D55E00".into()),
+                    files: 2,
+                },
+            ],
+        };
+        let v = serde_json::to_value(&classes).unwrap();
+        assert_eq!(
+            v,
+            json!({"kind": "classes", "classes": [
+                {"name": "Not in a cycle", "colour": null, "files": 9},
+                {"name": "In a cycle", "colour": "#D55E00", "files": 2}]})
+        );
+        assert_eq!(serde_json::from_value::<LensScale>(v).unwrap(), classes);
+        assert_eq!(
+            serde_json::to_value(LensId::Dependencies).unwrap(),
+            json!("dependencies")
         );
     }
 }

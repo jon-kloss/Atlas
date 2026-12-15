@@ -350,7 +350,7 @@ export function createMockBackend(
       // the legend keeps its values (#489).
       const phase = current().index.phase;
       const ready = current().repo != null && (phase === "ready" || phase === "updating" || phase === "error");
-      return structuredClone(mockLenses(ready ? (scenario.lensUnits ?? SMALL_UNITS) : null, current().links.phase !== "off"));
+      return structuredClone(mockLenses(ready ? (scenario.lensUnits ?? SMALL_UNITS) : null));
     },
     async setMode(mode) {
       await change("mode", mode, { type: "modeChanged", mode });

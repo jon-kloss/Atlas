@@ -70,6 +70,7 @@ export type {
   LensId,
   LensInfo,
   LensScale,
+  LegendClass,
   LegendEntry,
   LensValue,
   LineEnding,

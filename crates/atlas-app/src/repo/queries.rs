@@ -18,7 +18,7 @@ use atlas_api::links::{
     UnusedLevel,
 };
 use atlas_api::{ApiError, ErrorCode, NodeId, NodeRef};
-use atlas_core::{MetricKey, NodeFlags, NodeKind};
+use atlas_core::{Confidence, MetricKey, NodeFlags, NodeKind};
 use atlas_graph::memory::{Ix, SYMBOL_BIT};
 use atlas_graph::query::{EdgeFilter, Scratch, district_of, files_under};
 use atlas_graph::{Graph, Store};
@@ -45,6 +45,7 @@ pub enum Query {
         from: atlas_core::NodeId,
         to: atlas_core::NodeId,
         max: u32,
+        include_possible: bool,
     },
     /// File cycles, or module cycles.
     Cycles {
@@ -276,7 +277,12 @@ pub fn run(g: &Graph, store: Option<&Store>, q: &Query) -> Result<Answer, ApiErr
             depth,
             include_possible,
         } => blast(g, store, node, depth, include_possible),
-        Query::Paths { from, to, max } => paths(g, store, from, to, max),
+        Query::Paths {
+            from,
+            to,
+            max,
+            include_possible,
+        } => paths(g, store, from, to, max, include_possible),
         Query::Cycles {
             modules,
             include_possible,
@@ -623,12 +629,17 @@ fn blast(
 
 /// The shortest dependency paths from `from` to `to`, or from `to` to
 /// `from` when there is none that way. A symbol stands for its file.
+///
+/// Each step row carries the confidence of the edge from the step before
+/// (the strongest edge the filter accepts between the two); the first row of
+/// a path has no such edge and carries the path's weakest link instead.
 fn paths(
     g: &Graph,
     store: Option<&Store>,
     from: atlas_core::NodeId,
     to: atlas_core::NodeId,
     max: u32,
+    include_possible: bool,
 ) -> Result<Answer, ApiError> {
     let max = if max == 0 {
         DEFAULT_MAX_PATHS
@@ -641,9 +652,9 @@ fn paths(
     let (Some(ai), Some(bi)) = (file_grain(g, &a), file_grain(g, &b)) else {
         return Err(not_found("node"));
     };
-    let f = filter(false);
+    let f = filter(include_possible);
     if ai == bi && a.id != b.id {
-        return same_file_path(store, &a, &b);
+        return same_file_path(store, &a, &b, include_possible);
     }
     let mut scratch = Scratch::new();
     let mut direction = PathDirection::FromTo;
@@ -658,17 +669,30 @@ fn paths(
     }
     let mut rows = Vec::new();
     for (i, p) in found.iter().enumerate() {
+        // `found` runs in the direction that was found (it is reversed when
+        // the answer is `toFrom`), so each step is an edge in `g.out`.
+        let links: Vec<Confidence> = p
+            .windows(2)
+            .map(|w| step_confidence(g, &f, w[0], w[1]))
+            .collect();
+        let weakest = links.iter().copied().min();
         for (step, &n) in p.iter().enumerate() {
             let mut r = Names::of_ix(g, n).row();
             r.group = i as u32;
             r.count = step as u32;
+            let c = if step == 0 {
+                weakest
+            } else {
+                Some(links[step - 1])
+            };
+            r.confidence = c.map(Into::into);
             rows.push(r);
         }
     }
     Ok(finish(
         rows,
         Grain::File,
-        false,
+        include_possible,
         LinksSummary::Paths {
             from: a.node_ref(),
             to: b.node_ref(),
@@ -678,26 +702,47 @@ fn paths(
     ))
 }
 
+/// The confidence of the step from `a` to `b`: the strongest edge between
+/// them that `f` accepts (edges of several kinds make one step). The path
+/// search walks `g.out` with the same filter, so an edge always exists; the
+/// `Possible` fallback is unreachable.
+fn step_confidence(g: &Graph, f: &EdgeFilter, a: Ix, b: Ix) -> Confidence {
+    g.out
+        .row(a)
+        .filter(|&i| g.out.target[i] == b && f.accepts(g.out.kind[i], g.out.confidence[i]))
+        .map(|i| g.out.confidence[i])
+        .max()
+        .unwrap_or(Confidence::Possible)
+}
+
 /// Two nodes in one file (a symbol and its file, or two of its symbols):
 /// the file-grain search has nothing to walk, so the answer is a direct
 /// dependency edge between them in the store, either way, or none. Grain
 /// `symbol`.
-fn same_file_path(store: Option<&Store>, a: &Named, b: &Named) -> Result<Answer, ApiError> {
+fn same_file_path(
+    store: Option<&Store>,
+    a: &Named,
+    b: &Named,
+    include_possible: bool,
+) -> Result<Answer, ApiError> {
     let store = need(store)?;
-    let f = filter(false);
-    let linked = |x: &Named, y: &Named| -> Result<bool, ApiError> {
+    let f = filter(include_possible);
+    // The strongest accepted edge from `x` to `y`, if any.
+    let linked = |x: &Named, y: &Named| -> Result<Option<Confidence>, ApiError> {
         Ok(store
             .edges_from(x.id)
             .map_err(db)?
             .iter()
-            .any(|e| e.dst == y.id && f.accepts(e.kind, e.confidence)))
+            .filter(|e| e.dst == y.id && f.accepts(e.kind, e.confidence))
+            .map(|e| e.confidence)
+            .max())
     };
-    let (direction, path) = if linked(a, b)? {
-        (PathDirection::FromTo, vec![a, b])
-    } else if linked(b, a)? {
-        (PathDirection::ToFrom, vec![b, a])
+    let (direction, path, link) = if let Some(c) = linked(a, b)? {
+        (PathDirection::FromTo, vec![a, b], Some(c))
+    } else if let Some(c) = linked(b, a)? {
+        (PathDirection::ToFrom, vec![b, a], Some(c))
     } else {
-        (PathDirection::None, vec![])
+        (PathDirection::None, vec![], None)
     };
     let rows = path
         .iter()
@@ -705,6 +750,8 @@ fn same_file_path(store: Option<&Store>, a: &Named, b: &Named) -> Result<Answer,
         .map(|(step, n)| {
             let mut r = n.row();
             r.count = step as u32;
+            // One link: the second row's edge, and the path's weakest link.
+            r.confidence = link.map(Into::into);
             r.line = if n.kind == NodeKind::Symbol {
                 n.line
             } else {
@@ -716,7 +763,7 @@ fn same_file_path(store: Option<&Store>, a: &Named, b: &Named) -> Result<Answer,
     Ok(finish(
         rows,
         Grain::Symbol,
-        false,
+        include_possible,
         LinksSummary::Paths {
             from: a.node_ref(),
             to: b.node_ref(),

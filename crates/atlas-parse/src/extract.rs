@@ -3,7 +3,6 @@
 //! qualified names, signatures and ordinals.
 
 use std::collections::HashMap;
-use std::ops::ControlFlow;
 use std::time::Instant;
 
 use atlas_core::{Lang, SymbolKind};
@@ -28,6 +27,10 @@ use crate::{FileParse, ParseOutput, ParseProblem, Span, Symbol, ThreadCtx};
 /// they run past it, the symbols are kept, the references are empty and the
 /// file is marked timed out (so it is not cached).
 pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FileParse {
+    #[cfg(test)]
+    {
+        ctx.last_query = None;
+    }
     let queries = ctx.queries;
     let Some(ex) = queries.get(lang).and_then(|s| s.extract.as_ref()) else {
         let (outcome, problem, tree) = ctx.run(lang, bytes, true, |_| {});
@@ -60,16 +63,9 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
     };
 
     let mut raws = Vec::new();
-    let mut timed_out = false;
+    let mut check = crate::QueryDeadline::new(deadline);
     {
-        let mut progress = |_: &tree_sitter::QueryCursorState| {
-            if Instant::now() >= deadline {
-                timed_out = true;
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
-            }
-        };
+        let mut progress = |_: &tree_sitter::QueryCursorState| check.check();
         let mut matches = ctx.cursor.matches_with_options(
             &ex.query,
             tree.root_node(),
@@ -86,7 +82,11 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
             }
         }
     }
-    if timed_out {
+    #[cfg(test)]
+    {
+        ctx.last_query = Some(check);
+    }
+    if check.timed_out {
         // Halted early: the list is incomplete, so report none.
         outcome.timed_out = true;
         return FileParse {
