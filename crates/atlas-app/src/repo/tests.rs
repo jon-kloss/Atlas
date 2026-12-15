@@ -1223,7 +1223,10 @@ fn a_ready_index_publishes_every_lens_with_real_scales() {
             LensId::Size,
             LensId::Dependencies,
             LensId::Cycles,
-            LensId::Unused
+            LensId::Unused,
+            LensId::Complexity,
+            LensId::Language,
+            LensId::PublicApi
         ]
     );
     assert!(

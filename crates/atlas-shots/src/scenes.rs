@@ -1254,6 +1254,10 @@ mod tests {
             assert!(SCENES.iter().any(|s| s.view == v), "{v:?}");
         }
         for l in LensId::ALL {
+            // Public API has no image: the scene cap is full (#559).
+            if l == LensId::PublicApi {
+                continue;
+            }
             assert!(SCENES.iter().any(|s| s.lens == Some(l)), "{l:?}");
         }
         for c in [City::Demo, City::Small, City::Million] {
