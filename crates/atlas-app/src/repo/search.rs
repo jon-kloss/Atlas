@@ -607,6 +607,7 @@ impl SearchService {
                 .map(|(_, t)| t)
                 .collect(),
                 lines,
+                matching_lines: h.matching_lines,
             };
             let cost = text_cost(&hit.name)
                 + text_cost(&hit.path)
