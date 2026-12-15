@@ -66,7 +66,11 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
   const [chosen, setTab] = useState("overview");
   const tab = held ? "code" : chosen;
   const prefix = useId();
-  const showAll = () => setTab(CONNECTIONS_TAB);
+  // The button is gone once the tab opens: focus moves to the tab (#566).
+  const showAll = () => {
+    refocus.current = true;
+    setTab(CONNECTIONS_TAB);
+  };
   // At the Code zoom level the panel opens on the code at the symbol in view
   // (SDD 4.2 level 5), until the selection moves to something else.
   const location = useLocation();
