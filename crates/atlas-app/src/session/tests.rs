@@ -936,6 +936,7 @@ fn a_selection_asks_for_a_focus_and_the_toggle_goes_with_it() {
         root_label: "~/r".into(),
         levels: atlas_api::RepoInfo::all_levels(),
         git: atlas_api::GitState::None,
+        detached_at: None,
     })));
     let (_, log) = subscribe(&hub, "main");
     call(&mut s, &h, SessionCommand::Select(id(8))).unwrap();
