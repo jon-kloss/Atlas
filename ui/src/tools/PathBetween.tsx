@@ -22,10 +22,13 @@ type Answer =
   | { status: "ok"; frame: LinksFrame; from: NodeRef; to: NodeRef }
   | { status: "error"; message: string };
 
-const canPick = (n: NodeRef | null | undefined): n is NodeRef => !!n && (n.kind === "file" || n.kind === "symbol");
+const canPick = (n: NodeRef | null | undefined): n is NodeRef =>
+  !!n && (n.kind === "file" || n.kind === "symbol");
 
 function fly(node: string) {
-  void api.flyTo({ node }).catch((e: unknown) => console.warn("atlas: could not fly to the file", e));
+  void api
+    .flyTo({ node })
+    .catch((e: unknown) => console.warn("atlas: could not fly to the file", e));
 }
 
 export function PathBetween() {
@@ -41,7 +44,11 @@ export function PathBetween() {
   const release = () => {
     if (!lit.current) return;
     lit.current = false;
-    void api.clearHighlight().catch((e: unknown) => console.warn("atlas: could not clear the highlight", e));
+    void api
+      .clearHighlight()
+      .catch((e: unknown) =>
+        console.warn("atlas: could not clear the highlight", e),
+      );
   };
   useEffect(
     () => () => {
@@ -56,7 +63,14 @@ export function PathBetween() {
   useEffect(() => {
     const n = ++asked.current;
     setChosen(0);
-    if (!from || !to || from.id === to.id) {
+    // Before the connections are found "no path" would be a false answer.
+    if (
+      !from ||
+      !to ||
+      from.id === to.id ||
+      links.phase === "off" ||
+      links.phase === "resolving"
+    ) {
       setAnswer({ status: "idle" });
       release();
       return;
@@ -70,29 +84,48 @@ export function PathBetween() {
         if (n !== asked.current) return;
         setAnswer({
           status: "error",
-          message: e instanceof ApiFailure && e.error.code === "noRepository" ? text.noRepository : text.failed,
+          message:
+            e instanceof ApiFailure && e.error.code === "noRepository"
+              ? text.noRepository
+              : text.failed,
         });
       },
     );
-  }, [fromId, toId, links.generation]);
+  }, [
+    fromId,
+    toId,
+    links.generation,
+    links.phase === "off" || links.phase === "resolving",
+  ]);
 
   const found = answer.status === "ok" ? chains(answer.frame.rows) : [];
   const chain = found[Math.min(chosen, found.length - 1)];
 
-  // Light the chosen path and fly to its start; nothing lit when there is none.
+  // Light the chosen path and fly to its start, once per path chosen: a
+  // refresh that finds the same path neither flies back nor flickers.
+  const lightKey =
+    answer.status === "ok" && chain && chain.steps.length > 0
+      ? `${answer.from.id}|${answer.to.id}|${chain.steps.map((s) => s.id).join(",")}`
+      : "";
+  const chosenNo = Math.min(chosen, Math.max(0, found.length - 1)) + 1;
   useEffect(() => {
-    if (answer.status !== "ok" || !chain || chain.steps.length === 0) {
-      release();
+    if (!lightKey || answer.status !== "ok" || !chain) {
+      if (answer.status !== "loading") release();
       return;
     }
     const light = pathLight(chain);
-    const label = text.label(answer.from.name, answer.to.name, Math.min(chosen, found.length - 1) + 1);
     lit.current = true;
-    void api.setHighlight(label, light.nodes, light.tiers).catch((e: unknown) => {
-      console.warn("atlas: could not light the path", e);
-    });
+    void api
+      .setHighlight(
+        text.label(answer.from.name, answer.to.name, chosenNo),
+        light.nodes,
+        light.tiers,
+      )
+      .catch((e: unknown) => {
+        console.warn("atlas: could not light the path", e);
+      });
     fly(light.nodes[0]!);
-  }, [answer, chosen]);
+  }, [lightKey, answer.status === "loading"]);
 
   const swap = () => {
     setFrom(to);
@@ -107,10 +140,25 @@ export function PathBetween() {
       <p className="quiet">{text.hint}</p>
       <p className="quiet tool-note">{text.howTo}</p>
       <div role="group" aria-label={text.slots} className="path-slots">
-        <PathSlot label={text.from} node={from} selection={selection} onSet={setFrom} />
-        <PathSlot label={text.to} node={to} selection={selection} onSet={setTo} />
+        <PathSlot
+          label={text.from}
+          node={from}
+          selection={selection}
+          onSet={setFrom}
+        />
+        <PathSlot
+          label={text.to}
+          node={to}
+          selection={selection}
+          onSet={setTo}
+        />
         <div className="path-slot-actions">
-          <button type="button" className="row-button" onClick={swap} disabled={!from && !to}>
+          <button
+            type="button"
+            className="row-button"
+            onClick={swap}
+            disabled={!from && !to}
+          >
             {text.swap}
           </button>
         </div>
@@ -154,25 +202,33 @@ export function PathSlot({
   return (
     <div className="path-slot" role="group" aria-label={label}>
       <span className="path-slot-label">{label}</span>
-      <span className={`path-slot-node${node ? "" : " quiet"}`} data-testid={`path-slot-${label.toLowerCase()}`}>
-        {node ? (node.path || node.name) : text.empty}
+      <span
+        className={`path-slot-node${node ? "" : " quiet"}`}
+        data-testid={`path-slot-${label.toLowerCase()}`}
+      >
+        {node ? node.path || node.name : text.empty}
       </span>
       <span className="path-slot-buttons">
-      <button
-        type="button"
-        className="row-button"
-        disabled={!usable}
-        title={usable ? undefined : text.selectionKind}
-        aria-label={text.useSelectionFor(label)}
-        onClick={() => usable && onSet(selection)}
-      >
-        {text.useSelection}
-      </button>
-      {node && (
-        <button type="button" className="row-button" aria-label={text.clearSlot(label)} onClick={() => onSet(null)}>
-          {text.clear}
+        <button
+          type="button"
+          className="row-button"
+          disabled={!usable}
+          title={usable ? undefined : text.selectionKind}
+          aria-label={text.useSelectionFor(label)}
+          onClick={() => usable && onSet(selection)}
+        >
+          {text.useSelection}
         </button>
-      )}
+        {node && (
+          <button
+            type="button"
+            className="row-button"
+            aria-label={text.clearSlot(label)}
+            onClick={() => onSet(null)}
+          >
+            {text.clear}
+          </button>
+        )}
       </span>
     </div>
   );
@@ -226,12 +282,16 @@ function PathAnswer({
   return (
     <div data-testid="path-answer">
       <p aria-live="polite" aria-atomic="true" data-testid="path-summary">
-        {summary.direction === "fromTo" ? text.fromTo(a, b) : text.toFrom(a, b)} {text.count(found.length)}.
+        {summary.direction === "fromTo" ? text.fromTo(a, b) : text.toFrom(a, b)}{" "}
+        {text.count(found.length)}.
       </p>
       <h4 className="tool-subtitle">{text.paths}</h4>
       <div role="radiogroup" aria-label={text.paths} className="path-list">
         {found.map((c, i) => (
-          <label key={i} className={`path-option${i === chosen ? " is-active" : ""}`}>
+          <label
+            key={i}
+            className={`path-option${i === chosen ? " is-active" : ""}`}
+          >
             <input
               type="radio"
               name="path-choice"
@@ -239,11 +299,15 @@ function PathAnswer({
               aria-label={text.pathName(i + 1, c.steps.length)}
               onChange={() => onChoose(i)}
             />
-            <span aria-hidden="true">{c.steps.map((s) => s.name).join(" → ")}</span>
+            <span aria-hidden="true">
+              {c.steps.map((s) => s.name).join(" → ")}
+            </span>
           </label>
         ))}
       </div>
-      {found.length >= MAX_PATHS && <p className="quiet tool-note">{text.cap(MAX_PATHS)}</p>}
+      {found.length >= MAX_PATHS && (
+        <p className="quiet tool-note">{text.cap(MAX_PATHS)}</p>
+      )}
       <p className="quiet tool-note">{text.onMap}</p>
       <ol className="file-list" aria-label={text.steps(chosen + 1)}>
         {chain.steps.map((s, i) => (

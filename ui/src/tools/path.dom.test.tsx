@@ -40,6 +40,9 @@ beforeEach(async () => {
   await connect(api, atlasStore);
   await waitFor(() => expect(atlasStore.getState().mirror?.repo).toBeTruthy());
   await select(null);
+  // The small scenario's connections are not "ready" in its snapshot; the mock answers anyway.
+  const m = atlasStore.getState().mirror!;
+  atlasStore.setState({ mirror: { ...m, links: { ...m.links, phase: "ready" } } } as never);
 });
 afterEach(async () => {
   cleanup();
@@ -154,4 +157,16 @@ test("a failed query is said, not hidden", async () => {
   await waitFor(() => expect(within(panel).getByRole("alert").textContent).toBe("The paths could not be found."));
   vi.restoreAllMocks();
   void ApiFailure;
+});
+
+test("before the connections are found nothing is asked and nothing is called missing", async () => {
+  const ask = vi.spyOn(api, "getPathsBetween");
+  const m = atlasStore.getState().mirror!;
+  atlasStore.setState({ mirror: { ...m, links: { ...m.links, phase: "resolving" } } } as never);
+  const panel = openPath();
+  await pick(panel, "From", lib.id);
+  await pick(panel, "To", main.id);
+  expect(within(panel).getByTestId("path-links").textContent).toMatch(/not found yet/);
+  expect(ask).not.toHaveBeenCalled();
+  expect(screen.queryByTestId("path-summary")).toBeNull();
 });
