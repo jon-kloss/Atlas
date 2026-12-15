@@ -29,6 +29,7 @@ import type {
   RepoInfo,
   Snapshot,
   Theme,
+  TimeWindow,
 } from "../api/client.ts";
 import type { ShellConfig } from "../shell.ts";
 import { EMPTY_SNAPSHOT } from "./reduce.ts";
@@ -52,6 +53,7 @@ const pick = {
   location: field("location"),
   camera: field("camera"),
   lens: field("lens"),
+  timeWindow: field("timeWindow"),
   mode: field("mode"),
   theme: field("theme"),
   index: field("index"),
@@ -88,6 +90,8 @@ export const useLocation = (store: AtlasStore = atlasStore): Location =>
 export const useCamera = (store: AtlasStore = atlasStore): CameraSummary =>
   useStore(store, pick.camera);
 export const useLens = (store: AtlasStore = atlasStore): LensId => useStore(store, pick.lens);
+/** The time window of the windowed Git lenses (#558). */
+export const useTimeWindow = (store: AtlasStore = atlasStore): TimeWindow => useStore(store, pick.timeWindow);
 export const useMode = (store: AtlasStore = atlasStore): MapMode => useStore(store, pick.mode);
 export const useTheme = (store: AtlasStore = atlasStore): Theme => useStore(store, pick.theme);
 /**

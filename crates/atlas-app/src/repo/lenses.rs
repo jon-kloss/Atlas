@@ -3,22 +3,29 @@
 //! the open repository. Built on the repository thread; the interface reads
 //! them with `list_lenses`.
 
-use atlas_api::{LegendClass, LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
+use atlas_api::{LegendClass, LegendEntry, LensHistory, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
 use atlas_core::NodeId;
 use atlas_graph::Graph;
 use atlas_scene::CustomValues;
-use atlas_scene::from_graph::{OwnedSceneInput, lens_values_with};
+use atlas_scene::from_graph::{LensExtras, OwnedSceneInput, lens_values_with};
+use atlas_scene::lens::git::MAX_OWNERS;
 use atlas_scene::{ClassColour, LegendScale};
+
+use super::windows::GitData;
 
 use super::{scene_lens, theme_ramps};
 
 /// Every interface lens, in the lens table's order.
-pub const LENSES: [atlas_api::LensId; 6] = [
+pub const LENSES: [atlas_api::LensId; 10] = [
     atlas_api::LensId::Structure,
     atlas_api::LensId::Size,
     atlas_api::LensId::Dependencies,
     atlas_api::LensId::Cycles,
     atlas_api::LensId::Unused,
+    atlas_api::LensId::Churn,
+    atlas_api::LensId::Age,
+    atlas_api::LensId::Owners,
+    atlas_api::LensId::KnowledgeRisk,
     atlas_api::LensId::Custom,
 ];
 
@@ -32,6 +39,16 @@ pub fn default_lenses() -> Vec<LensInfo> {
         .collect()
 }
 
+/// How the interface describes a lens's use of the Git history (#558).
+fn history(id: atlas_api::LensId) -> LensHistory {
+    match scene_lens(id).history() {
+        atlas_scene::lens::LensHistory::None => LensHistory::None,
+        atlas_scene::lens::LensHistory::Commits => LensHistory::Commits,
+        atlas_scene::lens::LensHistory::Window => LensHistory::Window,
+        atlas_scene::lens::LensHistory::Blame => LensHistory::Blame,
+    }
+}
+
 fn info(id: atlas_api::LensId, scale: LensScale) -> LensInfo {
     let def = scene_lens(id).def();
     LensInfo {
@@ -41,6 +58,7 @@ fn info(id: atlas_api::LensId, scale: LensScale) -> LensInfo {
         height_means: def.height_means.to_owned(),
         note: def.note.map(str::to_owned).or_else(|| custom_note(id)),
         uses_connections: def.uses_connections,
+        history: history(id),
         scale,
     }
 }
@@ -134,11 +152,33 @@ pub fn lens_infos(
     custom: Option<&CustomValues>,
     custom_note: Option<&str>,
 ) -> Vec<LensInfo> {
+    lens_infos_with(graph, input, names, custom, custom_note, None)
+}
+
+/// [`lens_infos`] with the Git values of the open repository (#558): the
+/// Owners classes carry the names of the authors with a colour.
+#[must_use]
+pub fn lens_infos_with(
+    graph: &Graph,
+    input: &OwnedSceneInput,
+    names: &[(NodeId, String)],
+    custom: Option<&CustomValues>,
+    custom_note: Option<&str>,
+    git: Option<&GitData>,
+) -> Vec<LensInfo> {
     let ramps = theme_ramps(atlas_api::Theme::Night);
     LENSES
         .into_iter()
         .map(|id| {
-            let values = lens_values_with(graph, input, scene_lens(id), custom);
+            let values = lens_values_with(
+                graph,
+                input,
+                scene_lens(id),
+                LensExtras {
+                    git: git.map(|g| &g.values),
+                    custom,
+                },
+            );
             let Ok(legend) =
                 atlas_scene::legend(scene_lens(id), &input.input(), &values.values(), ramps)
             else {
@@ -159,19 +199,30 @@ pub fn lens_infos(
                     max: f64::from(max),
                     unit: unit.to_owned(),
                 },
-                LegendScale::Classes(classes) => LensScale::Classes {
-                    classes: classes
-                        .into_iter()
-                        .map(|c| LegendClass {
-                            name: c.name.to_owned(),
-                            colour: match c.colour {
-                                ClassColour::Quiet => None,
-                                ClassColour::Fixed(rgb) => Some(hex(rgb)),
-                            },
-                            files: c.files,
-                        })
-                        .collect(),
-                },
+                LegendScale::Classes(classes) => {
+                    let owners = git.map_or(&[][..], |g| g.owners.as_slice());
+                    let is_owners = id == atlas_api::LensId::Owners;
+                    LensScale::Classes {
+                        classes: classes
+                            .into_iter()
+                            .enumerate()
+                            // Owners: author colours nobody has are left out.
+                            .filter(|(i, _)| !is_owners || *i >= MAX_OWNERS || *i < owners.len())
+                            .map(|(i, c)| LegendClass {
+                                name: if is_owners && i < owners.len() {
+                                    owners[i].name.clone()
+                                } else {
+                                    c.name.to_owned()
+                                },
+                                colour: match c.colour {
+                                    ClassColour::Quiet => None,
+                                    ClassColour::Fixed(rgb) => Some(hex(rgb)),
+                                },
+                                files: c.files,
+                            })
+                            .collect(),
+                    }
+                }
             };
             let mut info = info(id, scale);
             if let (atlas_api::LensId::Custom, Some(_), Some(n)) = (id, custom, custom_note) {

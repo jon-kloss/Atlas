@@ -215,6 +215,7 @@ impl MainThreadState {
             return changed;
         };
         open.set_lens(self.session.state().snapshot().lens);
+        open.set_time_window(self.session.state().snapshot().time_window);
         open.set_theme(self.session.state().snapshot().theme);
         let now = self.now_ms();
         changed |= open.drain(|u| self.repo_update(u, now));
@@ -353,6 +354,9 @@ impl MainThreadState {
             }
             RepoUpdate::History(history) => {
                 self.session.history_changed(&history);
+            }
+            RepoUpdate::GitValues => {
+                self.session.git_values_changed();
             }
             RepoUpdate::Highlight(shown) => {
                 if let Some(map) = self.map.as_mut() {

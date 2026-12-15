@@ -32,6 +32,8 @@ export const commands = {
 	clearSelection: (options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("clear_selection", undefined, options)),
 	/** Sets the lens. */
 	setLens: (lens: LensId, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_lens", { lens }, options)),
+	/** Sets the time window of the windowed Git lenses (#558). */
+	setTimeWindow: (window: TimeWindow, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_time_window", { window }, options)),
 	/**
 	 * Loads a CSV or JSON lens file as the values of the Custom lens and shows
 	 * that lens (#561). The answer says how many rows it held; paths the
@@ -307,7 +309,9 @@ export type ApiEvent =
 /**  Boxed: five node references would make every event that large. */
 { type: "locationChanged"; location: Location } | 
 /**  At most 30 a second, and none while the camera is still. */
-{ type: "cameraChanged"; camera: CameraSummary } | { type: "lensChanged"; lens: LensId } | { type: "modeChanged"; mode: MapMode } | { type: "themeChanged"; theme: Theme } | { type: "lowPowerChanged"; lowPower: boolean } | { type: "insetsChanged"; insets: MapInsets } | 
+{ type: "cameraChanged"; camera: CameraSummary } | { type: "lensChanged"; lens: LensId } | 
+/**  The time window of the Git lenses changed (#558). */
+{ type: "timeWindowChanged"; timeWindow: TimeWindow } | { type: "modeChanged"; mode: MapMode } | { type: "themeChanged"; theme: Theme } | { type: "lowPowerChanged"; lowPower: boolean } | { type: "insetsChanged"; insets: MapInsets } | 
 /**  The docked columns' wanted widths changed (#128). */
 { type: "dockedSizesChanged"; docked: DockedSizes } | 
 /**  A change on disk reached the map and touched these nodes (#141). */
@@ -1026,10 +1030,38 @@ export type LegendEntry = {
 };
 
 /**
+ *  How a lens uses the Git history (#558): what the legend says while
+ *  there is none, and whether the time window applies.
+ */
+export type LensHistory = 
+/**  The lens does not read the history. */
+"none" | 
+/**  Commit times or counts over all time (Age). */
+"commits" | 
+/**
+ *  Commits inside the time window (Churn): the legend shows the
+ *  window control.
+ */
+"window" | 
+/**
+ *  Blamed lines over all time (Owners, Knowledge risk): values arrive
+ *  once blame is read, and the time window does not apply.
+ */
+"blame";
+
+/**
  *  A lens: what the map's colour and height show (SDD 9). The lens table
  *  is `atlas_scene::lens::defs`; a new lens adds its variant here too.
  */
 export type LensId = "structure" | "size" | "dependencies" | "cycles" | "unused" | 
+/**  Commits and lines changed in the time window (#558). */
+"churn" | 
+/**  Time since the last change and since creation (#558). */
+"age" | 
+/**  Who has the most lines by blame, and how many authors (#558). */
+"owners" | 
+/**  Share of lines by one person, and lines at risk (#558). */
+"knowledgeRisk" | 
 /**  Values from a file the user loads (#561). */
 "custom";
 
@@ -1049,6 +1081,8 @@ export type LensInfo = {
 	 *  false.
 	 */
 	usesConnections: boolean,
+	/**  How the values come from the Git history (#558). */
+	history: LensHistory,
 	scale: LensScale,
 };
 
@@ -1567,6 +1601,8 @@ export type Snapshot = {
 	location: Location,
 	camera: CameraSummary,
 	lens: LensId,
+	/**  The time window of the windowed Git lenses (#558). */
+	timeWindow: TimeWindow,
 	mode: MapMode,
 	theme: Theme,
 	/**  Low-power mode is on (#116): lower frame-rate cap, fewer effects. */
@@ -1756,6 +1792,12 @@ export type TextHit = {
 
 /**  The colour theme of the map and panels. */
 export type Theme = "night" | "blueprint";
+
+/**
+ *  The time window of the windowed Git lenses (SDD 9 "Time window", #558):
+ *  Churn counts the commits inside it. The legend switches it.
+ */
+export type TimeWindow = "days30" | "days90" | "days365" | "all";
 
 /**  The answer to `search_topic`. */
 export type TopicAnswer = {

@@ -414,6 +414,15 @@ impl Session {
         self.publish(event)
     }
 
+    /// New Git lens values are in the lens list (#558): the history
+    /// generation moves, so the legend fetches them.
+    pub fn git_values_changed(&mut self) -> bool {
+        let mut history = self.state.snapshot().history.clone();
+        history.generation = history.generation.wrapping_add(1);
+        let event = self.state.set_history(history);
+        self.publish(event)
+    }
+
     /// The connections' state changed (#422): `linksChanged`. With `files`
     /// (at most 100 nodes and whether there were more) the generation moves,
     /// so panels that show connections refresh.
@@ -687,6 +696,7 @@ impl Session {
                 return Ok(true);
             }
             SessionCommand::SetLens(lens) => self.state.set_lens(lens),
+            SessionCommand::SetTimeWindow(w) => self.state.set_time_window(w),
             SessionCommand::SetMode(mode) => self.state.set_mode(mode),
             SessionCommand::SetTheme(theme) => self.state.set_theme(theme),
             SessionCommand::SetMapInsets(insets) => {

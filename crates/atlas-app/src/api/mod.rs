@@ -54,6 +54,7 @@ pub const API_COMMANDS: &[&str] = &[
     "select",
     "clear_selection",
     "set_lens",
+    "set_time_window",
     "load_custom_lens",
     "list_lenses",
     "set_mode",
@@ -107,6 +108,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             select::<R>,
             clear_selection::<R>,
             set_lens::<R>,
+            set_time_window::<R>,
             load_custom_lens::<R>,
             lenses::list_lenses::<R>,
             set_mode::<R>,
@@ -234,6 +236,9 @@ impl Backend for AppBackend {
     }
     fn set_lens(&self, lens: LensId) -> Result<(), ApiError> {
         self.session.call(SessionCommand::SetLens(lens))
+    }
+    fn set_time_window(&self, window: atlas_api::TimeWindow) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::SetTimeWindow(window))
     }
     fn load_custom_lens(&self, path: String) -> Result<atlas_api::CustomLensLoaded, ApiError> {
         if self.hub.snapshot()?.repo.is_none() {
@@ -454,6 +459,15 @@ pub async fn preview_node<R: Runtime>(
 #[tauri::command]
 pub async fn set_lens<R: Runtime>(app: AppHandle<R>, lens: LensId) -> Result<(), ApiError> {
     on_backend(&app, move |b| b.set_lens(lens)).await
+}
+
+/// Sets the time window of the windowed Git lenses (#558).
+#[tauri::command]
+pub async fn set_time_window<R: Runtime>(
+    app: AppHandle<R>,
+    window: atlas_api::TimeWindow,
+) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.set_time_window(window)).await
 }
 
 /// Loads a CSV or JSON lens file as the values of the Custom lens and shows

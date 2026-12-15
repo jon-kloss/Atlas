@@ -423,6 +423,9 @@ export function createMockBackend(
     async setLens(lens) {
       await change("lens", lens, { type: "lensChanged", lens });
     },
+    async setTimeWindow(window) {
+      await change("timeWindow", window, { type: "timeWindowChanged", timeWindow: window });
+    },
     async loadCustomLens(path) {
       if (current().repo == null) {
         throw new ApiFailure({ code: "noRepository", message: "no repository is open" });

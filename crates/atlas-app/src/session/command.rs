@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::time::Duration;
 
-use atlas_api::{ApiError, ErrorCode, LensId, MapInsets, MapMode, NodeId, Theme};
+use atlas_api::{ApiError, ErrorCode, LensId, MapInsets, MapMode, NodeId, Theme, TimeWindow};
 
 /// What the interface asks of the main thread.
 #[derive(Clone, Debug, PartialEq)]
@@ -17,6 +17,7 @@ pub enum SessionCommand {
     Select(NodeId),
     ClearSelection,
     SetLens(LensId),
+    SetTimeWindow(TimeWindow),
     /// The values of the Custom lens, read from a file (#561); shows the lens.
     LoadCustomLens(std::sync::Arc<atlas_scene::CustomValues>),
     SetMode(MapMode),

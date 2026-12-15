@@ -576,3 +576,169 @@ fn history_follows_the_city_and_is_read_in_the_background() {
     assert!(last.complete);
     assert!(!last.data_changed, "nothing new to show: {last:?}");
 }
+
+/// Runs git in `dir` as the invented author `who` (example.invalid), with
+/// the commit dated `time` (seconds since the epoch). `false` when there is
+/// no git binary.
+fn git_as(dir: &Path, who: &str, time: i64, args: &[&str]) -> bool {
+    let date = format!("@{time} +0000");
+    let mail = format!("{}@example.invalid", who.replace(' ', ""));
+    let out = std::process::Command::new("git")
+        .current_dir(dir)
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=main",
+        ])
+        .args(args)
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", who)
+        .env("GIT_AUTHOR_EMAIL", &mail)
+        .env("GIT_COMMITTER_NAME", who)
+        .env("GIT_COMMITTER_EMAIL", &mail)
+        .env("GIT_AUTHOR_DATE", &date)
+        .env("GIT_COMMITTER_DATE", &date)
+        .output();
+    match out {
+        Ok(o) => {
+            assert!(o.status.success(), "git {args:?}: {o:?}");
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// #558: the Git lenses on a generated repository with invented authors.
+/// Owners names the authors with the most lines, Knowledge risk and Age
+/// have values, and switching the time window changes what Churn counts.
+#[test]
+fn git_lenses_follow_the_history_and_the_time_window() {
+    use atlas_api::{HistoryPhase as P, LensInfo, LensScale, TimeWindow};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("hist");
+    let cache = tmp.path().join("cache");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let now = atlas_app::repo::windows::now();
+    let day = 86_400;
+    if !git_as(&root, "Author A", now - 200 * day, &["init", "-q"]) {
+        eprintln!("skipped: no git binary");
+        return;
+    }
+    for i in 0..4 {
+        std::fs::write(
+            root.join(format!("src/f{i}.rs")),
+            format!("fn f{i}() {{}}\n"),
+        )
+        .unwrap();
+    }
+    git_as(&root, "Author A", now - 200 * day, &["add", "-A"]);
+    git_as(
+        &root,
+        "Author A",
+        now - 200 * day,
+        &["commit", "-q", "-m", "one"],
+    );
+    for i in 0..2 {
+        std::fs::write(
+            root.join(format!("src/f{i}.rs")),
+            format!("fn f{i}() {{}}\nfn g{i}() {{}}\nfn h{i}() {{}}\n"),
+        )
+        .unwrap();
+    }
+    git_as(&root, "Author B", now - 10 * day, &["add", "-A"]);
+    git_as(
+        &root,
+        "Author B",
+        now - 10 * day,
+        &["commit", "-q", "-m", "two"],
+    );
+
+    let options = RepoOptions {
+        cache_root: cache.clone(),
+        pipeline: Arc::new(ColdIndex { threads: 2 }),
+        lens: LensId::Churn,
+        theme: atlas_api::Theme::Night,
+        live: Arc::new(atlas_app::repo::live::Watching {
+            threads: 2,
+            links: false,
+            history: true,
+        }),
+    };
+    let mut repo = OpenRepo::open(validate_root(&root).unwrap(), options, Arc::new(|| {})).unwrap();
+    let mut lenses: Vec<Vec<LensInfo>> = Vec::new();
+    let mut done = false;
+    let mut told = 0;
+    let mut wait = |repo: &mut OpenRepo, what: &str, ok: &dyn Fn(&[LensInfo]) -> bool| {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            repo.drain(|u| match u {
+                RepoUpdate::Index(s) => assert_ne!(s.phase, IndexPhase::Error, "{:?}", s.error),
+                RepoUpdate::History(h) => done |= h.phase == P::Ready,
+                // The page fetches the lens list again when told: the
+                // newest legends must be followed by it.
+                RepoUpdate::GitValues => told = lenses.len(),
+                RepoUpdate::Lenses(l) => lenses.push(l),
+                _ => {}
+            });
+            if done && told == lenses.len() && lenses.last().is_some_and(|l| ok(l)) {
+                return lenses.last().unwrap().clone();
+            }
+            assert!(Instant::now() < end, "{what}: {:?}", lenses.last());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let scale = |l: &[LensInfo], id: LensId| l.iter().find(|i| i.id == id).unwrap().scale.clone();
+    let churn_max = |l: &[LensInfo]| match scale(l, LensId::Churn) {
+        LensScale::Sequential { max, .. } => max,
+        s => panic!("{s:?}"),
+    };
+    let owners = |l: &[LensInfo]| match scale(l, LensId::Owners) {
+        LensScale::Classes { classes } => classes
+            .iter()
+            .map(|c| (c.name.clone(), c.files))
+            .collect::<Vec<_>>(),
+        s => panic!("{s:?}"),
+    };
+
+    // Blame read: B owns the two files it rewrote, A the other two; B
+    // ranks first on lines.
+    let l = wait(&mut repo, "owners", &|l| {
+        owners(l).first().is_some_and(|o| o.0 == "Author B")
+    });
+    assert_eq!(
+        owners(&l),
+        [
+            ("Author B".to_owned(), 2),
+            ("Author A".to_owned(), 2),
+            ("Others".to_owned(), 0),
+            ("Not blamed".to_owned(), 0)
+        ]
+    );
+    // 90 days: only B's commit.
+    assert_eq!(churn_max(&l), 1.0);
+    let LensScale::TwoHue { max, unit, .. } = scale(&l, LensId::KnowledgeRisk) else {
+        panic!()
+    };
+    assert_eq!((max, unit.as_str()), (100.0, "% of lines by one person"));
+    let LensScale::Sequential { min, max, .. } = scale(&l, LensId::Age) else {
+        panic!()
+    };
+    assert!(
+        (9.0..=11.0).contains(&min) && (199.0..=201.0).contains(&max),
+        "{min} {max}"
+    );
+
+    // All time: f0 and f1 were committed twice.
+    repo.set_time_window(TimeWindow::All);
+    let l = wait(&mut repo, "all time", &|l| churn_max(l) == 2.0);
+    assert_eq!(churn_max(&l), 2.0);
+    // 30 days: B's commit again.
+    repo.set_time_window(TimeWindow::Days30);
+    wait(&mut repo, "30 days", &|l| churn_max(l) == 1.0);
+    assert!(repo.session.shutdown(SHUTDOWN_LIMIT));
+}

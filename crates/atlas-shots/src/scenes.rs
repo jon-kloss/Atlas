@@ -435,6 +435,58 @@ pub const SCENES: &[Scene] = &[
         min_cover: 0.3,
     },
     Scene {
+        name: "night-churn-district",
+        title: "Demo city, district, Night, Churn lens (synthetic commits)",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: Some(LensId::Churn),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
+        name: "blueprint-owners-district",
+        title: "Demo city, district, Blueprint, Owners lens (synthetic owners, no names)",
+        city: City::Demo,
+        theme: ThemeId::Blueprint,
+        lens: Some(LensId::Owners),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
+        name: "night-age-district",
+        title: "Demo city, district, Night, Age lens (synthetic ages)",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: Some(LensId::Age),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
+        name: "blueprint-knowledge-risk-district",
+        title: "Demo city, district, Blueprint, Knowledge risk lens (synthetic shares)",
+        city: City::Demo,
+        theme: ThemeId::Blueprint,
+        lens: Some(LensId::KnowledgeRisk),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
         name: "night-custom-district",
         title: "Demo city, district, Night, Custom lens (synthetic values and heights from a pattern, as a lens file would give)",
         city: City::Demo,
@@ -986,6 +1038,42 @@ fn lens_input(source: &SceneSource, id: LensId) -> LensInput {
                 ),
             )
         }
+        // Git lenses (#558): synthetic commits, ages, owners by module and
+        // shares; no real history and no names.
+        LensId::Churn => (
+            height,
+            LensColour::Sequential(
+                b.iter()
+                    .enumerate()
+                    .map(|(i, _)| ((i * 7) % 19) as f32)
+                    .collect(),
+            ),
+        ),
+        LensId::Age => (
+            height,
+            // Most files changed lately, every sixth long settled.
+            LensColour::Sequential(
+                (0..b.len())
+                    .map(|i| if i % 6 == 0 { 900.0 } else { (i % 5) as f32 })
+                    .collect(),
+            ),
+        ),
+        LensId::Owners => (
+            b.iter().map(|b| 1.0 + (b.module % 6) as f32).collect(),
+            LensColour::Classes(
+                b.iter().map(|b| (b.module % 10) as u8).collect(),
+                &atlas_scene::lens::git::OWNER_CLASSES,
+            ),
+        ),
+        LensId::KnowledgeRisk => (
+            height,
+            // Most files shared; every fourth written by one person.
+            LensColour::TwoHue(
+                (0..b.len())
+                    .map(|i| if i % 4 == 0 { 100.0 } else { (i % 9) as f32 })
+                    .collect(),
+            ),
+        ),
     };
     LensInput { id, height, colour }
 }
