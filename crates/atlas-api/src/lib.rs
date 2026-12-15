@@ -68,6 +68,7 @@
 //! 3. Regenerate and commit the bindings as above.
 
 pub mod briefing;
+pub mod export;
 pub mod file;
 pub mod frame;
 pub mod lens;
