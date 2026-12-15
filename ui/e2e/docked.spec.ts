@@ -67,3 +67,39 @@ test("the inspector column stacks inspector, minimap and legend, and status", as
   await page.getByRole("button", { name: "Dismiss" }).click();
   await expect(page.getByText("Transparent layer not available.")).toHaveCount(0);
 });
+
+for (const theme of ["night", "blueprint"] as const) {
+  test(`the short-history notice in the inspector column covers neither the inspector header nor its button (${theme})`, async ({
+    page,
+    open,
+  }) => {
+    await page.setViewportSize({ width: 420, height: 752 });
+    await page.addInitScript((th) => {
+      (window as unknown as { __ATLAS_SHELL__: unknown }).__ATLAS_SHELL__ = {
+        layout: "docked",
+        region: "inspector",
+        reason: "forced",
+        detail: "x",
+        notice: false,
+        theme: th,
+      };
+    }, theme);
+    await open("history-short");
+    const notice = page.locator('[data-notice="short-history"]');
+    await expect(notice).toBeVisible();
+    await expect(notice).toContainText("History is short");
+    const inspector = page.getByLabel("Inspector", { exact: true });
+    const header = await inspector.getByRole("heading").first().boundingBox();
+    const collapse = await inspector.locator(".inspector-toggle").boundingBox();
+    const n = await notice.boundingBox();
+    expect(n && header && collapse).toBeTruthy();
+    const hit = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
+      a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+    if (n && header && collapse) {
+      expect(hit(n, header)).toBe(false);
+      expect(hit(n, collapse)).toBe(false);
+      expect(n.y + n.height).toBeLessThanOrEqual(752);
+    }
+    if (process.env.CI) await expect(page).toHaveScreenshot(`docked-short-history-${theme}.png`);
+  });
+}
