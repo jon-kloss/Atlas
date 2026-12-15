@@ -43,6 +43,11 @@
 //! class component lifecycle method (`render`, `componentDidMount`, ...)
 //! are left out: `new` and React call them by name.
 //!
+//! **Declaration files** (#548 rule E, held for Jon in open question 45).
+//! Symbols of TypeScript declaration files (`*.d.ts`) are left out: they
+//! describe ambient globals and module shapes that type checking reads,
+//! which gives no edge.
+//!
 //! **Nested symbols** (#548 rule B, held for Jon in open question 45). A
 //! symbol whose parent is a function or method is listed only when that
 //! enclosing function is, at the lower of the two levels: closures a
@@ -266,7 +271,7 @@ impl Store {
              WHERE n.kind = {symbol} AND n.flags & {exempt} = 0 AND f.flags & {exempt_file} = 0 \
                AND NOT (n.lang = {rust} AND (f.path GLOB 'benches/*' OR f.path GLOB '*/benches/*')) \
                AND n.name NOT IN ('main') AND n.name NOT LIKE '%<% as %>::%' \
-               AND n.subkind != {constant} \
+               AND n.subkind != {constant} AND f.path NOT GLOB '*.d.ts' \
                AND NOT (n.name LIKE '%\\_\\_' ESCAPE '\\' AND n.name LIKE '\\_\\_%' ESCAPE '\\')",
             symbol = NodeKind::Symbol.value(),
             exempt = (NodeFlags::EXPORTED.bits()
@@ -594,7 +599,7 @@ mod tests {
              WHERE n.kind = {symbol} AND n.flags & {exempt} = 0 AND f.flags & {exempt_file} = 0 \
                AND NOT (n.lang = {rust} AND (f.path GLOB 'benches/*' OR f.path GLOB '*/benches/*')) \
                AND n.name NOT IN ('main') AND n.name NOT LIKE '%<% as %>::%' \
-               AND n.subkind != {constant} \
+               AND n.subkind != {constant} AND f.path NOT GLOB '*.d.ts' \
                AND NOT (n.name LIKE '%\\_\\_' ESCAPE '\\' AND n.name LIKE '\\_\\_%' ESCAPE '\\') \
                AND NOT (n.subkind = {method} AND EXISTS ( \
                     SELECT 1 FROM edge i WHERE i.kind = {inherits} \
@@ -888,6 +893,35 @@ mod tests {
             .map(|(i, _)| i.0)
             .collect();
         assert_eq!(got, [13, 14, 15]);
+        assert_eq!(
+            store.unused_symbols_reference().unwrap(),
+            store.unused_symbols().unwrap()
+        );
+    }
+
+    /// #548 rule E: symbols of a `.d.ts` file are left out.
+    #[test]
+    fn declaration_files_are_left_out() {
+        let none = NodeFlags::EMPTY;
+        let i = SymbolKind::Interface.value() as u16;
+        let mut store = Store::in_memory().unwrap();
+        let mut d = row(1, File, 0, "g.d.ts", none);
+        d.path = RepoPath::try_from("src/global.d.ts").unwrap();
+        let mut t = row(2, File, 0, "a.ts", none);
+        t.path = RepoPath::try_from("src/a.ts").unwrap();
+        let mut s10 = row(10, Symbol, i, "Window", none);
+        s10.lang = Lang::TypeScript;
+        let mut s11 = row(11, Symbol, i, "Props", none);
+        s11.lang = Lang::TypeScript;
+        s11.file = Some(NodeId(2));
+        store.write(|w| w.upsert_nodes(&[d, t, s10, s11])).unwrap();
+        let got: Vec<u64> = store
+            .unused_symbols()
+            .unwrap()
+            .into_iter()
+            .map(|(i, _)| i.0)
+            .collect();
+        assert_eq!(got, [11]);
         assert_eq!(
             store.unused_symbols_reference().unwrap(),
             store.unused_symbols().unwrap()
