@@ -378,6 +378,18 @@ fn found(s: &SearchService, query: &str) -> Vec<(NodeKind, String, Option<String
 
 #[test]
 fn a_patched_index_searches_like_a_fresh_build() {
+    patched_against_fresh(true);
+}
+
+/// Without a measure after the change: the patched files take their
+/// stored reach from the patch alone, and every hit (rank included)
+/// equals a fresh build's.
+#[test]
+fn a_patch_ranks_its_files_like_a_fresh_build() {
+    patched_against_fresh(false);
+}
+
+fn patched_against_fresh(measure: bool) {
     let f = fixture();
     // Add a file, change one, delete one.
     std::fs::write(
@@ -425,7 +437,9 @@ fn a_patched_index_searches_like_a_fresh_build() {
         symbols_changed: vec![main],
         ..GraphChange::default()
     });
-    f.service.measured();
+    if measure {
+        f.service.measured();
+    }
     f.service.settle();
 
     let fresh_build = Arc::new(SearchService::new(Duration::ZERO));
@@ -436,9 +450,23 @@ fn a_patched_index_searches_like_a_fresh_build() {
         "", "fresh", "Gadget", "renamed", "main", "Counter", "app", "render", "web/", "s",
     ] {
         assert_eq!(found(&f.service, q), found(&fresh_build, q), "query {q:?}");
+        let hits = |s: &SearchService| s.search_names(q.into(), 50).unwrap().hits;
+        assert_eq!(hits(&f.service), hits(&fresh_build), "query {q:?}");
     }
+    assert!(
+        hits_ranked(&fresh_build),
+        "the fixture has measured reach, so ranks are compared"
+    );
     assert!(!found(&f.service, "freshly").is_empty());
     assert!(found(&f.service, "Counter").is_empty());
+}
+
+fn hits_ranked(s: &SearchService) -> bool {
+    s.search_names(String::new(), 50)
+        .unwrap()
+        .hits
+        .iter()
+        .any(|h| h.rank > 0.0)
 }
 
 #[test]
@@ -620,13 +648,31 @@ fn timing_at_one_million_files() {
         );
     }
     // A path query and the empty query.
-    for q in ["kalo/ne", "", "kalo::ne"] {
-        let a = s.search_names(q.into(), 20).unwrap();
-        println!("query {q:?}: {:.2} ms, {} hits", a.ms, a.hits.len());
+    for q in [
+        "kalo/ne",
+        "",
+        "kalo::ne",
+        "grane::tok",
+        "bufnod.rs",
+        "kal/han/x",
+    ] {
+        let mut times = Vec::new();
+        let mut hits = 0;
+        for _ in 0..7 {
+            let a = s.search_names(q.into(), 20).unwrap();
+            times.push(f64::from(a.ms));
+            hits = a.hits.len();
+        }
+        println!(
+            "query {q:?}: median {:.2} ms, max {:.2} ms, {hits} hits",
+            pct(&mut times.clone(), 0.5),
+            pct(&mut times, 1.0)
+        );
     }
     // Patching one file of the index (a save that changed its symbols).
     let repo = s.ready().unwrap();
     let mut patch_ms = Vec::new();
+    let mut plan_ms = Vec::new();
     for i in 0..10u64 {
         let fid = atlas_core::NodeId((i * 1000 + 1) << 24);
         let rows = vec![
@@ -644,18 +690,32 @@ fn timing_at_one_million_files() {
             ),
         ];
         let t = Instant::now();
-        write(&repo.names).apply(&[fid], rows);
+        let plan = read(&repo.names).plan_apply(&[fid], rows);
+        plan_ms.push(t.elapsed().as_secs_f64() * 1e3);
+        let t = Instant::now();
+        write(&repo.names).apply_plan(plan);
         patch_ms.push(t.elapsed().as_secs_f64() * 1e3);
     }
     println!(
-        "patch one file (apply under the write lock): median {:.1} ms, max {:.1} ms",
+        "patch one file: plan under the read lock median {:.1} ms, max {:.1} ms; write lock held median {:.3} ms, max {:.1} ms (the first patch after a build grows the columns)",
+        pct(&mut plan_ms.clone(), 0.5),
+        pct(&mut plan_ms, 1.0),
         pct(&mut patch_ms.clone(), 0.5),
         pct(&mut patch_ms, 1.0)
     );
     let t = Instant::now();
+    let plan = read(&repo.names).plan_file_ranks(|id| (id.0 >> 24) as f32);
+    let plan_ms = t.elapsed().as_secs_f64() * 1e3;
+    let t = Instant::now();
+    assert!(write(&repo.names).apply_file_ranks(plan).is_ok());
+    println!(
+        "re-rank every file: plan under the read lock {plan_ms:.0} ms, write lock held {:.3} ms",
+        t.elapsed().as_secs_f64() * 1e3
+    );
+    let t = Instant::now();
     write(&repo.names).set_file_ranks(|id| (id.0 >> 24) as f32);
     println!(
-        "re-rank every file: {:.0} ms",
+        "re-rank every file in place (before #432): {:.0} ms",
         t.elapsed().as_secs_f64() * 1e3
     );
 }

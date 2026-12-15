@@ -60,6 +60,7 @@ export interface ApiBackend extends LinksApi, BriefingApi {
   // change itself arrives as an event, never as the reply.
   select(id: NodeId): Promise<void>;
   clearSelection(): Promise<void>;
+  previewNode(node: NodeId | null, restore: boolean): Promise<void>;
   setLens(lens: LensId): Promise<void>;
   /** The lenses with what colour and height mean and the real scale (#135). */
   listLenses(): Promise<LensInfo[]>;

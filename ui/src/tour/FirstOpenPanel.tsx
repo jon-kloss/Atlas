@@ -17,7 +17,7 @@ import { useCallback, useEffect } from "react";
 import { useStore } from "zustand";
 import { ApiFailure, api, type FirstOpen, type Handoff, type NodeRef, type TourStop } from "../api/client.ts";
 import { useIndex, useLinks, useRepo } from "../state/selectors.ts";
-import { atlasStore } from "../state/store.ts";
+import { atlasStore, setSearchOpen } from "../state/store.ts";
 import { firstOpenStrings as t } from "../strings.ts";
 import { BriefingView } from "./Briefing.tsx";
 import { tourStore } from "./store.ts";
@@ -175,6 +175,13 @@ export function FirstOpenPanel() {
           act({ kind: "explore" });
           api.select(h.node.id).catch(warn("could not select the file"));
           atlasStore.setState((s) => ({ local: { ...s.local, openTool: "tools" } }));
+          return;
+        case "search":
+          // The search box (#466) opens in place, in either layout. It has
+          // no way yet to be handed a query, so a stop's suggested query is
+          // not filled in.
+          act({ kind: "explore" });
+          setSearchOpen(true);
           return;
         default:
           // Not in this build (features.ts hides it).

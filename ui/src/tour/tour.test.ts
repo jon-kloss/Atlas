@@ -89,7 +89,7 @@ test("only hand-offs to features in this build are shown", () => {
     shownHandoffs(stop()).map((h) => h.feature),
     ["code", "blastRadius", "map"],
   );
-  assert.equal(TOUR_FEATURES.search, false);
+  assert.equal(TOUR_FEATURES.search, true);
   const none = { ...TOUR_FEATURES, blastRadius: false };
   assert.deepEqual(
     shownHandoffs(stop(), none).map((h) => h.feature),

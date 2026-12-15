@@ -97,6 +97,34 @@ impl WriteTx<'_> {
         Ok(())
     }
 
+    /// Delete the edges with these keys (src, dst, kind), with their sites.
+    /// For edges with no sites that a stage keeps up to date one by one,
+    /// such as `Tests`, without the scans of
+    /// [`WriteTx::delete_edges_of_kind`]. A key not stored, or naming a node
+    /// not stored, is skipped. Each key is one primary-key delete in `edge`
+    /// and one range of `edge_site`: the sites of the file that owns `src`
+    /// (the file itself, or the file of a symbol), which is where an owned
+    /// edge's sites are.
+    pub fn delete_edges(&mut self, keys: &[(NodeId, NodeId, EdgeKind)]) -> Result<()> {
+        for &(src, dst, kind) in keys {
+            let (Some(s), Some(d)) = (self.num_opt(src)?, self.num_opt(dst)?) else {
+                continue;
+            };
+            for sql in [
+                "DELETE FROM edge WHERE src = ?1 AND dst = ?2 AND kind = ?3",
+                "DELETE FROM edge_site WHERE file = \
+                 (SELECT coalesce(file, id) FROM node WHERE id = ?1) \
+                 AND src = ?1 AND dst = ?2 AND kind = ?3",
+            ] {
+                self.tx
+                    .prepare_cached(sql)
+                    .and_then(|mut st| st.execute(params![s, d, kind.value()]))
+                    .map_err(db_err)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Replace the names `file` refers to in the name index. `names` are
     /// [`atlas_core::refs::name_key`] values; repeats are stored once, and an
     /// empty list removes the file's rows.

@@ -127,7 +127,8 @@ test("Show me around walks six stops, lights each, and finishing clears the ligh
   for (let i = 0; i < 5; i++) fireEvent.click(screen.getByTestId("tour-next"));
   const last = screen.getByTestId("tour-card");
   expect(within(last).getByText("Stop 6 of 6")).toBeTruthy();
-  expect(within(last).queryByRole("button", { name: "Find something" })).toBeNull();
+  expect(within(last).getByRole("button", { name: "Find something" })).toBeTruthy();
+  expect(within(last).queryByRole("button", { name: "Turn on learning mode" })).toBeNull();
   fireEvent.click(within(last).getByRole("button", { name: "Finish" }));
   await settle();
   expect(screen.queryByTestId("tour-card")).toBeNull();
@@ -229,4 +230,17 @@ test("the heart hands off to Blast radius: the file is selected and the Tools pa
   expect(atlasStore.getState().local.openTool).toBe("tools");
   expect(atlasStore.getState().mirror?.selection?.id).toBe("0000000000000083");
   expect(tourStore.getState().tour).toEqual({ status: "paused", stop: 3 });
+});
+
+test("a stop hands off to the search box: the box opens and the tour pauses", async () => {
+  await open();
+  fireEvent.click(await screen.findByRole("button", { name: /Show me around/ }));
+  for (let i = 0; i < 4; i++) fireEvent.click(screen.getByTestId("tour-next"));
+  const card = screen.getByTestId("tour-card");
+  expect(within(card).getByText("Stop 5 of 6")).toBeTruthy();
+  expect(atlasStore.getState().local.searchOpen).toBe(false);
+  fireEvent.click(within(card).getByRole("button", { name: "Find something" }));
+  await settle();
+  expect(atlasStore.getState().local.searchOpen).toBe(true);
+  expect(tourStore.getState().tour).toEqual({ status: "paused", stop: 4 });
 });
