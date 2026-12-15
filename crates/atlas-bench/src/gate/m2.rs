@@ -1020,7 +1020,7 @@ fn open_row(inputs: &Inputs, g: &mut Gate) {
                 r.status = Status::NotValid;
                 r.source = l.file.clone();
                 r.detail = "the report has no warm open (`--times 2` or more, and the second open must find the index)".into();
-                if let Some(note) = links_note(&l.report, "`--links`") {
+                if let Some(note) = links_note(&l.report, "no `--links`") {
                     r.detail.push_str("; ");
                     r.detail.push_str(&note);
                 }
@@ -1037,7 +1037,7 @@ fn open_row(inputs: &Inputs, g: &mut Gate) {
                         parsed.map_or_else(|| "an unknown number of".into(), |p| format!("{p:.0}"))
                     );
                 }
-                if let Some(note) = links_note(&l.report, "`--links`") {
+                if let Some(note) = links_note(&l.report, "no `--links`") {
                     r.status = worst(r.status, Status::NotValid);
                     r.detail.push_str(&note);
                     r.detail.push_str("; ");
@@ -1367,9 +1367,7 @@ pub fn write(gate: &Gate, out: &Path) -> Result<()> {
 fn links_note(report: &Report, flag: &str) -> Option<String> {
     match report.params.get("links").and_then(Value::as_bool) {
         Some(true) => None,
-        Some(false) => Some(format!(
-            "links were off (no {flag}); the row is with links on"
-        )),
+        Some(false) => Some(format!("links were off ({flag}); the row is with links on")),
         None => Some("links not recorded; the row is with links on".into()),
     }
 }
