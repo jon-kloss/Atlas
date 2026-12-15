@@ -15,8 +15,14 @@ export interface TourStore {
   briefing: Briefing | null;
   /** The repository the state belongs to, by its folder (`rootLabel`). */
   repo: string | null;
+  /**
+   * Set when the control the keyboard was on went away (the tour card closed,
+   * an offer was used): the next offer (or, over a selection, the return bar) to appear takes the
+   * focus and clears it, so focus never drops to the page body (#578).
+   */
+  wantFocus: "offer" | "bar" | null;
 }
 
-export const createTourStore = () => createStore<TourStore>()(() => ({ tour: TOUR_OFF, seen: null, briefing: null, repo: null }));
+export const createTourStore = () => createStore<TourStore>()(() => ({ tour: TOUR_OFF, seen: null, briefing: null, repo: null, wantFocus: null }));
 
 export const tourStore = createTourStore();

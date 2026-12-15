@@ -18,6 +18,15 @@
   background: transparent;
 }
 
+/* The docked page's own <html> carries the region class (region-rail, ...),
+   which the overlay rules in layout.css would style as a panel: 6 px of
+   padding made the page 12 px taller than its window and the document
+   scrolled (#539). The element is not a panel. */
+html.layout-docked {
+  padding: 0;
+  overflow: hidden;
+}
+
 /* Top bar: one row, identity first, the hover readout taking the rest. */
 .docked-top {
   align-items: center;
@@ -89,7 +98,9 @@
 
 .docked-inspector .region-inspector {
   flex: 1 1 auto;
-  min-height: 0;
+  /* A short column keeps a useful inspector; the minimap and legend and the
+     notices give way and scroll inside themselves (#587). */
+  min-height: 120px;
   width: auto;
 }
 
@@ -106,7 +117,8 @@
   flex: 0 0 auto;
   width: auto;
   height: auto;
-  max-height: 45%;
+  max-height: 35%;
+  overflow: auto;
   border-top: 1px solid var(--border);
 }
 
@@ -130,4 +142,20 @@
   width: auto;
   max-height: calc(100% - 2 * var(--space-4));
   z-index: 2;
+}
+
+/* Notices and the problem list sit in the column's flow, between the minimap
+   and the status line, so they cover neither the inspector header nor its
+   collapse button (#495). */
+.docked-inspector .status-stack {
+  position: static;
+  flex: 0 0 auto;
+  width: auto;
+  max-height: 25%;
+  overflow: auto;
+  margin: var(--space-4);
+}
+
+.docked-inspector .status-stack:empty {
+  display: none;
 }
