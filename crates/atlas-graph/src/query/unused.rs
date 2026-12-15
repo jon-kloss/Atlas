@@ -26,9 +26,10 @@
 //! implementation members (named `<T as Trait>::m`, also under a module
 //! prefix, `sinks::<T as Trait>::Error`; called through the trait), methods whose enclosing symbol is on either end of an `Inherits` edge
 //! (overrides and implementations are called through the base), and
-//! Rust constants and statics (a stand-in: Atlas extracts no value reads,
-//! and SDD 6.1 has no edge kind for one, so a `const` or `static` read as a
-//! value never gets an inbound edge; a function passed as a value, such as
+//! constants and statics of every language (a stand-in: Atlas extracts no
+//! value reads, and SDD 6.1 has no edge kind for one, so a `const` or
+//! `static` read as a value never gets an inbound edge; Rust first, other
+//! languages by #548, held for Jon in open question 45; a function passed as a value, such as
 //! `.map(f)`, has the same gap and stays a candidate), and
 //! Rust symbols in files under a `benches/` folder (Cargo's benchmark targets:
 //! the runner calls them, registered by `#[bench]` or by name in a macro
@@ -230,7 +231,7 @@ impl Store {
              WHERE n.kind = {symbol} AND n.flags & {exempt} = 0 AND f.flags & {exempt_file} = 0 \
                AND NOT (n.lang = {rust} AND (f.path GLOB 'benches/*' OR f.path GLOB '*/benches/*')) \
                AND n.name NOT IN ('main') AND n.name NOT LIKE '%<% as %>::%' \
-               AND NOT (n.lang = {rust} AND n.subkind = {constant}) \
+               AND n.subkind != {constant} \
                AND NOT (n.name LIKE '%\\_\\_' ESCAPE '\\' AND n.name LIKE '\\_\\_%' ESCAPE '\\')",
             symbol = NodeKind::Symbol.value(),
             exempt = (NodeFlags::EXPORTED.bits()
@@ -499,7 +500,7 @@ mod tests {
              WHERE n.kind = {symbol} AND n.flags & {exempt} = 0 AND f.flags & {exempt_file} = 0 \
                AND NOT (n.lang = {rust} AND (f.path GLOB 'benches/*' OR f.path GLOB '*/benches/*')) \
                AND n.name NOT IN ('main') AND n.name NOT LIKE '%<% as %>::%' \
-               AND NOT (n.lang = {rust} AND n.subkind = {constant}) \
+               AND n.subkind != {constant} \
                AND NOT (n.name LIKE '%\\_\\_' ESCAPE '\\' AND n.name LIKE '\\_\\_%' ESCAPE '\\') \
                AND NOT (n.subkind = {method} AND EXISTS ( \
                     SELECT 1 FROM edge i WHERE i.kind = {inherits} \
@@ -651,8 +652,8 @@ mod tests {
         s52.file = Some(NodeId(4));
         s52.lang = Lang::Rust;
         nodes.push(s52);
-        // A Rust constant or static is left out (no value reads are
-        // extracted); a constant of another language is not.
+        // A constant or static is left out (no value reads are extracted),
+        // in Rust and, since #548, in every language.
         let k = SymbolKind::Constant.value() as u16;
         let mut s60 = row(60, Symbol, k, "LIMIT", none);
         s60.lang = Lang::Rust;
@@ -694,7 +695,7 @@ mod tests {
         );
         s81.lang = Lang::Rust;
         nodes.push(s81);
-        let mut s82 = row(82, Symbol, k, "__D", none);
+        let mut s82 = row(82, Symbol, f, "__D", none);
         s82.lang = Lang::Python;
         nodes.push(s82);
         store.write(|w| w.upsert_nodes(&nodes)).unwrap();
@@ -743,7 +744,6 @@ mod tests {
             (48, UnusedLevel::Unused),
             (51, UnusedLevel::Unused),
             (52, UnusedLevel::Unused),
-            (61, UnusedLevel::Unused),
             (70, UnusedLevel::PossiblyUnused),
             (71, UnusedLevel::PossiblyUnused),
             (72, UnusedLevel::PossiblyUnused),
