@@ -389,7 +389,7 @@ export const scenarios: Record<string, Scenario> = {
         generation: 3,
         nodes: [],
         more: false,
-        scip: { phase: "used", file: "index.scip", documents: 40, used: 38, stale: 2, reason: null, replaced: 1 },
+        scip: { phase: "used", file: "index.scip", documents: 40, used: 38, empty: 1, stale: 2, reason: null, replaced: 1 },
       },
     },
     script: [],

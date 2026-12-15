@@ -170,6 +170,7 @@ pub fn status_of(report: &ScipReport) -> ScipStatus {
         file,
         documents: s.map_or(0, |s| n(s.documents)),
         used: s.map_or(0, |s| n(s.used)),
+        empty: s.map_or(0, |s| n(s.empty)),
         stale: s.map_or(0, |s| n(s.stale)),
         reason: report.refused.clone(),
         replaced: n(report.replaced),

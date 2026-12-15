@@ -549,3 +549,118 @@ fn unwritable_stderr_does_not_panic() {
         .unwrap();
     assert_eq!(out.status.code(), Some(141));
 }
+
+// SCIP index (bug #565): what the command says about a refused or partly
+// used index. The index files are the committed fixtures of atlas-resolve;
+// no indexer runs.
+
+fn scip_fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../atlas-resolve/tests/fixtures/scip")
+        .join(name)
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for e in fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let target = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_tree(&e.path(), &target);
+        } else {
+            fs::copy(e.path(), target).unwrap();
+        }
+    }
+}
+
+fn scip_repo() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("rust");
+    copy_tree(&scip_fixture("rust"), &repo);
+    let cache = tmp.path().join("cache");
+    (tmp, repo, cache)
+}
+
+fn index_scip(repo: &Path, cache: &Path, scip: &Path) -> Output {
+    atlas()
+        .arg("index")
+        .arg(repo)
+        .arg("--cache-dir")
+        .arg(cache)
+        .arg("--links")
+        .arg("--scip")
+        .arg(scip)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn a_refused_scip_index_says_what_is_wrong_and_what_to_do() {
+    let (_tmp, repo, cache) = scip_repo();
+    // Another repository's index.
+    let out = index_scip(&repo, &cache, &scip_fixture("python").join("index.scip"));
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8(out.stderr).unwrap();
+    let last = err.lines().last().unwrap();
+    assert!(
+        last.starts_with("atlas: the SCIP index is refused: ") && last.contains("without --scip"),
+        "{err}"
+    );
+    for internal in ["resolve:", "invalid:", "index failed"] {
+        assert!(!err.contains(internal), "{err}");
+    }
+
+    // A file that is not there.
+    let out = index_scip(&repo, &cache, &repo.join("missing.scip"));
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8(out.stderr).unwrap();
+    let last = err.lines().last().unwrap();
+    assert!(
+        last.starts_with("atlas: cannot read the SCIP index: ") && last.contains("Check the path"),
+        "{err}"
+    );
+    assert!(
+        !err.contains("invalid:") && !err.contains("resolve:"),
+        "{err}"
+    );
+}
+
+#[test]
+fn scip_documents_that_gave_no_edge_are_not_called_used() {
+    let (_tmp, repo, cache) = scip_repo();
+    let out = index_scip(&repo, &cache, &repo.join("index.scip"));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("scip:        3 of 3 documents gave exact edges"),
+        "{text}"
+    );
+
+    // One line moves down in shape.rs: its own document is stale, and the
+    // document of lib.rs, whose symbols are in shape.rs, is read but ties
+    // to nothing.
+    let p = repo.join("src/shape.rs");
+    let t = fs::read_to_string(&p).unwrap();
+    fs::write(&p, format!("//\n{t}")).unwrap();
+    let out = index_scip(&repo, &cache, &repo.join("index.scip"));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("scip:        1 of 3 documents gave exact edges (1 exact edge)"),
+        "{text}"
+    );
+    assert!(text.contains("1 read but gave no exact edge"), "{text}");
+    assert!(
+        text.contains("1 skipped because the file changed after the index was made"),
+        "{text}"
+    );
+    assert!(!text.contains("documents used"), "{text}");
+}

@@ -110,6 +110,10 @@
   border-top: 1px solid var(--border);
 }
 
+.docked-inspector:has(.status-scip) {
+  --status-height: 96px;
+}
+
 .docked-inspector .region-status {
   flex: 0 0 var(--status-height, 36px);
   width: auto;

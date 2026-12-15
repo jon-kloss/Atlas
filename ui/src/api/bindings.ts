@@ -1242,6 +1242,8 @@ export type ScipStatus = {
 	documents: number,
 	/**  Documents whose connections are used. */
 	used: number,
+	/**  Documents read and checked that gave no exact connection. */
+	empty: number,
 	/**
 	 *  Documents skipped because their file changed since the index was
 	 *  made.
