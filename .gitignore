@@ -7,3 +7,4 @@ dist/
 
 # Web map WebAssembly module, built by `pnpm --dir ui webmap:wasm` (#16).
 ui/public/webmap/
+/shots/
