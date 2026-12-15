@@ -18,6 +18,7 @@ export const historyStrings = {
   noGit: "This folder has no git history to read.",
   readFailed: "Reading the git history failed.",
   off: "History is not read in this session.",
+  notForKind: "History is shown for files, symbols and the groups that hold them.",
   none: "Git has no history for this one yet. It may be new, or not committed.",
   /** The history is shallow or partial (SDD 17.3). */
   shallow: (date: string): string => `History goes back to ${date} only, so the first commit and the counts are partial.`,

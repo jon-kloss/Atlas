@@ -71,7 +71,14 @@ pub fn history_info(
     let last = histories.iter().map(|h| h.last).max();
 
     let totals = store.author_totals(&files).map_err(db)?;
-    let basis = if totals.iter().any(|t| t.lines > 0) {
+    // Lines only when blame is whole: while it is partly stored, shares over
+    // the files blamed so far would be wrong.
+    let blame_done = store
+        .meta(atlas_graph::schema::meta_key::BLAME_COMPLETE)
+        .map_err(db)?
+        .as_deref()
+        == Some("1");
+    let basis = if blame_done && totals.iter().any(|t| t.lines > 0) {
         AuthorBasis::Lines
     } else {
         AuthorBasis::Commits
@@ -240,6 +247,7 @@ mod tests {
                 count: 1,
             }])?;
             if blame {
+                w.set_meta(atlas_graph::schema::meta_key::BLAME_COMPLETE, "1")?;
                 w.replace_blame(NodeId(ONE), &[(1, 30), (2, 70)])?;
                 w.replace_blame(NodeId(TWO), &[(2, 100)])?;
                 w.replace_blame(NodeId(THREE), &[(3, 50)])?;
@@ -282,6 +290,15 @@ mod tests {
         let j = info(&g, &s, TWO).unwrap();
         assert_eq!(j.together[0].path, "src/a/one.rs");
         assert!((j.together[0].share - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn partly_stored_blame_is_not_used_for_shares() {
+        let (g, mut s) = with_history(true);
+        s.write(|w| w.set_meta(atlas_graph::schema::meta_key::BLAME_COMPLETE, "0"))
+            .unwrap();
+        let i = info(&g, &s, ONE).unwrap();
+        assert_eq!(i.basis, AuthorBasis::Commits);
     }
 
     #[test]
@@ -342,5 +359,60 @@ mod tests {
         let (g, s) = with_history(true);
         let json = serde_json::to_string(&info(&g, &s, UNIT).unwrap()).unwrap();
         assert!(json.len() < 8 * 1024);
+    }
+
+    /// Time of `history_info` on a whole synthetic repository (run by hand:
+    /// `cargo test --release -p atlas-app --lib repo::history::tests::timing -- --ignored --nocapture`;
+    /// `ATLAS_HISTORY_FILES`, default 100,000; 8 commits per file).
+    #[test]
+    #[ignore = "timing; run by hand"]
+    fn timing_at_scale() {
+        use atlas_core::{FileKind, Lang, NodeFlags, NodeKind, RepoPath, Subkind};
+        use atlas_graph::NodeRow;
+        let n: u64 = std::env::var("ATLAS_HISTORY_FILES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(100_000);
+        let node = |id: u64, parent: Option<u64>, kind: NodeKind, path: String| NodeRow {
+            id: NodeId(id),
+            parent: parent.map(NodeId),
+            kind,
+            subkind: Subkind::from(FileKind::Source),
+            name: path.clone(),
+            path: RepoPath::try_from(path.as_str()).unwrap(),
+            file: None,
+            start_line: 0,
+            end_line: 0,
+            lang: Lang::Rust,
+            flags: NodeFlags::EMPTY,
+            content_hash: None,
+        };
+        let mut s = atlas_graph::Store::in_memory().unwrap();
+        let mut rows = vec![node(1, None, NodeKind::Unit, String::new())];
+        rows.extend((0..n).map(|i| node(100 + i, Some(1), NodeKind::File, format!("src/f{i}.rs"))));
+        let hist: Vec<HistoryRow> = (0..n)
+            .flat_map(|i| (0..8).map(move |c| h(100 + i, 1000 + c as i64, 1 + (i % 7) as u32)))
+            .collect();
+        s.write(|w| {
+            w.upsert_nodes(&rows)?;
+            w.replace_authors(
+                &(1..=7)
+                    .map(|a| (a, "Author", "a@example.invalid"))
+                    .collect::<Vec<_>>(),
+            )?;
+            w.append_history(&hist)?;
+            w.set_meta(atlas_graph::schema::meta_key::BLAME_COMPLETE, "1")
+        })
+        .unwrap();
+        let g = Graph::load(&s, Load::Structure).unwrap();
+        for _ in 0..3 {
+            let t = std::time::Instant::now();
+            let i = info(&g, &s, 1).unwrap();
+            eprintln!(
+                "history_info over {n} files: {:.0} ms (changes {})",
+                t.elapsed().as_secs_f64() * 1e3,
+                i.commits
+            );
+        }
     }
 }

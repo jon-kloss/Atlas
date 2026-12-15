@@ -167,7 +167,8 @@ function Files({
 export function HistoryTab({ selection }: { selection: NodeRef }) {
   const history = useHistory();
   const repo = useRepo();
-  const wanted = history.phase === "blaming" || history.phase === "ready";
+  const answers = ["file", "symbol", "module", "unit", "region"].includes(selection.kind);
+  const wanted = answers && (history.phase === "blaming" || history.phase === "ready");
   const { state, failed, pending } = useHistoryInfo(selection, wanted, history.generation, history.phase);
   const [pickFailed, setPickFailed] = useState(false);
   useEffect(() => setPickFailed(false), [selection.id]);
@@ -181,7 +182,9 @@ export function HistoryTab({ selection }: { selection: NodeRef }) {
   const stale = state != null && state.id !== selection.id;
 
   let body: React.ReactNode;
-  if (!wanted) {
+  if (!answers) {
+    body = <p className="quiet" data-testid="history-state">{t.notForKind}</p>;
+  } else if (!wanted) {
     // A folder that is not a git repository has nothing to read, whatever phase says.
     const text =
       repo?.git === "none"
