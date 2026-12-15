@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { App } from "../App";
 import { atlasStore, setLayout, setLocal } from "../state/store";
+import { EMPTY_SNAPSHOT } from "../state/reduce";
 import { DEFAULT_CONFIG } from "../shell";
 
 function reset(over: Partial<typeof DEFAULT_CONFIG> = {}) {
@@ -15,14 +16,19 @@ afterEach(() => reset());
 const regions = () =>
   [...document.querySelectorAll("[data-region]")].map((e) => e.getAttribute("data-region"));
 
-test("the overlay arrangement has the five M1 regions and neither Search nor Ask", () => {
+test("the overlay arrangement has the five M1 regions, Search once a repository is open (#466), and no Ask", () => {
   render(<App />);
   expect(regions()).toEqual(["identity", "rail", "map-corner", "inspector", "status"]);
   for (const name of ["Identity bar", "Tool rail", "Minimap and legend", "Inspector", "Status"]) {
     expect(screen.getByLabelText(name)).toBeTruthy();
   }
-  expect(screen.queryByLabelText(/search/i)).toBeNull();
+  expect(screen.queryByRole("search")).toBeNull();
   expect(screen.queryByLabelText(/ask/i)).toBeNull();
+  act(() => {
+    atlasStore.setState({ mirror: { ...EMPTY_SNAPSHOT, repo: { name: "r", branch: null, rootLabel: "~/r", levels: [], git: "none" } } });
+  });
+  expect(regions()).toEqual(["identity", "search", "rail", "map-corner", "inspector", "status"]);
+  expect(screen.getByRole("search", { name: "Search" })).toBeTruthy();
   // Every region is a panel, so a key pressed inside one is not forwarded.
   for (const el of document.querySelectorAll("[data-region]")) {
     expect(el.hasAttribute("data-panel")).toBe(true);
@@ -30,6 +36,9 @@ test("the overlay arrangement has the five M1 regions and neither Search nor Ask
   // The sample panels are for the shell's measuring runs only.
   expect(screen.queryByLabelText("Translucent panel")).toBeNull();
   expect(screen.queryByLabelText("Opaque panel")).toBeNull();
+  act(() => {
+    atlasStore.setState({ mirror: null });
+  });
 });
 
 test("the input surface is first and no region contains it", () => {

@@ -27,6 +27,7 @@ use atlas_walk::{ChangeBatch, WalkOptions, WalkRules, WatchError, WatchMode, Wat
 
 use crate::change::GraphChange;
 use crate::events::IndexEvent;
+use crate::history::{BlameMode, HistoryEvent, HistoryOptions, index_history};
 use crate::links_update::{LinkChange, LinkOutcome, LinkState, LinkUpdateStats, STEP_MAX_FILES};
 use crate::update::{UpdateStats, Updater};
 use crate::{IndexOptions, index_cold};
@@ -35,6 +36,11 @@ use crate::{IndexOptions, index_cold};
 /// on the thread that ran it: the watcher's for an update (after the graph
 /// has the new edges, before `Changed`), the background pass's for a step.
 pub type LinkListener = Arc<dyn Fn(&LinkChange) + Send + Sync>;
+
+/// Told how the git history run goes (story #443), on the thread that runs
+/// it: `Started`, `Progress`, `BlameProgress`, then `Finished` or `Failed`.
+/// A run cancelled by shutdown or by a newer `HEAD` says nothing.
+pub type HistoryListener = Arc<dyn Fn(&HistoryEvent) + Send + Sync>;
 
 /// How to open a session.
 #[derive(Clone)]
@@ -71,6 +77,13 @@ pub struct SessionOptions {
     /// many batches.
     #[doc(hidden)]
     pub text_fail_after: Option<u64>,
+    /// Store the git history (commit counts, last change, author counts,
+    /// changes-with edges) and then blame, in the background (story #443).
+    /// Starts once the links are written, never holds up opening or saves,
+    /// and starts again when `HEAD` moves. Off by default.
+    pub history: bool,
+    /// Told how the history run goes, when `history` is on.
+    pub on_history: Option<HistoryListener>,
 }
 
 impl std::fmt::Debug for SessionOptions {
@@ -85,6 +98,8 @@ impl std::fmt::Debug for SessionOptions {
             .field("on_links", &self.on_links.as_ref().map(|_| "listener"))
             .field("link_check", &self.link_check)
             .field("text", &self.text)
+            .field("history", &self.history)
+            .field("on_history", &self.on_history.as_ref().map(|_| "listener"))
             .finish()
     }
 }
@@ -102,6 +117,8 @@ impl SessionOptions {
             link_check: std::env::var("ATLAS_LINK_CHECK").as_deref() == Ok("1"),
             text: false,
             text_fail_after: None,
+            history: false,
+            on_history: None,
         }
     }
 }
@@ -114,6 +131,11 @@ const TEXT_QUIET: Duration = Duration::from_millis(100);
 
 /// The longest the fill waits for a quiet moment before a batch.
 const TEXT_QUIET_MAX: Duration = Duration::from_secs(2);
+
+/// How long after the links the history run waits for a text fill that
+/// has not started (its measures have not come); a started fill is waited
+/// for to the end.
+const TEXT_FIRST_MAX: Duration = Duration::from_secs(30);
 
 struct Inner {
     /// Holds the writer lock and the store.
@@ -174,6 +196,17 @@ struct Shared {
     text_thread: Mutex<Option<JoinHandle<()>>>,
     text_error: Mutex<Option<String>>,
     text_fail_after: Option<u64>,
+    /// The text fill is wanted and has not ended: the history run waits
+    /// for it (story #436).
+    text_pending: AtomicBool,
+    /// The git history run is on (story #443).
+    history_on: bool,
+    on_history: Option<HistoryListener>,
+    /// The cancel flag of the newest history run: a new `HEAD` or shutdown
+    /// sets it.
+    deep_cancel: Mutex<Arc<AtomicBool>>,
+    /// Held by the history run that is going, so a newer run starts after it.
+    deep_gate: Mutex<()>,
 }
 
 /// One background measure counted in [`Shared::measuring`] while it lives.
@@ -307,6 +340,11 @@ impl IndexSession {
             text_thread: Mutex::new(None),
             text_error: Mutex::new(None),
             text_fail_after: opts.text_fail_after,
+            text_pending: AtomicBool::new(opts.text),
+            history_on: opts.history,
+            on_history: opts.on_history.clone(),
+            deep_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
+            deep_gate: Mutex::new(()),
         });
         // Dropping `this` on an error stops the watcher and any history
         // walk, so the writer lock is released.
@@ -328,6 +366,9 @@ impl IndexSession {
             },
         )?;
         Shared::start_text(&this.shared);
+        // The catch-up is done and its link work queued: the history run
+        // waits for the links, then reads the history in the background.
+        Shared::start_deep_history(&this.shared);
         Ok(this)
     }
 
@@ -496,6 +537,7 @@ impl IndexSession {
         // Cancel first: a history walk winds down while the watcher stops.
         self.shared.cancel.store(true, Ordering::Relaxed);
         lock(&self.shared.walk_cancel).store(true, Ordering::Relaxed);
+        lock(&self.shared.deep_cancel).store(true, Ordering::Relaxed);
         let t = Instant::now();
         if let Some(w) = self.watcher.take() {
             w.stop();
@@ -503,6 +545,7 @@ impl IndexSession {
         // A batch that passed the cancel check just before it was set may
         // have swapped in a fresh walk flag: cancel that walk too.
         lock(&self.shared.walk_cancel).store(true, Ordering::Relaxed);
+        lock(&self.shared.deep_cancel).store(true, Ordering::Relaxed);
         let watcher = t.elapsed();
         let t = Instant::now();
         let pending: Vec<JoinHandle<()>> = std::mem::take(&mut *lock(&self.shared.history));
@@ -595,6 +638,7 @@ impl Shared {
         }
         if outcome.head_moved {
             Shared::start_history(this);
+            Shared::start_deep_history(this);
         }
         if !outcome.change.is_empty() {
             (this.events)(IndexEvent::Changed(outcome.change.clone()));
@@ -651,7 +695,22 @@ impl Shared {
                     continue;
                 }
             };
-            apply_or_reload(&self.graph, store, &change, None, self.links)?;
+            // Tests edges written or deleted (story #458): their sources'
+            // rows as the store now holds them, so the graph keeps matching.
+            let mut sources: Vec<atlas_core::NodeId> = diff
+                .tests_set
+                .iter()
+                .map(|e| e.src)
+                .chain(diff.tests_delete.iter().map(|&(src, _)| src))
+                .collect();
+            sources.sort_unstable();
+            sources.dedup();
+            let mut delta = atlas_graph::EdgeDelta::default();
+            for f in sources {
+                delta.files.push((f, store.file_edges_from(f)?));
+            }
+            let edges = (!delta.files.is_empty()).then_some(&delta);
+            apply_or_reload(&self.graph, store, &change, edges, self.links)?;
             drop(inner);
             *lock(&self.measure_lock_ms) = held.elapsed().as_secs_f64() * 1e3;
             return Ok(Some(summary));
@@ -776,10 +835,11 @@ impl Shared {
                 .as_ref()
                 .is_some_and(LinkState::has_work);
             let store = inner.store()?;
-            if busy
-                || crate::text::complete(store)?
-                || (this.links && !crate::measure::is_current(store)?)
-            {
+            if crate::text::complete(store)? {
+                this.text_pending.store(false, Ordering::SeqCst);
+                return Ok(false);
+            }
+            if busy || (this.links && !crate::measure::is_current(store)?) {
                 return Ok(false);
             }
             inner.text_started = true;
@@ -789,27 +849,35 @@ impl Shared {
             Ok(true) => {}
             Ok(false) => return,
             // Not an index failure: the fill is tried again at the next
-            // trigger.
-            Err(e) => return *lock(&this.text_error) = Some(e.to_string()),
+            // trigger; the history run does not wait for it.
+            Err(e) => {
+                this.text_pending.store(false, Ordering::SeqCst);
+                return *lock(&this.text_error) = Some(e.to_string());
+            }
         }
         let shared = Arc::clone(this);
         let spawned = std::thread::Builder::new()
             .name("atlas-text".into())
-            .spawn(move || match shared.fill_text() {
-                Ok(stats) => *lock(&shared.text_stats) = stats,
-                // Not an index failure: the table stays incomplete (flag
-                // 0), search says so, and the next session fills it again.
-                Err(e) => {
-                    *lock(&shared.text_error) = Some(e.to_string());
-                    let mut inner = lock(&shared.inner);
-                    let inner = &mut *inner;
-                    if let Some(store) = inner.session.current_mut() {
-                        let _ = inner.updater.set_text_fill(false, store);
+            .spawn(move || {
+                match shared.fill_text() {
+                    Ok(stats) => *lock(&shared.text_stats) = stats,
+                    // Not an index failure: the table stays incomplete
+                    // (flag 0), search says so, and the next session fills
+                    // it again.
+                    Err(e) => {
+                        *lock(&shared.text_error) = Some(e.to_string());
+                        let mut inner = lock(&shared.inner);
+                        let inner = &mut *inner;
+                        if let Some(store) = inner.session.current_mut() {
+                            let _ = inner.updater.set_text_fill(false, store);
+                        }
                     }
                 }
+                shared.text_pending.store(false, Ordering::SeqCst);
             });
-        if let Ok(h) = spawned {
-            *lock(&this.text_thread) = Some(h);
+        match spawned {
+            Ok(h) => *lock(&this.text_thread) = Some(h),
+            Err(_) => this.text_pending.store(false, Ordering::SeqCst),
         }
     }
 
@@ -951,6 +1019,125 @@ impl Shared {
         Ok(Some(stats))
     }
 
+    /// Store the git history and blame of the current `HEAD` on a new
+    /// thread (story #443). The run has a store connection of its own, so
+    /// saves go on while it reads and blames; it writes in batches, and what
+    /// it stored reaches the in-memory graph when the history rows are
+    /// written and again when it ends. A run for an older `HEAD` is
+    /// cancelled and the new one starts after it has stopped.
+    fn start_deep_history(this: &Arc<Shared>) {
+        if !this.history_on || this.cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let old = std::mem::replace(&mut *lock(&this.deep_cancel), Arc::clone(&cancel));
+        old.store(true, Ordering::Relaxed);
+        let shared = Arc::clone(this);
+        let spawned = std::thread::Builder::new()
+            .name("atlas-history-deep".into())
+            .spawn(move || shared.run_deep_history(&cancel));
+        if let Ok(h) = spawned {
+            let mut hs = lock(&this.history);
+            hs.retain(|t| !t.is_finished());
+            hs.push(h);
+        }
+    }
+
+    fn run_deep_history(&self, cancel: &Arc<AtomicBool>) {
+        let _gate = lock(&self.deep_gate);
+        let stop = || cancel.load(Ordering::Relaxed) || self.cancel.load(Ordering::Relaxed);
+        // After the links, then after the text fill (story #436): the walk
+        // and the blame use the cores the resolver and the fill would need,
+        // and the history writes would hold the store writer the fill's
+        // batches wait for. A fill whose measures have not come within
+        // TEXT_FIRST_MAX of the links is not waited for.
+        let mut links_done: Option<Instant> = None;
+        while !stop() {
+            let (links, text_started) = {
+                let inner = lock(&self.inner);
+                (inner.link_worker, inner.text_started)
+            };
+            if links {
+                links_done = None;
+            } else {
+                let since = *links_done.get_or_insert_with(Instant::now);
+                if !self.text_pending.load(Ordering::SeqCst)
+                    || (!text_started && since.elapsed() > TEXT_FIRST_MAX)
+                {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if stop() {
+            return;
+        }
+        let say = |e: &HistoryEvent| {
+            if let Some(f) = &self.on_history {
+                f(e);
+            }
+        };
+        let mut store = match Store::open(&self.index_file) {
+            Ok(s) => s,
+            Err(e) => return say(&HistoryEvent::Failed(e)),
+        };
+        let opts = HistoryOptions {
+            threads: (self.threads / 2).max(1),
+            blame: BlameMode::All,
+        };
+        // Once the graph could not take the history, the run is reported as
+        // failed and nothing after it is.
+        let broke = std::cell::Cell::new(false);
+        let events = |e: HistoryEvent| {
+            if broke.get() {
+                return;
+            }
+            match &e {
+                // The history rows and metrics are stored; blame follows.
+                HistoryEvent::BlameProgress { done: 0, .. } | HistoryEvent::Finished(_) => {
+                    if let Err(err) = self.refresh_history_metrics() {
+                        broke.set(true);
+                        return say(&HistoryEvent::Failed(err));
+                    }
+                }
+                HistoryEvent::Failed(err) if crate::is_cancelled(err) => return,
+                HistoryEvent::Failed(_) => {
+                    let _ = self.refresh_history_metrics();
+                }
+                _ => {}
+            }
+            say(&e);
+        };
+        let _ = index_history(&self.root, &opts, &mut store, &events, cancel);
+    }
+
+    /// Bring the history metrics of the in-memory graph up to what the
+    /// store holds.
+    fn refresh_history_metrics(&self) -> Result<()> {
+        use atlas_core::MetricKey;
+        const KEYS: [MetricKey; 5] = [
+            MetricKey::CommitCount,
+            MetricKey::LastCommitTime,
+            MetricKey::AuthorCount,
+            MetricKey::BlameLines,
+            MetricKey::TopAuthorLines,
+        ];
+        let reader = Store::open_read_only(&self.index_file)?;
+        let mut rows = Vec::new();
+        for key in KEYS {
+            rows.extend(reader.metrics(key)?.into_iter().map(|(id, v)| (id, key, v)));
+        }
+        drop(reader);
+        let mut inner = self.lock_inner();
+        let store = inner.store()?;
+        let change = {
+            let g = self.graph.read().unwrap_or_else(|e| e.into_inner());
+            metrics_change(&g, &KEYS, &rows)
+        };
+        apply_or_reload(&self.graph, store, &change, None, self.links)?;
+        Ok(())
+    }
+
     /// Read first-commit times for the current `HEAD` on a new thread.
     fn start_history(this: &Arc<Shared>) {
         if this.cancel.load(Ordering::Relaxed) {
@@ -1033,8 +1220,17 @@ fn measure_change(
     g: &Graph,
     rows: &[(atlas_core::NodeId, atlas_core::MetricKey, f64)],
 ) -> atlas_graph::GraphChange {
+    metrics_change(g, &crate::measure::KEYS, rows)
+}
+
+/// The same for any `keys` (the history metrics, story #443).
+fn metrics_change(
+    g: &Graph,
+    keys: &[atlas_core::MetricKey],
+    rows: &[(atlas_core::NodeId, atlas_core::MetricKey, f64)],
+) -> atlas_graph::GraphChange {
     let mut change = atlas_graph::GraphChange::default();
-    for key in crate::measure::KEYS {
+    for &key in keys {
         let mut new: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
         for &(id, k, v) in rows {
             if k == key

@@ -430,6 +430,65 @@ fn a_file_changed_on_disk_with_no_update_leaves_the_table_incomplete() {
     s.shutdown();
 }
 
+/// With links and history on, the history run starts once the text fill
+/// has ended: links, measures, the text fill, then history and blame.
+#[test]
+fn the_history_run_waits_for_the_text_fill() {
+    let git = |dir: &Path, args: &[&str]| {
+        std::process::Command::new("git")
+            .args(["-c", "user.name=A", "-c", "user.email=a@example.invalid"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    let (tmp, root) = repo(40);
+    if !git(&root, &["init", "-q"]) {
+        eprintln!("skipped: the git binary is not available");
+        return;
+    }
+    assert!(git(&root, &["add", "-A"]));
+    assert!(git(&root, &["commit", "-q", "-m", "one"]));
+    let cache = tmp.path().join("cache");
+    cold_without_text(&root, &cache, true);
+    let index = {
+        let dir =
+            atlas_graph::location::repo_dir_for(&cache, &root.canonicalize().unwrap()).unwrap();
+        atlas_graph::location::index_path(&dir)
+    };
+    // The text flag as the history run's first event sees it.
+    let seen: Arc<Mutex<Option<Option<String>>>> = Arc::default();
+    let sink = Arc::clone(&seen);
+    let listener: atlas_index::HistoryListener = Arc::new(move |e: &atlas_index::HistoryEvent| {
+        if matches!(e, atlas_index::HistoryEvent::Started) {
+            let st = Store::open_read_only(&index).unwrap();
+            *sink.lock().unwrap() = Some(st.meta(meta_key::TEXT_INDEX).unwrap());
+        }
+    });
+    let opts = SessionOptions {
+        threads: 2,
+        cache_root: Some(cache.clone()),
+        watch: false,
+        links: true,
+        text: true,
+        history: true,
+        on_history: Some(listener),
+        ..SessionOptions::new(&root)
+    };
+    let s = IndexSession::open(&opts, Box::new(|_| {})).expect("open");
+    s.wait_for_links();
+    let (tx, rx) = std::sync::mpsc::channel();
+    s.measure_in_background(move |r| {
+        let _ = tx.send(r.is_ok());
+    });
+    assert!(rx.recv().unwrap());
+    s.wait_for_text();
+    s.wait_for_history();
+    assert_eq!(flag(&s).as_deref(), Some("1"));
+    assert_eq!(*seen.lock().unwrap(), Some(Some("1".to_string())));
+    s.shutdown();
+}
+
 fn copy_tree(from: &Path, to: &Path) {
     for e in std::fs::read_dir(from).unwrap() {
         let e = e.unwrap();
