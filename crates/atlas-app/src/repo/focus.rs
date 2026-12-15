@@ -60,6 +60,8 @@ pub(super) struct FocusState {
     orders: u64,
     /// The page's own set (#348).
     page: Option<HighlightAsk>,
+    /// [`FocusState::built`] as a highlight request.
+    lit_ask: Option<HighlightAsk>,
     /// What the main thread was last told is lit; `None`: nothing.
     sent: Option<FocusShown>,
     /// The time from the ask to the first build, for the timing line.
@@ -102,12 +104,27 @@ impl FocusState {
         if ask == self.ask {
             return;
         }
+        // Only a new node is a new focus: the Possible toggle changes what
+        // it lights, not whether it is newer than a tool's set.
+        if ask.map(|a| a.node) != self.ask.map(|a| a.node) {
+            self.focus_order = self.stamp();
+        }
         self.ask = ask;
         self.seq += 1;
-        self.focus_order = self.stamp();
         self.asked_at = ask.map(|_| Instant::now());
         self.basis = None;
-        self.built = None;
+        self.set_built(None);
+    }
+
+    /// Keeps the focus built and its highlight, made once per focus so the
+    /// driver's every-pass compare is a pointer compare.
+    fn set_built(&mut self, built: Option<FocusBuilt>) {
+        self.lit_ask = built.as_ref().map(|f| HighlightAsk {
+            label: f.label.clone(),
+            nodes: f.files.clone().into(),
+            tiers: None,
+        });
+        self.built = built;
     }
 
     /// The page set a highlight, or cleared its own.
@@ -128,7 +145,9 @@ impl FocusState {
         let mut out = Refresh { symbol: None };
         let (Some(ask), Some((edges, graph, input)), true) = (self.ask, shown, ready) else {
             self.basis = None;
-            self.built = None;
+            if self.built.is_some() {
+                self.set_built(None);
+            }
             return out;
         };
         let basis = Basis {
@@ -145,6 +164,12 @@ impl FocusState {
         // A symbol: its file stands in at once; its own connections follow
         // from the index.
         let symbol = focus_links::is_symbol(graph, ask.node);
+        // A symbol's own focus stays lit while it is read again for the new
+        // connections or city: no flicker back to its file on every save.
+        if symbol && !first && self.built.as_ref().is_some_and(|f| f.lit.symbol) {
+            out.symbol = Some((self.seq, ask));
+            return out;
+        }
         let file_ask = if symbol {
             let ix = graph.ix(ask.node).and_then(|ix| graph.file(ix));
             match ix {
@@ -157,7 +182,7 @@ impl FocusState {
         } else {
             ask
         };
-        self.built = focus_links::build(edges, input, file_ask).map(|mut f| {
+        let built = focus_links::build(edges, input, file_ask).map(|mut f| {
             f.lit.node = ask.node.into();
             if symbol {
                 f.label = graph
@@ -167,6 +192,7 @@ impl FocusState {
             }
             f
         });
+        self.set_built(built);
         if first {
             self.build_ms = t.elapsed().as_secs_f64() * 1e3;
         }
@@ -189,7 +215,7 @@ impl FocusState {
             .as_ref()
             .is_some_and(|b| b.seq == seq && Arc::ptr_eq(&b.input, input));
         if current && let Some(b) = built {
-            self.built = Some(b);
+            self.set_built(Some(b));
         }
     }
 
@@ -202,12 +228,7 @@ impl FocusState {
     /// The set the map should light now.
     pub fn highlight(&self) -> Option<HighlightAsk> {
         if self.focus_lit() {
-            let f = self.built.as_ref()?;
-            return Some(HighlightAsk {
-                label: f.label.clone(),
-                nodes: f.files.clone().into(),
-                tiers: None,
-            });
+            return self.lit_ask.clone();
         }
         self.page.clone()
     }
@@ -332,6 +353,14 @@ mod tests {
         f.page(Some(page("Blast radius")));
         assert_eq!(f.highlight(), Some(page("Blast radius")));
         assert_eq!(f.take_update(), Some(None));
+        // The Possible toggle is not a new focus: the tool's set stays lit.
+        f.ask(Some(FocusAsk {
+            node: file,
+            include_possible: true,
+        }));
+        f.refresh(Some((&g, &g, &input)), true);
+        assert_eq!(f.highlight(), Some(page("Blast radius")));
+        assert!(f.take_update().is_none());
         // Esc: the selection goes; the tool's set stays.
         f.ask(None);
         f.refresh(Some((&g, &g, &input)), true);
@@ -378,5 +407,6 @@ mod tests {
         assert_eq!(f.built.as_ref(), Some(&mine));
         f.symbol_built(f.seq, Some(other.clone()), &input);
         assert_eq!(f.built.as_ref(), Some(&other));
+        assert_eq!(f.highlight().unwrap().nodes[..], other.files[..]);
     }
 }

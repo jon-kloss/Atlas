@@ -294,7 +294,17 @@ impl Session {
                 node,
                 include_possible: s.focus_links.include_possible,
             });
+        // The counts of another node are never shown for this one: they go
+        // until the repository thread lights the new focus.
+        let stale = s
+            .focus_links
+            .lit
+            .as_ref()
+            .is_some_and(|l| ask.is_none_or(|a| l.node.parse().ok() != Some(a.node)));
         self.repo_requests.push(RepoRequest::Focus(ask));
+        if stale {
+            self.set_focus_lit(None);
+        }
     }
 
     /// What the focus lights now (#536), or nothing: `focusLinksChanged`.
@@ -467,17 +477,19 @@ impl Session {
     /// Publishes `event` if there is one. Never blocks. A new selection
     /// is also a new focus (#536), whatever changed it.
     pub fn publish(&mut self, event: Option<ApiEvent>) -> bool {
-        if let Some(ApiEvent::SelectionChanged { .. }) = &event {
-            self.ask_focus();
-        }
-        match event {
+        let selection = matches!(event, Some(ApiEvent::SelectionChanged { .. }));
+        let published = match event {
             Some(e) => {
                 self.hub.publish(e);
                 self.published += 1;
                 true
             }
             None => false,
+        };
+        if selection {
+            self.ask_focus();
         }
+        published
     }
 
     /// Navigation's state (#129).

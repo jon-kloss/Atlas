@@ -242,7 +242,7 @@ impl<'a> Collect<'a> {
                 uses: self.uses.len() as u32,
                 used_by: self.used_by.len() as u32,
                 ribbons: ribbons.len() as u32,
-                grouped: set.stats.grouped > 0 || set.stats.dropped_ends > 0,
+                grouped: set.stats.grouped > 0,
                 symbol,
             },
             ribbons,

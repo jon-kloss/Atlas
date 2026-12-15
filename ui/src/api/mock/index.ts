@@ -176,7 +176,7 @@ export function createMockBackend(
   let orders = 0;
   let pageOrder = 0;
   let focusOrder = 0;
-  const relight = () => {
+  const relight = (newPage = false) => {
     const s = current();
     const ready = s.links.phase === "ready" || s.links.phase === "updating";
     const focus =
@@ -193,7 +193,7 @@ export function createMockBackend(
       const same = s.highlight != null && s.highlight.label === label && JSON.stringify(litFiles) === JSON.stringify(focus.files);
       if (!same) publish({ type: "highlightChanged", highlight: lightUp(label, focus.files) });
     } else if (page != null) {
-      if (s.highlight == null || s.highlight.label !== page.label) {
+      if (newPage || s.highlight == null || s.highlight.label !== page.label) {
         publish({ type: "highlightChanged", highlight: lightUp(page.label, page.nodes) });
       }
     } else {
@@ -223,8 +223,8 @@ export function createMockBackend(
       }
       page = { label, nodes: [...nodes] };
       pageOrder = ++orders;
-      publish({ type: "highlightChanged", highlight: lightUp(label, nodes) });
-      relight();
+      // One highlightChanged per call, as Rust.
+      relight(true);
     },
     async clearHighlight() {
       page = null;

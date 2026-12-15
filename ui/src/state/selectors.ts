@@ -112,7 +112,10 @@ export const useChangedFiles = (store: AtlasStore = atlasStore): ChangedFiles =>
 export const useHighlight = (store: AtlasStore = atlasStore): Highlight | null =>
   useStore(store, pick.highlight) ?? null;
 /** The focus (#536): what the selection lights, and the Possible toggle. */
-export const useFocusLinks = (store: AtlasStore = atlasStore): FocusLinks => useStore(store, pick.focusLinks);
+/** An older shell sends no focus: nothing lit, Possible off. */
+const NO_FOCUS: FocusLinks = { includePossible: false, lit: null };
+export const useFocusLinks = (store: AtlasStore = atlasStore): FocusLinks =>
+  useStore(store, pick.focusLinks) ?? NO_FOCUS;
 /** Moves when plots are added, removed or moved: the minimap fetches again. */
 export const useLayoutGeneration = (store: AtlasStore = atlasStore): number =>
   useStore(store, pick.layoutGeneration);

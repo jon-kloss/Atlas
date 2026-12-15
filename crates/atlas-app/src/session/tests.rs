@@ -912,9 +912,13 @@ fn a_selection_asks_for_a_focus_and_the_toggle_goes_with_it() {
         lit: Some(lit),
     };
     assert_eq!(hub.snapshot().unwrap().focus_links, want);
+    // Another selection: the old counts go at once, never shown for it.
+    call(&mut s, &h, SessionCommand::Select(id(9))).unwrap();
+    assert_eq!(s.take_repo_requests(), [ask(9, true)]);
+    assert_eq!(hub.snapshot().unwrap().focus_links.lit, None);
     let got: Vec<_> = events(&hub, &log)
         .into_iter()
         .filter(|e| matches!(e, ApiEvent::FocusLinksChanged { .. }))
         .collect();
-    assert_eq!(got.len(), 2, "{got:?}");
+    assert_eq!(got.len(), 3, "{got:?}");
 }
