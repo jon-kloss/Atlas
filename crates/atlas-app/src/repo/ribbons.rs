@@ -310,10 +310,11 @@ pub fn run(rx: &Receiver<RibbonMsg>, out: &Sender<RepoUpdate>, wake: &Waker) {
         let Some((shown, mut timing, _)) = h.step(msgs, &mut || waiting(rx)) else {
             return;
         };
-        timing.table_ms = sum(table_ms.take(), timing.table_ms);
+        timing.table_ms = timing.table_ms.or(table_ms.take());
         if timing.view_ms.is_some() || (shown.is_some() && timing.table_ms.is_some()) {
-            let grain = shown.as_ref().and_then(|s| s.grain);
-            eprintln!("{}", line(grain, h.sent_len(), &timing));
+            let held = h.sent_len();
+            let grain = if held > 0 { h.grain } else { None };
+            eprintln!("{}", line(grain, held, &timing));
         } else {
             table_ms = timing.table_ms;
         }
@@ -516,6 +517,7 @@ mod tests {
             RibbonMsg::Grain(Some(Grain::District)),
         ]);
         let before = h.output(&mut StepTiming::default()).unwrap();
+        assert!(!before.ribbons.is_empty(), "the fixture must have highways");
         let table = h.table().cloned();
         // History lands: changes-with edges between far files.
         let mut files = Vec::new();
@@ -553,7 +555,6 @@ mod tests {
         assert!(t.patched.is_some(), "the rows did change");
         assert!(h.output(&mut t).is_none(), "no highway changed");
         assert_eq!(h.table().cloned(), table);
-        assert!(!before.ribbons.is_empty());
     }
 
     #[test]
