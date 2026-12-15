@@ -10,7 +10,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../api/client";
 import { InputSurface } from "../input/InputSurface";
-import { setLayout } from "../state/store";
+import { closeTool, setLayout } from "../state/store";
 import { useLayoutState, useOpenTool, useRepo, useSearchOpen } from "../state/selectors";
 import { SearchBox, SearchKey } from "../search/SearchBox";
 import { searchPlace } from "../search/model";
@@ -125,7 +125,7 @@ export function Layout() {
             <SearchBox />
           </SearchRegion>
         )}
-        <ToolRail panel={openTool != null ? <OpenToolPanel /> : undefined}>
+        <ToolRail panel={openTool != null ? <OpenToolPanel /> : undefined} onEscape={closeTool}>
           <RailButtons />
         </ToolRail>
         <MapCorner>
