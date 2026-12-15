@@ -11,7 +11,7 @@
 
 .inspector-title-row {
   /* Clear of the collapse chevron, 28px wide at the panel's top right (#487). */
-  padding-right: calc(28px + var(--space-3));
+  padding-right: calc(28px + var(--space-3) * 2);
   display: flex;
   align-items: flex-start;
   gap: var(--space-4);
@@ -245,6 +245,11 @@
 
 .inspector-actions {
   flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+  max-width: 11em;
 }
 
 .inspector-action {
@@ -268,13 +273,9 @@
 }
 
 .inspector-action-reason {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+  font-size: var(--text-xs);
+  color: var(--quiet-text);
+  text-align: right;
 }
 
 .edge-row {

@@ -47,3 +47,17 @@ test("focus does not land on the collapse button on load", async ({ open, page }
   const label = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? null);
   expect(label).not.toBe("Collapse inspector");
 });
+
+for (const [what, node] of [["module", "0000000000000020"], ["district", "0000000000000030"]] as const) {
+  test(`a ${what}'s disabled Open in editor shows its reason`, async ({ page, open, shot }) => {
+    await open("inspector");
+    await page.evaluate(`(async () => {
+      await import("/e2eApi.js");
+      await window.__atlasApi.select(${JSON.stringify(node)});
+    })()`);
+    const inspector = page.locator('[data-region="inspector"]');
+    await expect(inspector.getByTestId("open-in-editor")).toBeDisabled();
+    await expect(inspector.locator(".inspector-action-reason")).toBeVisible();
+    await shot(`inspector-reason-${what}`);
+  });
+}
