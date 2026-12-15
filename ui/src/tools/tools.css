@@ -209,6 +209,9 @@
   cursor: pointer;
 }
 .path-option:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
 
 .export {
   margin: var(--space-4) 0;
