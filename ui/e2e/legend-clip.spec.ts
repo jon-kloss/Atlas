@@ -98,3 +98,39 @@ for (const theme of themes) {
     await page.screenshot({ path: info.outputPath(`cue-${theme}.png`) });
   });
 }
+
+// Issue #522 comment: the lit line of a blast radius wraps to three lines.
+for (const size of [{ width: 1280, height: 800 }, { width: 1024, height: 640 }] as const) {
+  test(`blast radius lit with Tools open: legend and panel both reachable, ${size.width}x${size.height}`, async ({ page, open }, info) => {
+    await page.setViewportSize(size);
+    await open("links");
+    await page.getByRole("navigation", { name: "Tool rail" }).getByRole("button", { name: "Tools" }).click();
+    const panel = page.getByLabel("Tool panel");
+    await page.evaluate(`(async () => { await import("/e2eApi.js"); await window.__atlasApi.select("0000000000000001"); })()`);
+    await panel.getByRole("checkbox", { name: "Include Possible connections" }).check();
+    await expect(panel.getByTestId("blast-answer")).toBeVisible();
+    await expect(page.getByTestId("legend-highlight")).toContainText("Blast radius");
+    const legend = await reach(page, '[data-region="map-corner"]', ".shape-key");
+    expect(legend.reachable, "the Shapes row can be brought fully into view").toBe(true);
+    if (legend.overflows) expect(legend.gutter).toBeGreaterThanOrEqual(8);
+    // Both ends of the panel: the Depth control at the top and the answer at the bottom.
+    const ends = await panel.evaluate((el) => {
+      const host = el as HTMLElement;
+      const inView = (t: Element) => {
+        const b = t.getBoundingClientRect();
+        const h = host.getBoundingClientRect();
+        return b.top >= h.top - 0.5 && b.bottom <= h.bottom + 0.5;
+      };
+      const depth = host.querySelector(".depth-control");
+      // Bring the control to the top edge by scrolling: it must fit the panel then.
+      if (depth) host.scrollTop += depth.getBoundingClientRect().top - host.getBoundingClientRect().top;
+      const top = depth ? inView(depth) : false;
+      host.scrollTop = host.scrollHeight;
+      const answer = host.querySelector("[data-testid='blast-answer'] > :last-child");
+      return { top, bottom: answer ? inView(answer) : false };
+    });
+    expect(ends.top, "the Depth control can be scrolled fully into view").toBe(true);
+    expect(ends.bottom, "the answer's last row is fully in view at the bottom").toBe(true);
+    await page.screenshot({ path: info.outputPath(`blast-lit-${size.width}x${size.height}.png`) });
+  });
+}
