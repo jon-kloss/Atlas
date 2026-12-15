@@ -2040,3 +2040,37 @@ fn inline_tests_added_and_removed_are_measured_again() {
     assert_edges_match_store(&s, "after the last measure");
     s.shutdown();
 }
+
+/// Bug #496: which definitions a file sees by name depends on the crate a
+/// module is in. Moving `mod helpers;` from the library to the binary
+/// takes `helpers.rs` out of what the integration test sees, and back.
+#[test]
+fn moving_a_mod_between_crates_re_resolves_who_sees_it() {
+    let r = new_repo();
+    put(&r.root, "Cargo.toml", "[package]\nname = \"demo\"\n");
+    put(&r.root, "src/lib.rs", "mod helpers;\n");
+    put(&r.root, "src/main.rs", "fn main() {}\n");
+    put(&r.root, "src/helpers.rs", "pub fn unique_helper() {}\n");
+    put(
+        &r.root,
+        "tests/it.rs",
+        "#[test]\nfn t() {\n    unique_helper();\n}\n",
+    );
+    let mut s = open(&r);
+    put(&r.root, "src/lib.rs", "\n");
+    put(&r.root, "src/main.rs", "mod helpers;\n\nfn main() {}\n");
+    step(
+        &mut s,
+        &r,
+        changed(&["src/lib.rs", "src/main.rs"]),
+        "mod moved to the binary",
+    );
+    put(&r.root, "src/lib.rs", "mod helpers;\n");
+    put(&r.root, "src/main.rs", "fn main() {}\n");
+    step(
+        &mut s,
+        &r,
+        changed(&["src/lib.rs", "src/main.rs"]),
+        "mod moved back to the library",
+    );
+}

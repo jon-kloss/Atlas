@@ -788,3 +788,25 @@ fn unwritable_stderr_does_not_panic() {
     assert_eq!(res.status.code(), Some(141));
     let _ = std::fs::remove_dir_all(&out);
 }
+
+#[test]
+fn index_links_refuses_zero_threads() {
+    let repo = fixture_repo("il-zero");
+    let out = temp_dir("il-zero-out");
+    let o = bin()
+        .args([
+            "index-links",
+            "--host-label",
+            "test",
+            "--threads",
+            "0",
+            "--repo",
+        ])
+        .arg(&repo)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("at least 1"));
+}
