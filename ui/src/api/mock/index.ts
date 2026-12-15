@@ -220,7 +220,7 @@ export function createMockBackend(
       if (repo == null) {
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
       }
-      return structuredClone(mockRepoOverview(scenario.nodes, repo.name));
+      return structuredClone(mockRepoOverview(scenario.nodes, repo.name, units));
     },
     async listRankedFiles(container, lens) {
       if (current().repo == null) {

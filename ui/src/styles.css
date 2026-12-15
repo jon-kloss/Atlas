@@ -18,6 +18,13 @@
   outline: none;
 }
 
+/* Focus is always visible on the map (SDD 17.4, #520): an inset ring on the
+   map area's edge, inside the window so nothing clips it. */
+.input-surface:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
 .over-scene {
   pointer-events: none;
   position: absolute;

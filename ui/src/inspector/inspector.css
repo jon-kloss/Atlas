@@ -267,6 +267,11 @@
   background: var(--hover);
 }
 
+.inspector-action:active:not(:disabled) {
+  background: var(--accent-glow);
+  border-color: var(--accent);
+}
+
 .inspector-action:disabled {
   color: var(--quiet-text);
   cursor: default;

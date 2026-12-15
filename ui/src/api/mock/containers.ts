@@ -106,15 +106,15 @@ export function mockContainerOverview(all: readonly NodeRef[], node: NodeRef): O
   return undefined;
 }
 
-/** The facts about the whole mock repository. */
-export function mockRepoOverview(all: readonly NodeRef[], name: string): Overview {
+/** The facts about the whole mock repository. `units` is the city's unit count, as the minimap shows it (#520). */
+export function mockRepoOverview(all: readonly NodeRef[], name: string, units: number): Overview {
   const files = filesOf(all, SMALL_REGION);
   return {
     kind: "repo",
     name,
     files: files.length,
     lines: String(sum(files)),
-    units: all.filter((n) => n.kind === "unit").length,
+    units,
     languages: languages(files),
     kinds: files.length > 0 ? [{ kind: "source", files: files.length }] : [],
   };
