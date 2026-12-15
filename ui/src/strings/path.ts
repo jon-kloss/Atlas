@@ -21,6 +21,9 @@ export const pathTool = {
   clear: "Clear",
   clearSlot: (slot: string): string => `Clear ${slot}`,
   possibleLeftOut: "Possible connections are left out of paths: only connections Atlas is at least fairly sure of are followed.",
+  /** A path's weakest link, when Rust says (level 3: how far to trust it). */
+  weakest: (c: string): string => `Weakest link: ${c}`,
+  possibleBox: "Include Possible connections",
   needTwo: "Pick two nodes to see how they connect.",
   sameNode: "Both ends are the same node.",
   loading: "Looking for paths…",

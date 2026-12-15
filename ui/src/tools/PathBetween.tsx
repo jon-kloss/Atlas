@@ -14,7 +14,7 @@ import { ApiFailure } from "../api/backend";
 import type { LinksFrame } from "../api/frame";
 import { useLinks, useSelection } from "../state/selectors";
 import { pathTool as text } from "../strings/path";
-import { MAX_PATHS, chains, pathLight, pathSummary } from "./path";
+import { MAX_PATHS, PATHS_TAKE_POSSIBLE, chains, pathLight, pathSummary, weakestLink } from "./path";
 
 type Answer =
   | { status: "idle" }
@@ -163,7 +163,7 @@ export function PathBetween() {
           </button>
         </div>
       </div>
-      <p className="quiet tool-note">{text.possibleLeftOut}</p>
+      {!PATHS_TAKE_POSSIBLE && <p className="quiet tool-note">{text.possibleLeftOut}</p>}
       {links.phase === "off" || links.phase === "resolving" ? (
         <p className="quiet tool-note" data-testid="path-links">
           {text.linksOff}
@@ -309,6 +309,11 @@ function PathAnswer({
         <p className="quiet tool-note">{text.cap(MAX_PATHS)}</p>
       )}
       <p className="quiet tool-note">{text.onMap}</p>
+      {weakestLink(chain) && (
+        <p className="quiet tool-note" data-testid="path-weakest">
+          {text.weakest(weakestLink(chain)!)}
+        </p>
+      )}
       <ol className="file-list" aria-label={text.steps(chosen + 1)}>
         {chain.steps.map((s, i) => (
           <li key={`${s.id}-${i}`}>

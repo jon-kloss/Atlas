@@ -79,6 +79,21 @@ test("a path: the chain of files, lit on the map, flown to its start", async () 
   // Possible connections are left out, and the panel says so.
   expect(within(panel).getByText(/Possible connections are left out of paths/)).toBeTruthy();
   expect(within(panel).queryByRole("checkbox")).toBeNull();
+  // The mock gives no confidence per step: nothing is shown for it.
+  expect(screen.queryByTestId("path-weakest")).toBeNull();
+});
+
+test("when rows carry a confidence, the chosen path shows its weakest link", async () => {
+  const real = api.getPathsBetween.bind(api);
+  vi.spyOn(api, "getPathsBetween").mockImplementation(async (f, t, m) => {
+    const one = await real(f, t, m);
+    return { ...one, rows: one.rows.map((r, i) => ({ ...r, confidence: i === 0 ? ("exact" as const) : ("likely" as const) })) };
+  });
+  const panel = openPath();
+  await pick(panel, "From", lib.id);
+  await pick(panel, "To", main.id);
+  await waitFor(() => expect(screen.getByTestId("path-weakest").textContent).toBe("Weakest link: likely"));
+  void panel;
 });
 
 test("the other way round: the answer says which direction it found", async () => {
