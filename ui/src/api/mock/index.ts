@@ -38,6 +38,7 @@ import { mockRects } from "./minimap.ts";
 import { createMockLinks } from "./links.ts";
 import { mockLight, mockMarks } from "./highlight.ts";
 import { createMockSearch, searchSymbolOf } from "./search.ts";
+import { createMockExport } from "./export.ts";
 
 export { scenarios };
 
@@ -279,6 +280,7 @@ export function createMockBackend(
       () => current().index.phase !== "indexing",
       scenario.search,
     ),
+    ...createMockExport(),
     async setUnsaved(node, unsaved) {
       // As Rust: clearing always works.
       if (unsaved) requireRepo();
