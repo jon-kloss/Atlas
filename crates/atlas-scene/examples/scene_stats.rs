@@ -7,7 +7,10 @@
 //! `--synth-graph` uses `atlas_graph::synth`, which has file-to-file edges;
 //! `--synthetic` has none. With `--store`, the edges of a store written
 //! with `atlas index --links` are loaded. Ribbons are then counted per zoom
-//! level that shows highways (Systems: districts, Modules: modules).
+//! level that shows highways (Systems: districts, Modules: modules), with
+//! hub edges kept and left out (SDD 6.3). The landmarks (the ten files of
+//! highest reach, SDD 10) and the hubs are listed, so a tester can check a
+//! real repository's.
 //!
 //! The layout is planned and surveyed here from the graph (units from Unit
 //! nodes, files with their line counts); the app will use its lock file.
@@ -20,9 +23,9 @@ use atlas_graph::{Graph, Load, NodeRow, Store};
 use atlas_layout::districts::{Grouping, UnitRef};
 use atlas_layout::model::{FileIn, Measure};
 use atlas_layout::{plan_tree_named, survey};
-use atlas_scene::from_graph::{OwnedSceneInput, lens_values, names, scene_input};
+use atlas_scene::from_graph::{OwnedSceneInput, hubs_of, lens_values, names, scene_input};
 use atlas_scene::ribbons::{Grain, ViewParams, crosses_sibling_plate, graph::table_from_graph};
-use atlas_scene::{LensId, SceneData, Shape, ZoomLevel};
+use atlas_scene::{BuildingFlags, LensId, SceneData, Shape, ZoomLevel};
 
 fn synthetic(n: usize) -> Store {
     let mut store = Store::in_memory().expect("store");
@@ -222,6 +225,7 @@ fn main() {
         table.modules.len(),
         table.files.len()
     );
+    marks(&graph, &out, &data);
     ribbons(&graph, &out);
     let max = |v: &[f32]| v.iter().copied().fold(0.0f32, f32::max);
     println!(
@@ -231,10 +235,65 @@ fn main() {
     );
 }
 
-/// Ribbons per zoom level that shows highways, Possible edges off and on.
+/// Hubs listed in full up to this many; above it, the count and the first
+/// ones.
+const HUBS_LISTED: usize = 20;
+
+/// The landmarks (by reach, ties by path, as the scene marks them) and the
+/// hubs, and how many of each have a spot for their label.
+fn marks(graph: &Graph, out: &OwnedSceneInput, data: &SceneData) {
+    let flagged = |flag: BuildingFlags| -> Vec<usize> {
+        out.source
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.flags.contains(flag))
+            .map(|(i, _)| i)
+            .collect()
+    };
+    let spots = |flag: BuildingFlags| data.spots.iter().filter(|s| s.flags & flag.0 != 0).count();
+    let path = |i: usize| String::from_utf8_lossy(graph.path(out.graph_ix[i])).into_owned();
+    let reach = |i: usize| graph.metric(MetricKey::Reach, out.graph_ix[i]);
+    let mut landmarks = flagged(BuildingFlags::LANDMARK);
+    landmarks.sort_by(|&a, &b| {
+        let r = |i| reach(i).unwrap_or(0.0);
+        r(b).total_cmp(&r(a)).then_with(|| path(a).cmp(&path(b)))
+    });
+    println!(
+        "landmarks: {} ({} with a label spot){}",
+        landmarks.len(),
+        spots(BuildingFlags::LANDMARK),
+        if landmarks.is_empty() {
+            "; none until reach is measured (`atlas index --links`)"
+        } else {
+            ""
+        }
+    );
+    for (n, &i) in landmarks.iter().enumerate() {
+        let r = reach(i).map_or_else(|| "-".to_owned(), |r| format!("{r}"));
+        println!("  {:>2}. reach {r:>8}  {}", n + 1, path(i));
+    }
+    let mut hubs = flagged(BuildingFlags::HUB);
+    hubs.sort_by_key(|&i| path(i));
+    println!(
+        "hubs: {} ({} with a label spot)",
+        hubs.len(),
+        spots(BuildingFlags::HUB)
+    );
+    for &i in hubs.iter().take(HUBS_LISTED) {
+        println!("  {}", path(i));
+    }
+    if hubs.len() > HUBS_LISTED {
+        println!("  and {} more", hubs.len() - HUBS_LISTED);
+    }
+}
+
+/// Ribbons per zoom level that shows highways, Possible edges off and on,
+/// with hub edges kept and left out.
 fn ribbons(graph: &Graph, out: &OwnedSceneInput) {
     let t = Instant::now();
-    let table = table_from_graph(graph, out, &[]);
+    let hubs = hubs_of(graph, out);
+    let table = table_from_graph(graph, out, &hubs);
     let s = table.stats();
     println!(
         "ribbon table    {:>9.1} ms, {} rows; edge count between modules {}, inside modules {}, unplaced {}",
@@ -250,40 +309,48 @@ fn ribbons(graph: &Graph, out: &OwnedSceneInput) {
             continue;
         };
         for include_possible in [false, true] {
-            let t = Instant::now();
-            let set = table.view(
-                city,
-                &ViewParams {
-                    grain,
-                    include_possible,
-                    ..ViewParams::default()
-                },
-            );
-            let t_view = ms(t);
-            let st = set.stats;
-            let cross = set
-                .ribbons
-                .iter()
-                .filter(|r| crosses_sibling_plate(city, r))
-                .count();
-            println!(
-                "  ribbons {level:?} ({grain:?} grain, possible {}): {} of {} pairs, {} merged up; dropped {} pairs (ends met {}, count {}; no parent {}, count {}); {:.1} ms",
-                if include_possible { "on" } else { "off" },
-                set.ribbons.len(),
-                st.pairs,
-                st.merged_pairs,
-                st.dropped_pairs,
-                st.dropped_met_pairs,
-                st.dropped_met,
-                st.dropped_top_pairs,
-                st.dropped_top,
-                t_view
-            );
-            println!(
-                "    {cross} of {} ribbons have a straight 2D segment over a sibling plate ({:.0}%)",
-                set.ribbons.len(),
-                cross as f64 * 100.0 / set.ribbons.len().max(1) as f64
-            );
+            for leave_out_hubs in [false, true] {
+                let t = Instant::now();
+                let set = table.view(
+                    city,
+                    &ViewParams {
+                        grain,
+                        include_possible,
+                        leave_out_hubs,
+                        ..ViewParams::default()
+                    },
+                );
+                let t_view = ms(t);
+                let st = set.stats;
+                println!(
+                    "  ribbons {level:?} ({grain:?} grain, possible {}, hubs {}): {} of {} pairs, {} merged up; dropped {} pairs (ends met {}, count {}; no parent {}, count {}); hub edges left out {}; {:.1} ms",
+                    if include_possible { "on" } else { "off" },
+                    if leave_out_hubs { "left out" } else { "kept" },
+                    set.ribbons.len(),
+                    st.pairs,
+                    st.merged_pairs,
+                    st.dropped_pairs,
+                    st.dropped_met_pairs,
+                    st.dropped_met,
+                    st.dropped_top_pairs,
+                    st.dropped_top,
+                    st.left_out_hubs,
+                    t_view
+                );
+                if leave_out_hubs {
+                    continue;
+                }
+                let cross = set
+                    .ribbons
+                    .iter()
+                    .filter(|r| crosses_sibling_plate(city, r))
+                    .count();
+                println!(
+                    "    {cross} of {} ribbons have a straight 2D segment over a sibling plate ({:.0}%)",
+                    set.ribbons.len(),
+                    cross as f64 * 100.0 / set.ribbons.len().max(1) as f64
+                );
+            }
         }
     }
 }

@@ -75,7 +75,56 @@ fn world() -> World {
     }
 }
 
+/// The same city with its ten landmarks and three hubs crowded together,
+/// as a real repository's often are: the ten tallest files of one district,
+/// and three more files of it as hubs (#604).
+fn crowded_world() -> World {
+    let city = generate(&SyntheticParams {
+        buildings: 20_000,
+        seed: 7,
+        ..SyntheticParams::default()
+    });
+    let mut files = synthetic_input(&city, 7);
+    let district = |f: usize| city.modules[city.buildings[f].module as usize].parent;
+    let d = district(500);
+    let mut members: Vec<u32> = (0..files.len() as u32)
+        .filter(|&f| district(f as usize) == d)
+        .collect();
+    members.sort_by(|&a, &b| {
+        let h = |f: u32| city.buildings[f as usize].height;
+        h(b).total_cmp(&h(a)).then(a.cmp(&b))
+    });
+    assert!(members.len() >= 13, "district too small");
+    let landmarks: Vec<u32> = members[..10].to_vec();
+    let hubs: Vec<u32> = members[10..13].to_vec();
+    for &f in &landmarks {
+        files[f as usize].flags |= BuildingFlags::LANDMARK;
+        files[f as usize].shape = Shape::Tower;
+    }
+    for &f in &hubs {
+        files[f as usize].flags |= BuildingFlags::HUB;
+    }
+    let scene = SceneData::build(
+        &SceneInput::new(&city, &files, synthetic_unit_count(&city)),
+        LEAF_CELLS,
+    );
+    let mut landmarks = landmarks;
+    landmarks.sort_unstable();
+    let mut hubs = hubs;
+    hubs.sort_unstable();
+    World {
+        scene,
+        extent: city.extent,
+        landmarks,
+        hubs,
+    }
+}
+
 fn place(w: &World, cam: &Cam, level: ZoomLevel) -> Vec<PlacedLabel> {
+    place_at(w, cam, level, 1.0)
+}
+
+fn place_at(w: &World, cam: &Cam, level: ZoomLevel, scale: f32) -> Vec<PlacedLabel> {
     let view = cam.view();
     let sel: Selection = select(
         &w.scene,
@@ -99,7 +148,10 @@ fn place(w: &World, cam: &Cam, level: ZoomLevel) -> Vec<PlacedLabel> {
         version: 1,
         floors: None,
     };
-    let mut labeler = Labeler::new(LabelParams::default());
+    let mut labeler = Labeler::new(LabelParams {
+        scale,
+        ..LabelParams::default()
+    });
     labeler
         .place(&frame, &SyntheticLabels, &Measure, Budget::Steps(u32::MAX))
         .to_vec()
@@ -201,4 +253,52 @@ fn files_without_flags_have_no_spots() {
         LEAF_CELLS,
     );
     assert!(scene.spots.is_empty());
+}
+
+/// Labels never overlap: each pair of boxes is disjoint.
+fn assert_no_overlap(labels: &[PlacedLabel], what: &str) {
+    for (i, a) in labels.iter().enumerate() {
+        for b in &labels[i + 1..] {
+            let (r, o) = (a.rect, b.rect);
+            assert!(
+                !(r[0] < o[2] && o[0] < r[2] && r[1] < o[3] && o[1] < r[3]),
+                "{what}: {:?} {:?} overlaps {:?} {:?}",
+                a.key.kind,
+                a.text,
+                b.key.kind,
+                b.text
+            );
+        }
+    }
+}
+
+#[test]
+fn crowded_landmarks_are_all_labelled_in_the_whole_view() {
+    // #604: ten landmarks a few pixels apart in one district at Systems
+    // level; all ten on screen, so all ten are labelled inside the 60,
+    // nothing overlapping, at the display scales of a plain and a HiDPI
+    // screen of 2560 by 1440.
+    let w = crowded_world();
+    for (tilt, heading) in [(0.0, 0.0), (0.5, 0.0), (0.9, 0.7)] {
+        let mut cam = whole_city(&w);
+        cam.tilt = tilt;
+        cam.heading = heading;
+        for scale in [1.0, 2.0] {
+            let what = format!("tilt {tilt}, scale {scale}");
+            let labels = place_at(&w, &cam, ZoomLevel::Systems, scale);
+            assert!(labels.len() <= 60, "{what}: {} labels", labels.len());
+            let want: Vec<u64> = w.landmarks.iter().map(|&f| u64::from(f)).collect();
+            assert_eq!(ids(&labels, LabelKind::Landmark), want, "{what}");
+            // Hub marks come after the names: all three at scale 1; at
+            // scale 2 the district is too crowded for every one.
+            let hubs: Vec<u64> = w.hubs.iter().map(|&f| u64::from(f)).collect();
+            let got = ids(&labels, LabelKind::Hub);
+            if scale == 1.0 {
+                assert_eq!(got, hubs, "{what}");
+            } else {
+                assert!(got.iter().all(|h| hubs.contains(h)), "{what}");
+            }
+            assert_no_overlap(&labels, &what);
+        }
+    }
 }
