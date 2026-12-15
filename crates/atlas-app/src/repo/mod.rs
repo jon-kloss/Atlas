@@ -23,6 +23,7 @@
 //! layout lock and the log live in the cache folder (SDD 18.4, 20).
 
 pub mod briefing;
+pub mod custom_lens;
 mod driver;
 pub mod highlight;
 pub mod lenses;
@@ -105,6 +106,7 @@ pub fn scene_lens(lens: LensId) -> atlas_scene::LensId {
         LensId::Dependencies => atlas_scene::LensId::Dependencies,
         LensId::Cycles => atlas_scene::LensId::Cycles,
         LensId::Unused => atlas_scene::LensId::Unused,
+        LensId::Custom => atlas_scene::LensId::Custom,
     }
 }
 
@@ -189,6 +191,8 @@ impl OpenTiming {
 pub enum RepoUpdate {
     /// The checked-out branch, once read (`None`: detached or no git).
     Branch(Option<String>),
+    /// The short commit id when `HEAD` is detached (#587); `None` otherwise.
+    Detached(Option<String>),
     /// Whether the folder is a Git repository, and a shallow one (#136).
     Git(atlas_api::GitState),
     Index(IndexState),
@@ -412,6 +416,11 @@ impl RepoSession {
 
     pub fn set_theme(&self, theme: atlas_api::Theme) {
         self.send(Msg::Theme(theme));
+    }
+
+    /// The values of the Custom lens, read from the user's file (#561).
+    pub fn set_custom_lens(&self, values: Arc<atlas_scene::CustomValues>) {
+        self.send(Msg::CustomLens(values));
     }
 
     /// Light a set of nodes, or nothing (#348).

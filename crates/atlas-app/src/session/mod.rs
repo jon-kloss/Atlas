@@ -83,6 +83,8 @@ pub enum RepoRequest {
     Rebuild,
     /// Light a set of nodes, or nothing (#348).
     Highlight(Option<HighlightAsk>),
+    /// The values of the Custom lens (#561).
+    CustomLens(Arc<atlas_scene::CustomValues>),
 }
 
 /// A set of nodes to light on the map (#348, decision 0038), as
@@ -680,6 +682,25 @@ impl Session {
                 let list = close::with_unsaved(&self.state.snapshot().unsaved, node, unsaved)?;
                 self.state.set_unsaved(list)
             }
+            SessionCommand::ShowCode { node, line } => {
+                if line == 0 {
+                    return Err(ApiError::new(ErrorCode::Refused, "lines count from 1"));
+                }
+                let found = self.lookup.node(&node)?;
+                let file = match found.kind {
+                    atlas_api::NodeKind::File => found,
+                    atlas_api::NodeKind::Symbol => {
+                        let id = self.lookup.file_of(&node)?.ok_or_else(|| {
+                            ApiError::new(ErrorCode::NotFound, "the symbol has no file")
+                        })?;
+                        self.lookup.node(&NodeId::from(id))?
+                    }
+                    _ => {
+                        return Err(ApiError::new(ErrorCode::NotFound, "not a file or a symbol"));
+                    }
+                };
+                Some(self.state.request_code(node, file, line))
+            }
             SessionCommand::ConfirmClose { discard } => {
                 self.close
                     .confirm(discard, self.state.snapshot().unsaved.is_empty())?;
@@ -694,6 +715,16 @@ impl Session {
                 }
                 self.repo_requests.push(RepoRequest::Rebuild);
                 None
+            }
+            SessionCommand::LoadCustomLens(values) => {
+                if self.state.snapshot().repo.is_none() {
+                    return Err(ApiError::new(
+                        ErrorCode::NoRepository,
+                        "no repository is open",
+                    ));
+                }
+                self.repo_requests.push(RepoRequest::CustomLens(values));
+                self.state.set_lens(atlas_api::LensId::Custom)
             }
             SessionCommand::SetHighlight(ask) => {
                 if ask.is_some() && self.state.snapshot().repo.is_none() {

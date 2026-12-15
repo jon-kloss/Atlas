@@ -67,6 +67,7 @@ impl MainThreadState {
         let info = RepoInfo {
             name: repo_name(&root),
             branch: None,
+            detached_at: None,
             root_label: label,
             levels: RepoInfo::all_levels(),
             git: atlas_api::GitState::None,
@@ -184,6 +185,11 @@ impl MainThreadState {
                         r.session.rebuild();
                     }
                 }
+                crate::session::RepoRequest::CustomLens(values) => {
+                    if let Some(r) = &self.repo.open {
+                        r.session.set_custom_lens(values);
+                    }
+                }
                 crate::session::RepoRequest::Highlight(ask) => {
                     if let Some(r) = &self.repo.open {
                         r.session.set_highlight(ask);
@@ -232,6 +238,13 @@ impl MainThreadState {
 
     fn repo_update(&mut self, update: RepoUpdate, now_ms: f64) {
         match update {
+            RepoUpdate::Detached(at) => {
+                if let Some(info) = self.repo.info.as_mut() {
+                    info.detached_at = at;
+                    let info = info.clone();
+                    self.session.set_repo(Some(info));
+                }
+            }
             RepoUpdate::Branch(branch) => {
                 if let Some(info) = self.repo.info.as_mut() {
                     info.branch = branch;

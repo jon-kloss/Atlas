@@ -41,6 +41,11 @@ export function createTauriBackend(): ApiBackend {
     async setFirstOpen(seen) {
       unwrap(await commands.setFirstOpen(seen));
     },
+    // Feature introductions (#368).
+    getIntrosSeen: async () => unwrap(await commands.getIntrosSeen()),
+    async markIntrosSeen(ids) {
+      unwrap(await commands.markIntrosSeen(ids));
+    },
     async getSnapshot() {
       return unwrap(await commands.getSnapshot());
     },
@@ -61,6 +66,9 @@ export function createTauriBackend(): ApiBackend {
     },
     async setLens(lens) {
       unwrap(await commands.setLens(lens));
+    },
+    async loadCustomLens(path) {
+      return unwrap(await commands.loadCustomLens(path));
     },
     async listLenses() {
       return unwrap(await commands.listLenses());
@@ -190,6 +198,9 @@ export function createTauriBackend(): ApiBackend {
     },
     async confirmClose(discard) {
       unwrap(await commands.confirmClose(discard));
+    },
+    async showCode(node, line) {
+      unwrap(await commands.showCode(node, line));
     },
   };
 }

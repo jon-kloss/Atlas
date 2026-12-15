@@ -6,12 +6,13 @@
 
 import { Fragment } from "react";
 import { api } from "../../api/client";
-import { useLocation } from "../../state/selectors";
+import { useLocation, useRepo } from "../../state/selectors";
 import { segmentName, segments, shown } from "./crumbs";
 
 export function Breadcrumb() {
   const location = useLocation();
-  const list = segments(location);
+  const repo = useRepo();
+  const list = segments(location, repo?.name);
   if (list.length === 0) return null;
   return (
     <nav className="identity-crumbs" aria-label="Location">

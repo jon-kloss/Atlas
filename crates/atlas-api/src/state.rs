@@ -72,6 +72,26 @@ pub struct Snapshot {
     /// What is lit on the map (#348): a set of files keeps its lens colour
     /// and everything else dims. `None` when nothing is.
     pub highlight: Option<Highlight>,
+    /// The last request to show code at a line (#528): every webview's
+    /// inspector opens the code panel on `file` and scrolls to `line` when
+    /// `seq` moves. `None` until the first request.
+    pub code_request: Option<CodeRequest>,
+}
+
+/// A request to show a file's code at a line (#528), made by `show_code`.
+/// The docked layout's search rail and inspector are separate webviews, so
+/// the request lives in the shared session state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeRequest {
+    /// The node the request named: a file, or a symbol of `file`.
+    pub node: NodeId,
+    /// The file to open.
+    pub file: NodeRef,
+    /// The line to scroll to, counted from 1.
+    pub line: u32,
+    /// Rises with every request, so the same line asked twice opens again.
+    pub seq: u32,
 }
 
 /// The most nodes one `set_highlight` may name (#348): more than the
@@ -251,6 +271,8 @@ pub struct ScipStatus {
     pub documents: u32,
     /// Documents whose connections are used.
     pub used: u32,
+    /// Documents read and checked that gave no exact connection.
+    pub empty: u32,
     /// Documents skipped because their file changed since the index was
     /// made.
     pub stale: u32,
@@ -352,6 +374,7 @@ impl Snapshot {
             ApiEvent::UnsavedChanged { unsaved } => self.unsaved = unsaved.clone(),
             ApiEvent::CloseRequested { close_request } => self.close_request = *close_request,
             ApiEvent::HighlightChanged { highlight } => self.highlight = highlight.clone(),
+            ApiEvent::CodeRequested { code_request } => self.code_request = code_request.clone(),
         }
     }
 }
@@ -364,6 +387,10 @@ pub struct RepoInfo {
     pub name: String,
     /// The checked-out branch; `None` for a detached head or no Git.
     pub branch: Option<String>,
+    /// The short commit id (seven hex digits) when `HEAD` is detached, where
+    /// the branch would go; `None` on a branch or with no Git (#587).
+    #[serde(default)]
+    pub detached_at: Option<String>,
     /// How the page names where the repository is, as the user opened it.
     /// Never written to logs or reports (it can hold the user's home).
     pub root_label: String,
@@ -512,6 +539,8 @@ pub enum LensId {
     Dependencies,
     Cycles,
     Unused,
+    /// Values from a file the user loads (#561).
+    Custom,
 }
 
 /// The map seen in perspective or as a flat plan.
@@ -583,7 +612,8 @@ mod tests {
                 "drop": {"hover": false, "notice": null, "noticeCount": 0},
                 "unsaved": [],
                 "closeRequest": 0,
-                "highlight": null
+                "highlight": null,
+                "codeRequest": null
             })
         );
         assert_eq!(
@@ -662,6 +692,7 @@ mod tests {
                             file: "index.scip".into(),
                             documents: 3,
                             used: 2,
+                            empty: 0,
                             stale: 1,
                             reason: None,
                             replaced: 0,
@@ -672,7 +703,7 @@ mod tests {
                        "links": {"phase": "updating", "measuresCurrent": true, "generation": 5,
                                  "nodes": ["000000000000000a"], "more": false,
                                  "scip": {"phase": "used", "file": "index.scip", "documents": 3,
-                                          "used": 2, "stale": 1, "reason": null,
+                                          "used": 2, "empty": 0, "stale": 1, "reason": null,
                                           "replaced": 0}}}),
             ),
             (
@@ -739,6 +770,7 @@ mod tests {
                 repo: Some(RepoInfo {
                     name: "atlas".into(),
                     branch: Some("main".into()),
+                    detached_at: None,
                     root_label: "~/atlas".into(),
                     levels: RepoInfo::all_levels(),
                     git: GitState::Full,
@@ -822,6 +854,14 @@ mod tests {
                     districts: 1,
                     not_on_map: 0,
                     generation: 1,
+                }),
+            },
+            ApiEvent::CodeRequested {
+                code_request: Some(CodeRequest {
+                    node: node(1).id,
+                    file: node(1),
+                    line: 12,
+                    seq: 1,
                 }),
             },
         ];

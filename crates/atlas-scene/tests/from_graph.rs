@@ -7,8 +7,10 @@ use atlas_graph::{Graph, Load, NodeRow, Store};
 use atlas_layout::districts::{Grouping, UnitRef};
 use atlas_layout::model::{FileIn as LayoutFile, Measure};
 use atlas_layout::{Layout, PlotRec, plan_tree_named, survey};
-use atlas_scene::from_graph::{lens_values, load_symbols, names, scene_input, unload_symbols};
-use atlas_scene::{BuildingFlags, FloorTable, LensColour, LensId, Shape};
+use atlas_scene::from_graph::{
+    lens_values, lens_values_with, load_symbols, names, scene_input, unload_symbols,
+};
+use atlas_scene::{BuildingFlags, CustomValues, FloorTable, LensColour, LensId, Shape};
 
 fn p(s: &str) -> RepoPath {
     RepoPath::try_from(s).unwrap()
@@ -278,6 +280,56 @@ fn graph_lenses_read_the_measures() {
     }
 }
 
+/// The Custom lens reads the user's file by path: named files take its
+/// values, the others read 0, and no file at all is flat.
+#[test]
+fn custom_lens_matches_files_by_path() {
+    let f = fixture();
+    let out = scene_input(&f.graph, &f.layout);
+    let flat = lens_values_with(&f.graph, &out, LensId::Custom, None);
+    assert!(flat.height.iter().all(|&h| h == 0.0));
+    let mut c = CustomValues::default();
+    assert!(c.insert("a/src/lib.rs", 5.0, Some(40.0)));
+    assert!(c.insert("a/src/big.rs", 2.0, None));
+    assert!(c.insert("not/in/the/repo.rs", 9.0, None));
+    let v = lens_values_with(&f.graph, &out, LensId::Custom, Some(&c));
+    let LensColour::Sequential(colour) = &v.colour else {
+        panic!("{:?}", v.colour)
+    };
+    let at = |path: &str| {
+        let id = f.files.iter().find(|x| x.1 == path).expect(path).0;
+        let ix = f.graph.ix(id).expect(path);
+        out.graph_ix.iter().position(|&g| g == ix).expect(path)
+    };
+    assert_eq!(
+        (colour[at("a/src/lib.rs")], v.height[at("a/src/lib.rs")]),
+        (5.0, 40.0)
+    );
+    assert_eq!(
+        (colour[at("a/src/big.rs")], v.height[at("a/src/big.rs")]),
+        (2.0, 2.0)
+    );
+    let named = [at("a/src/lib.rs"), at("a/src/big.rs")];
+    for i in 0..v.height.len() {
+        if !named.contains(&i) {
+            assert_eq!((colour[i], v.height[i]), (0.0, 0.0));
+        }
+    }
+    // The other lenses ignore the file.
+    let size = lens_values_with(&f.graph, &out, LensId::Size, Some(&c));
+    assert_eq!(
+        size.height,
+        lens_values(&f.graph, &out, LensId::Size).height
+    );
+    atlas_scene::legend(
+        LensId::Custom,
+        &out.input(),
+        &v.values(),
+        atlas_scene::ThemeRamps::NIGHT,
+    )
+    .unwrap();
+}
+
 #[test]
 fn lens_values_and_names() {
     let f = fixture();
@@ -384,4 +436,48 @@ fn building_twice_is_identical() {
             }
         }
     }
+}
+
+/// #557: the Hub metric flags a hub; the ten files of highest reach (ties by
+/// path) are landmarks; with no reach measured there are none.
+#[test]
+fn hubs_and_landmarks_become_building_flags() {
+    let mut f = fixture();
+    let out = scene_input(&Graph::load(&f.store, Load::Structure).unwrap(), &f.layout);
+    assert!(out.source.files.iter().all(|x| {
+        !x.flags.contains(BuildingFlags::HUB) && !x.flags.contains(BuildingFlags::LANDMARK)
+    }));
+    let ids: Vec<NodeId> = f.files.iter().map(|x| x.0).collect();
+    // Eleven files with reach (all but the first has reach i), file 2 a hub.
+    let mut rows: Vec<(NodeId, MetricKey, f64)> = ids
+        .iter()
+        .enumerate()
+        .take(11)
+        .map(|(i, &id)| (id, MetricKey::Reach, i as f64))
+        .collect();
+    rows.push((ids[2], MetricKey::Hub, 1.0));
+    f.store.write(|w| w.set_metrics(&rows)).unwrap();
+    let g = Graph::load(&f.store, Load::Structure).unwrap();
+    let out = scene_input(&g, &f.layout);
+    let has = |id: NodeId, flag: BuildingFlags| {
+        out.source
+            .files
+            .iter()
+            .find(|x| x.node == id)
+            .unwrap()
+            .flags
+            .contains(flag)
+    };
+    // Reach 0 (file 0) is not a landmark; reach 1..=10 are the ten.
+    assert!(!has(ids[0], BuildingFlags::LANDMARK));
+    for &id in &ids[1..11] {
+        assert!(has(id, BuildingFlags::LANDMARK));
+    }
+    assert!(!has(ids[11], BuildingFlags::LANDMARK));
+    assert!(has(ids[2], BuildingFlags::HUB) && !has(ids[3], BuildingFlags::HUB));
+    let hubs = atlas_scene::from_graph::hubs_of(&g, &out);
+    assert_eq!(hubs.len(), 1);
+    // The ribbon table holds that hub as a building, ready to leave out.
+    let table = atlas_scene::ribbons::graph::table_from_graph(&g, &out, &hubs);
+    assert_eq!(table.hubs().len(), 1);
 }

@@ -55,7 +55,7 @@ mod tests {
     fn catalog_answers_words_until_values_arrive() {
         let c = LensCatalog::default();
         let before = c.get();
-        assert_eq!(before.len(), 5);
+        assert_eq!(before.len(), 6);
         assert!(before.iter().all(|l| l.scale == LensScale::None));
         let mut one = before.clone();
         one[1].scale = LensScale::Sequential {
