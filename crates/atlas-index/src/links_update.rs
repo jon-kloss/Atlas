@@ -963,6 +963,8 @@ impl LinkState {
         // Patch the inputs, collecting what other files may see change.
         let mut names: BTreeSet<String> = BTreeSet::new();
         let mut segs: HashSet<String> = HashSet::new();
+        // Modules a `mod` line gained or lost declares (bug #496).
+        let mut mods: HashSet<String> = HashSet::new();
         let mut into: BTreeSet<NodeId> = BTreeSet::new();
         let mut gone: BTreeSet<NodeId> = BTreeSet::new();
         let mut now_refs: HashMap<NodeId, FileRefs> = HashMap::new();
@@ -1103,6 +1105,7 @@ impl LinkState {
                             // in their paths.
                             if imp.form == ImportForm::ModDecl {
                                 segs.extend(module_segments(&imp.module).map(str::to_owned));
+                                mods.extend(module_segments(&imp.module).map(str::to_owned));
                             }
                         }
                         // An inline module or a `use` moved: what other
@@ -1207,6 +1210,23 @@ impl LinkState {
         }
         for &r in t.removed {
             self.pending.remove(&r);
+        }
+
+        // A `mod` line gained or lost can move a module's files to another
+        // crate of the package, which changes which files see their
+        // definitions by name (bug #496): those names count as gained and
+        // lost. Files named after the module, or under its folder.
+        if !mods.is_empty() {
+            for (f, h) in self.files.iter().zip(&self.held) {
+                if f.lang != Lang::Rust {
+                    continue;
+                }
+                let p = String::from_utf8_lossy(f.path.as_bytes());
+                let p = p.strip_suffix(".rs").unwrap_or(&p);
+                if p.split('/').any(|seg| mods.contains(seg)) {
+                    names.extend(h.symbols.iter().map(|s| s.name.clone()));
+                }
+            }
         }
 
         // Referrers.

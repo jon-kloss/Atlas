@@ -220,6 +220,8 @@ export const inspectorStrings = {
   kindUnit: "District",
   kindRegion: "Region",
   shapeTitle: "Shape",
+  emptyNoRepo: "Open a repository to see its shape here.",
+  emptyError: "Indexing stopped, so there is no overview to show.",
   shapeLabel: "Shape of the repository",
   rowFiles: "Files",
   rowLinesTotal: "Lines of code",
@@ -395,11 +397,79 @@ export const shapes = {
   ghost: "Ghost: generated or vendored",
 };
 
+/** Highways on the map (#454, decision 0039). Introduction text only:
+ * nothing shows it until the shared teaching mechanism (story 30). */
+export const highways = {
+  /** Level 1: what they are, the first time they appear. */
+  intro: "Highways show which parts of the code use which. The wider the road, the more connections.",
+  /** Level 2: there is no control; the zoom level picks the detail. */
+  howTo: "Zoom out for highways between districts, in for highways between modules. Closer in they give way to the buildings.",
+  /** Level 3: the question about the repository they answer. */
+  question: "Which parts of this repository depend on each other, and how much?",
+};
+
+/** The Connections tab (#448, SDD 6.5, 17.1). Repository text is inserted as text. */
+export const connectionsStrings = {
+  tab: "Connections",
+  /** Level 2 of decision 0039: the first contact line, shown by story 30. */
+  intro: "Everything this uses and everything that uses it. Click a row to see the code.",
+  regionLabel: "Connections",
+  listLabel: "Connections list",
+  loading: "Loading connections",
+  failed: "Could not load the connections.",
+  notReady: "Connections are not found yet.",
+  none: "No connections found.",
+  updating: "Updating connections",
+  direction: { out: "This uses", in: "Used by" },
+  /** "3 files" or "1 file"; a symbol or a container counts its other ends. */
+  files: (n: string, count: number): string => `${n} ${count === 1 ? "file" : "files"}`,
+  references: (n: string, count: number): string => `${n} ${count === 1 ? "reference" : "references"}`,
+  kind: {
+    imports: "Imports",
+    calls: "Calls",
+    usesType: "Uses a type of",
+    inherits: "Inherits",
+    reads: "Reads",
+    writes: "Writes",
+    sends: "Sends to",
+    receives: "Receives from",
+    loads: "Loads",
+    configuredBy: "Configured by",
+    tests: "Tests",
+    generates: "Generates",
+    changesWith: "Changes together with",
+  },
+  confidence: { possible: "Possible", likely: "Likely", resolved: "Resolved", exact: "Exact" },
+  showPossible: "Show possible connections",
+  /** "12 possible hidden". */
+  possibleHidden: (n: string): string => `${n} possible hidden`,
+  /** A row's accessible name. */
+  rowLabel: (path: string, kind: string, confidence: string, refs: string): string =>
+    `${path}, ${kind}, ${confidence}, ${refs}`,
+  partial: (shown: string, total: string): string => `Showing ${shown} of ${total} connections.`,
+  openFailed: "Could not open the code for this connection.",
+};
+
 /**
  * The Tools panel and its Blast radius tool (#449, SDD 6.5, usability ideas
  * 7.2). Repository text (names, paths) is never put in these strings as
  * HTML: the panel inserts it as text.
  */
+export const exporting = {
+  /** The group's accessible name. */
+  group: "Export this list",
+  csv: "Export CSV",
+  json: "Export JSON",
+  /** Under a list: what the file holds. */
+  note: "Saves the files listed, with paths from the repository root, to a place you choose.",
+  saving: "Saving…",
+  /** The list holds fewer files than the answer counts. */
+  partial: (held: string, total: string): string => `The file will hold the first ${held} of ${total} files.`,
+  saved: (rows: string, rowCount: number, path: string): string =>
+    `Saved ${rows} ${rowCount === 1 ? "row" : "rows"} to ${path}.`,
+  failed: "The list could not be saved.",
+};
+
 export const tools = {
   rail: "Tools",
   panel: "Tools",

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use atlas_api::{IndexError, IndexPhase, IndexState, MapMode, RepoInfo};
 use tauri::Manager;
 
-use super::{MainThreadState, city_bounds};
+use super::{MainThreadState, MapRenderer, city_bounds};
 use crate::api::NodePaths;
 use crate::repo::live::Watching;
 use crate::repo::nodes::{Lookup, SharedPaths};
@@ -200,7 +200,34 @@ impl MainThreadState {
         let now = self.now_ms();
         changed |= open.drain(|u| self.repo_update(u, now));
         self.repo.open = Some(open);
+        self.repo_grain();
         changed
+    }
+
+    /// Highways at Systems and Modules level only (#454): passes the zoom
+    /// level's grain on when it changed (one small compare a frame). Going
+    /// closer clears the map's highways at once, without waiting for the
+    /// repository threads.
+    pub(super) fn repo_grain(&mut self) {
+        let grain = self
+            .map
+            .as_ref()
+            .and_then(MapRenderer::zoom_level)
+            .and_then(atlas_scene::ribbons::Grain::for_level);
+        let Some(open) = self.repo.open.as_mut() else {
+            return;
+        };
+        if open.grain() == grain {
+            return;
+        }
+        open.set_grain(grain);
+        if grain.is_none()
+            && let Some(map) = self.map.as_mut()
+            && map.renderer().ribbon_count() > 0
+        {
+            map.set_ribbons(&[]);
+            self.dirty = true;
+        }
     }
 
     fn repo_update(&mut self, update: RepoUpdate, now_ms: f64) {
@@ -304,6 +331,15 @@ impl MainThreadState {
                     map.set_highlight_counts(shown.as_ref().map(|s| s.counts.clone()));
                 }
                 self.session.set_highlight(shown.as_ref());
+            }
+            RepoUpdate::Ribbons(shown) => {
+                // Highways of a grain the map has left are stale (the level
+                // changed while they were built): never shown.
+                let current = self.repo.open.as_ref().map(OpenRepo::grain);
+                let stale = !shown.ribbons.is_empty() && current.is_some_and(|g| g != shown.grain);
+                if !stale && let Some(map) = self.map.as_mut() {
+                    map.set_ribbons(&shown.ribbons);
+                }
             }
             RepoUpdate::Nodes(nodes) => {
                 self.session.set_nodes(Box::new(Lookup(nodes.clone())));

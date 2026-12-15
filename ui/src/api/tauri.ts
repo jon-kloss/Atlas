@@ -115,6 +115,9 @@ export function createTauriBackend(): ApiBackend {
     async searchTopic(query, limit) {
       return unwrap(await commands.searchTopic(query, limit));
     },
+    async exportList(table, format) {
+      return unwrap(await commands.exportList(table, format));
+    },
     async flyTo(target) {
       unwrap(await commands.flyTo(target));
     },

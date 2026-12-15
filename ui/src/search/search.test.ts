@@ -248,3 +248,33 @@ test("the box sits at the window's centre when it fits, else in the span left fr
   // No room at all: never under the minimum.
   assert.equal(searchPlace(600, 400, 420, 12, false).width, BOX_WIDTH.min);
 });
+
+import { filterText, filterTopic, isKept, isTopicQuery, keptLabel, nameLight, textLight, topicLight } from "./kept.ts";
+
+test("kept sets: tiers by strength, files once, names once", () => {
+  const reason = { text: "r", strength: "strong" as const, node: "a", count: 1 };
+  const topic = (file: string, strength: "strong" | "likely" | "mentioned") => ({ file, path: file, strength, reasons: [reason], moreReasons: 0 });
+  const light = topicLight([topic("a", "strong"), topic("b", "likely"), topic("c", "mentioned")]);
+  assert.deepEqual(light, { nodes: ["a", "b", "c"], tiers: [0, 1, 2] });
+  const hit = (id: string, file: string, columns: ("ident" | "comment" | "string")[]) => ({ id, kind: "symbol" as const, name: id, path: "p", file, columns, lines: [] });
+  const hits = [hit("s1", "f1", ["ident"]), hit("s2", "f1", ["comment"]), hit("s3", "f2", ["string"])];
+  assert.deepEqual(textLight(hits), { nodes: ["f1", "f2"], tiers: [0, 0] });
+  assert.equal(filterText(hits, new Set()).length, 3);
+  assert.deepEqual(filterText(hits, new Set(["comment", "string"])).map((h) => h.id), ["s2", "s3"]);
+  assert.deepEqual(filterTopic([topic("a", "strong"), topic("b", "likely")], new Set(["likely"])).map((h) => h.file), ["b"]);
+  assert.deepEqual(nameLight([{ id: "x" } as never, { id: "x" } as never]), { nodes: ["x"], tiers: [0] });
+});
+
+test("a plain word asks the topic table too; paths, dots and phrases do not", () => {
+  for (const q of ["database", " api ", "auth"]) assert.ok(isTopicQuery(q), q);
+  for (const q of ["ma", "src/main", "a.b", "two words", "foo::bar", "@me"]) assert.ok(!isTopicQuery(q), q);
+});
+
+test("the search owns a lit set only while the legend shows its label", () => {
+  const label = keptLabel("topic", " database ");
+  assert.equal(label, "database (topic)");
+  assert.ok(isKept({ label }, label));
+  assert.ok(!isKept({ label: "Blast radius: a, 2 levels" }, label));
+  assert.ok(!isKept(null, label));
+  assert.ok(!isKept({ label }, null));
+});
