@@ -84,7 +84,9 @@ use specta::Type;
 mod state;
 
 pub use file::{DiskChange, Encoding, LineEnding, ReadOnlyReason, SaveOutcome};
-pub use lens::{LegendClass, LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
+pub use lens::{
+    CustomLensLoaded, LegendClass, LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES,
+};
 pub use state::{
     CameraSummary, ChangedFiles, CodeRequest, DockedSizes, DropNotice, DropState, GitState,
     Highlight, History, HistoryPhase, IndexError, IndexPhase, IndexStage, IndexState, LensId,
@@ -407,6 +409,14 @@ pub trait Backend: Send + Sync {
     /// have, `noRepository` when none is open.
     fn preview_node(&self, node: Option<NodeId>, restore: bool) -> Result<(), ApiError>;
     fn set_lens(&self, lens: LensId) -> Result<(), ApiError>;
+    /// Reads the CSV or JSON lens file at the full `path` (`~` is the home
+    /// folder), makes it the values of the Custom lens and shows that lens
+    /// (#561, SDD 9). The file is data: it is size-limited, must be UTF-8
+    /// text and keeps its paths inside the repository. `refused` with a
+    /// plain message (with the line) for a file that cannot be used,
+    /// `noRepository` when none is open. Paths the repository does not hold
+    /// are counted in the lens's `note`, not an error.
+    fn load_custom_lens(&self, path: String) -> Result<CustomLensLoaded, ApiError>;
     fn set_mode(&self, mode: MapMode) -> Result<(), ApiError>;
     fn set_theme(&self, theme: Theme) -> Result<(), ApiError>;
     /// Tells the map how much of the window the panels cover (#127), in

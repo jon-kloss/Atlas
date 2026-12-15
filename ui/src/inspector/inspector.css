@@ -364,6 +364,7 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  unicode-bidi: isolate;
   color: var(--text-quiet, var(--text));
   opacity: 0.8;
 }
@@ -374,6 +375,7 @@
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
+  unicode-bidi: isolate;
 }
 
 .connections-confidence {

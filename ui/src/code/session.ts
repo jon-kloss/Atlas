@@ -33,6 +33,7 @@ import { FULL_STATE_TABS } from "./constants.ts";
 import { isDirty } from "./dirty.ts";
 import { editableExtensions, readOnlyExtensions } from "./editorSetup.ts";
 import { setSpans } from "./highlight.ts";
+import { jumpMark, setJumpMark } from "./jumpMark.ts";
 import { detectIndent } from "./indent.ts";
 import { closeTab, mostRecent, openTab, type OpenTab } from "./tabs.ts";
 
@@ -45,6 +46,7 @@ export type FileNote =
   | { kind: "reloaded" }
   | { kind: "deletedOnDisk" }
   | { kind: "saveFailed" }
+  | { kind: "jumped"; line: number }
   | { kind: "refused"; reason: ReadOnlyReason };
 
 /** A change on disk to a tab with unsaved edits, not settled yet. */
@@ -238,11 +240,12 @@ export class CodeSession {
   }
 
   private extensionsFor(entry: Entry, text: string): Extension[] {
-    if (!entry.editable) return readOnlyExtensions();
+    const jump = EditorView.updateListener.of((u) => this.onJumpUpdate(entry, u));
+    if (!entry.editable) return [...readOnlyExtensions(), jump];
     return editableExtensions(detectIndent(text), {
       save: () => void this.save(entry.node),
       update: (u) => this.onUpdate(entry, u),
-    });
+    }).concat(jump);
   }
 
   private stateOf(entry: Entry): EditorState | null {
@@ -324,15 +327,43 @@ export class CodeSession {
     else view.scrollDOM.scrollTop = want.top;
   }
 
-  /** Scrolls so `line` (1-based) is near the top, in the top third of the view. */
+  /**
+   * Marks `line` (1-based), puts the cursor on it and scrolls so it sits in the
+   * top third of the editor. Only the editor's own scroller moves: CodeMirror's
+   * `scrollIntoView` effect also scrolls the page's outer containers (#601).
+   */
   scrollToLine(line: number): void {
     const view = this.view;
     if (!view) return;
     const doc = view.state.doc;
-    const pos = doc.line(Math.min(Math.max(Math.floor(line), 1), doc.lines)).from;
-    view.dispatch({
-      effects: EditorView.scrollIntoView(pos, { y: "start", yMargin: Math.round(view.scrollDOM.clientHeight / 3) }),
-    });
+    const n = Math.min(Math.max(Math.floor(line), 1), doc.lines);
+    const pos = doc.line(n).from;
+    // A focused editor moves the browser's own selection, which can scroll the
+    // outer containers too: put them back.
+    const outer: [Element, number][] = [];
+    for (let el = view.scrollDOM.parentElement; el; el = el.parentElement) outer.push([el, el.scrollTop]);
+    if (view.state.field(jumpMark) !== pos || view.state.selection.main.head !== pos) {
+      // No `scrollIntoView` effect: its later measure pass scrolls the outer containers again.
+      view.dispatch({ selection: { anchor: pos }, effects: setJumpMark.of(pos) });
+    }
+    const top = view.lineBlockAt(pos).top - Math.round(view.scrollDOM.clientHeight / 3);
+    view.scrollDOM.scrollTop = Math.max(0, top);
+    for (const [el, y] of outer) if (el.scrollTop !== y) el.scrollTop = y;
+    const entry = this.shownEntry;
+    // The Code tab flushes the scroll after every render: change nothing the second time.
+    // A save failure, a read-only reason or a deleted-on-disk notice stays: it matters more.
+    if (entry && (entry.note == null || (entry.note.kind === "jumped" && entry.note.line !== n))) {
+      entry.note = { kind: "jumped", line: n };
+      this.set({});
+    }
+  }
+
+  /** The mark ended (cursor moved, edit): its note goes with it. */
+  private onJumpUpdate(entry: Entry, u: ViewUpdate): void {
+    if (u.startState.field(jumpMark) != null && u.state.field(jumpMark) == null && entry.note?.kind === "jumped") {
+      entry.note = null;
+      if (this.shownEntry === entry) this.set({});
+    }
   }
 
   /** Frees the states of tabs beyond the most recent few; never one with edits. */

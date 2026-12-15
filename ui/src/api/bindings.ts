@@ -33,6 +33,13 @@ export const commands = {
 	/** Sets the lens. */
 	setLens: (lens: LensId, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_lens", { lens }, options)),
 	/**
+	 * Loads a CSV or JSON lens file as the values of the Custom lens and shows
+	 * that lens (#561). The answer says how many rows it held; paths the
+	 * repository does not have are counted in the lens's `note`. `refused` with
+	 * a plain message for a file that cannot be used.
+	 */
+	loadCustomLens: (path: string, options?: InvokeOptions) => typedError<CustomLensLoaded, ApiError>(__TAURI_INVOKE("load_custom_lens", { path }, options)),
+	/**
 	 * The lenses the map offers, each with what its colour and height mean
 	 * and, once the index is ready, the real range or the unit names.
 	 */
@@ -184,6 +191,10 @@ export const commands = {
 	getFirstOpen: (options?: InvokeOptions) => typedError<FirstOpen, ApiError>(__TAURI_INVOKE("get_first_open", undefined, options)),
 	/** Records what the user has seen of the open repository's first open. */
 	setFirstOpen: (seen: FirstOpen, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_first_open", { seen }, options)),
+	/** The ids of the introductions the user has already seen. */
+	getIntrosSeen: (options?: InvokeOptions) => typedError<string[], ApiError>(__TAURI_INVOKE("get_intros_seen", undefined, options)),
+	/** Records introductions as seen. */
+	markIntrosSeen: (ids: string[], options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("mark_intros_seen", { ids }, options)),
 	/**
 	 * Files and symbols by part of their name, best first: on every
 	 * keystroke. At most `limit` hits (50 at most); an empty query gives the
@@ -466,6 +477,18 @@ export type ConnectionGroup = {
 	nodes: number,
 	/**  References behind them: the sum of the rows' `count`. */
 	references: number,
+};
+
+/**
+ *  What loading a Custom lens file found (#561). The unknown paths are
+ *  counted against the open repository when the lens is built, and shown
+ *  in the lens's `note`.
+ */
+export type CustomLensLoaded = {
+	/**  Rows read. */
+	rows: number,
+	/**  The file has a height column. */
+	hasHeight: boolean,
 };
 
 /**  Which way a connection runs, seen from the node asked about. */
@@ -878,7 +901,9 @@ export type LegendEntry = {
  *  A lens: what the map's colour and height show (SDD 9). The lens table
  *  is `atlas_scene::lens::defs`; a new lens adds its variant here too.
  */
-export type LensId = "structure" | "size" | "dependencies" | "cycles" | "unused";
+export type LensId = "structure" | "size" | "dependencies" | "cycles" | "unused" | 
+/**  Values from a file the user loads (#561). */
+"custom";
 
 /**  A lens as the legend and the lens panel describe it. */
 export type LensInfo = {
@@ -1378,6 +1403,8 @@ export type ScipStatus = {
 	documents: number,
 	/**  Documents whose connections are used. */
 	used: number,
+	/**  Documents read and checked that gave no exact connection. */
+	empty: number,
 	/**
 	 *  Documents skipped because their file changed since the index was
 	 *  made.

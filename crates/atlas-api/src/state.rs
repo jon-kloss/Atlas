@@ -271,6 +271,8 @@ pub struct ScipStatus {
     pub documents: u32,
     /// Documents whose connections are used.
     pub used: u32,
+    /// Documents read and checked that gave no exact connection.
+    pub empty: u32,
     /// Documents skipped because their file changed since the index was
     /// made.
     pub stale: u32,
@@ -537,6 +539,8 @@ pub enum LensId {
     Dependencies,
     Cycles,
     Unused,
+    /// Values from a file the user loads (#561).
+    Custom,
 }
 
 /// The map seen in perspective or as a flat plan.
@@ -688,6 +692,7 @@ mod tests {
                             file: "index.scip".into(),
                             documents: 3,
                             used: 2,
+                            empty: 0,
                             stale: 1,
                             reason: None,
                             replaced: 0,
@@ -698,7 +703,7 @@ mod tests {
                        "links": {"phase": "updating", "measuresCurrent": true, "generation": 5,
                                  "nodes": ["000000000000000a"], "more": false,
                                  "scip": {"phase": "used", "file": "index.scip", "documents": 3,
-                                          "used": 2, "stale": 1, "reason": null,
+                                          "used": 2, "empty": 0, "stale": 1, "reason": null,
                                           "replaced": 0}}}),
             ),
             (

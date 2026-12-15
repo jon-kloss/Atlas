@@ -4,6 +4,7 @@
 // chunk and never loads inside the shell.
 
 import type {
+  CustomLensLoaded,
   Envelope,
   FileMeta,
   ExportFormat,
@@ -29,6 +30,7 @@ import type { FileFrame, NodeListFrame, RectsFrame, SpansFrame } from "./frame.t
 import type { ApiBackend, DockedSizeRequest } from "./backend.ts";
 import { linksVia, type LinksApi } from "./links.ts";
 import { briefingVia, type BriefingApi } from "./briefing.ts";
+import { introsVia, type IntrosApi } from "./intros.ts";
 import { chooseBackend } from "./choose.ts";
 import { createEnvelopeFilter } from "./subscription.ts";
 import { inShell } from "../shell.ts";
@@ -113,7 +115,7 @@ export type {
 export type { FileFrame, NodeListFrame, NodeRow, RectsFrame, SpansFrame } from "./frame.ts";
 export { ApiFailure } from "./backend.ts";
 
-export interface Api extends LinksApi, BriefingApi {
+export interface Api extends LinksApi, BriefingApi, IntrosApi {
   getSnapshot(): Promise<Snapshot>;
   /**
    * Resolves with the snapshot, then calls `onEnvelope` for each later event,
@@ -137,6 +139,12 @@ export interface Api extends LinksApi, BriefingApi {
    */
   previewNode(node: NodeId | null, restore: boolean): Promise<void>;
   setLens(lens: LensId): Promise<void>;
+  /**
+   * Loads a CSV or JSON lens file as the values of the Custom lens and shows
+   * that lens (#561). Rejects with `refused` and a plain message (with the
+   * line) for a file that cannot be used.
+   */
+  loadCustomLens(path: string): Promise<CustomLensLoaded>;
   /** The lenses, with what colour and height mean and the real scale (#135). */
   listLenses(): Promise<LensInfo[]>;
   setMode(mode: MapMode): Promise<void>;
@@ -269,6 +277,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
   return {
     ...linksVia(async () => backend),
     ...briefingVia(async () => backend),
+    ...introsVia(async () => backend),
     async getSnapshot() {
       return (await backend).getSnapshot();
     },
@@ -282,6 +291,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     clearSelection: async () => (await backend).clearSelection(),
     previewNode: async (node, restore) => (await backend).previewNode(node, restore),
     setLens: async (lens) => (await backend).setLens(lens),
+    loadCustomLens: async (path) => (await backend).loadCustomLens(path),
     listLenses: async () => (await backend).listLenses(),
     setMode: async (mode) => (await backend).setMode(mode),
     setTheme: async (theme) => (await backend).setTheme(theme),
@@ -342,12 +352,14 @@ function backend(): Promise<ApiBackend> {
 export const api: Api = createApi({
   ...linksVia(backend),
   ...briefingVia(backend),
+  ...introsVia(backend),
   getSnapshot: async () => (await backend()).getSnapshot(),
   subscribe: async (cb) => (await backend()).subscribe(cb),
   select: async (id) => (await backend()).select(id),
   clearSelection: async () => (await backend()).clearSelection(),
   previewNode: async (node, restore) => (await backend()).previewNode(node, restore),
   setLens: async (lens) => (await backend()).setLens(lens),
+  loadCustomLens: async (path) => (await backend()).loadCustomLens(path),
   listLenses: async () => (await backend()).listLenses(),
   setMode: async (mode) => (await backend()).setMode(mode),
   setTheme: async (theme) => (await backend()).setTheme(theme),

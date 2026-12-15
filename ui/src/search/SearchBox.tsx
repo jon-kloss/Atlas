@@ -65,6 +65,13 @@ function failureStatus(e: unknown): Status {
   return "failed";
 }
 
+/** The plain message of a failed command that keeps the box open (#561). */
+function commandMessage(e: unknown): string {
+  if (e instanceof ApiFailure) return e.error.message;
+  if (e instanceof Error) return e.message;
+  return text.cmd.failed;
+}
+
 /** Is this key event the search shortcut, Ctrl+K or Cmd+K? */
 export function isSearchKey(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">): boolean {
   return (e.key === "k" || e.key === "K") && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey;
@@ -195,6 +202,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
   const [answer, setAnswer] = useState<Answer>(IDLE);
   const [landmarks, setLandmarks] = useState<Answer>(IDLE);
   const [expanded, setExpanded] = useState<ReadonlySet<GroupId>>(new Set());
+  const [commandError, setCommandError] = useState<string | null>(null);
   const [active, setActive] = useState(-1);
   const [textFound, setTextFound] = useState<Found<TextHit>>(none);
   const [topicFound, setTopicFound] = useState<Found<TopicHit>>(none);
@@ -326,6 +334,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
       setMode: (m) => api.setMode(m),
       setTheme: (t) => api.setTheme(t),
       setLens: (l) => api.setLens(l),
+      loadCustomLens: (path) => api.loadCustomLens(path),
       fitAll: () => api.fitAll(),
       openTool: (tool) => {
         if (store.getState().local.openTool !== tool) toggleTool(tool, store);
@@ -460,6 +469,21 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
           inputRef.current?.focus();
           return;
         case "command":
+          if (row.command.inline) {
+            // The box stays open until the command works, so its message
+            // (a line of a bad file) is read where it was asked for.
+            setCommandError(null);
+            void Promise.resolve()
+              .then(() => row.command.run(ctx))
+              .then(() => {
+                inputRef.current?.blur();
+                return close(false);
+              })
+              .catch((e: unknown) => {
+                setCommandError(commandMessage(e));
+              });
+            return;
+          }
           if (row.command.keepOpen) {
             void Promise.resolve(row.command.run(ctx)).catch((e: unknown) => {
               console.error("atlas: a search command failed", e);
@@ -547,7 +571,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
     // The box closes where it is: the camera stays, the set stays lit.
     void close(false)
       .then(() => {
-        noteLit(k.label);
+        noteLit(k.label, k.light);
         return api.setHighlight(k.label, k.light.nodes, k.light.tiers);
       })
       .then(() => {
@@ -641,6 +665,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
+            setCommandError(null);
             if (!open) setSearchOpen(true, store);
           }}
           onFocus={(e) => {
@@ -660,6 +685,11 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
       {open && (
         <div className="search-popup">
           {empty && recent.length === 0 && <p className="search-note quiet">{`${text.examples} ${results.examples}`}</p>}
+          {commandError != null && (
+            <p className="search-note" role="alert">
+              {commandError}
+            </p>
+          )}
           {kind.kind === "later" && <p className="search-note">{text.later(kind.prefix)}</p>}
           {kind.kind === "text" && kind.text === "" && <p className="search-note">{results.textEmpty}</p>}
           {kind.kind === "text" && kind.text !== "" && (
