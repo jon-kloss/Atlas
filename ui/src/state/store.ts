@@ -39,6 +39,8 @@ export interface LocalState {
   layout: LayoutState;
   /** The tool whose panel is open beside the rail, if any (#135). */
   openTool: ToolId | null;
+  /** The search box's list is open (#466). */
+  searchOpen: boolean;
 }
 
 export interface AtlasState {
@@ -59,6 +61,7 @@ export function createAtlasStore() {
       shell: { ...DEFAULT_CONFIG },
       layout: { inspectorWidth: DEFAULT_WIDTH, inspectorCollapsed: false },
       openTool: null,
+      searchOpen: false,
     },
     connection: "idle",
     error: null,
@@ -163,4 +166,10 @@ export function toggleTool(tool: ToolId, store: AtlasStore = atlasStore): void {
   store.setState((s) => ({
     local: { ...s.local, openTool: s.local.openTool === tool ? null : tool },
   }));
+}
+
+/** Opens or closes the search box's list (#466). */
+export function setSearchOpen(open: boolean, store: AtlasStore = atlasStore): void {
+  if (store.getState().local.searchOpen === open) return;
+  setLocal({ searchOpen: open }, store);
 }
