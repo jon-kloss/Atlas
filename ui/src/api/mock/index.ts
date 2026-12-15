@@ -39,6 +39,7 @@ import { mockRects } from "./minimap.ts";
 import { createMockLinks } from "./links.ts";
 import { mockLight, mockMarks } from "./highlight.ts";
 import { createMockBriefing } from "./briefing.ts";
+import { createMockIntros } from "./intros.ts";
 import { createMockSearch, searchSymbolOf } from "./search.ts";
 import { createMockExport } from "./export.ts";
 
@@ -176,6 +177,7 @@ export function createMockBackend(
 
   return {
     ...createMockLinks(() => scenario.nodes, () => current().repo != null, () => scenario.manyImports === true),
+    ...createMockIntros(),
     ...createMockBriefing(() => scenario.briefing, scenario.firstOpen, () => current().repo != null),
     async getMinimap() {
       requireRepo();

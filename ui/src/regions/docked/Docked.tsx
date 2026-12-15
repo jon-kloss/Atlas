@@ -18,6 +18,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../../api/client";
 import { CodeGuard } from "../../code/CodeGuard";
 import { OpenInEditorKey } from "../../editor/OpenInEditorKey";
+import { IntroHost } from "../../intro/IntroHost";
 import { Inspector } from "../../inspector/Inspector";
 import { type ShellConfig, reasonText } from "../../shell";
 import { useCloseRequest, useDockedSizes, useOpenTool, useRepo, useSearchOpen } from "../../state/selectors";
@@ -165,6 +166,8 @@ function DockedInspector({ config }: { config: ShellConfig }) {
       <FirstLaunch />
       {/* The code panel's events and prompts live with the inspector (#144). */}
       <CodeGuard />
+      {/* Introductions for the controls in this column (#368); the other two webviews are too small for a card. */}
+      <IntroHost />
     </main>
   );
 }
