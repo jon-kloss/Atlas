@@ -45,15 +45,17 @@ export const statusStrings = {
   scip: {
     reading: (file: string) => `SCIP: reading ${file}`,
     importing: (file: string) => `SCIP: using ${file}`,
-    used: (used: string, documents: string, stale: string, n: number) =>
-      `SCIP: ${used} of ${documents} ${n === 1 ? "document" : "documents"} used, ${stale} stale`,
+    used: (used: string, documents: string, n: number) =>
+      `SCIP: ${used} of ${documents} ${n === 1 ? "document" : "documents"} used`,
+    /** Said in plain words: documents that were not used, and why. */
+    stale: (count: string) => `${count} skipped because the file changed after the index was made`,
+    empty: (count: string) => `${count} read but gave no exact connection`,
     replaced: (files: string, n: number) =>
       `${files} ${n === 1 ? "file" : "files"} changed since, found by static analysis`,
     refused: (reason: string) => `SCIP not used: ${reason}`,
+    /** The name of the line for a screen reader and the keyboard. */
+    label: "SCIP index status",
     dropped: "SCIP: replaced after a large change; read again at the next open",
-    /** The hover text: where the numbers come from. */
-    title: (file: string) =>
-      `${file}: exact connections from a SCIP index for the files it covers; stale documents keep the connections found by static analysis.`,
   },
   /**
    * Its introduction at first contact (decision 0039), shown by the

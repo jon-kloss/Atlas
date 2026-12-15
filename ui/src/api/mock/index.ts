@@ -176,7 +176,10 @@ export function createMockBackend(
     (event) => publish(event),
   );
 
-  const links = createMockLinks(() => scenario.nodes, () => current().repo != null, () => scenario.manyImports === true);
+  const links = createMockLinks(() => scenario.nodes, () => current().repo != null, () => scenario.manyImports === true, () => {
+    const s = current().links.scip;
+    return s?.phase === "used" ? s.used : 0;
+  });
 
   return {
     ...links,
@@ -469,12 +472,13 @@ export function createMockBackend(
         path == null
           ? null
           : file.endsWith(".scip")
-            ? { phase: "used", file, documents: 10, used: 8, stale: 2, reason: null, replaced: 0 }
+            ? { phase: "used", file, documents: 10, used: 8, empty: 0, stale: 2, reason: null, replaced: 0 }
             : {
                 phase: "refused",
                 file,
                 documents: 0,
                 used: 0,
+                empty: 0,
                 stale: 0,
                 reason: "the SCIP index is refused: it was made for another repository",
                 replaced: 0,
