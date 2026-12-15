@@ -77,3 +77,21 @@ test("measured connections: the empty box lists Landmarks, in both themes", asyn
     await page.keyboard.press("Escape");
   }
 });
+
+test("at 1024x640 with a file selected the box ends before the inspector, in both themes", async ({ page, open, shot }) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await open("small");
+  await page.evaluate(`(async () => { await import("/e2eApi.js"); await window.__atlasApi.select("0000000000000001"); await window.__atlasApi.flyTo({ node: "0000000000000001" }); })()`);
+  for (const theme of ["night", "blueprint"] as const) {
+    await setTheme(page, theme);
+    await page.keyboard.press("Control+K");
+    await page.keyboard.type("ma");
+    await expect(results(page)).toBeVisible();
+    const box = (await page.getByRole("search", { name: "Search" }).boundingBox())!;
+    const inspector = (await page.getByLabel("Inspector", { exact: true }).boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(inspector.x);
+    await shot(`search-1024-${theme}`);
+    await page.keyboard.press("Escape");
+    await expect(field(page)).toHaveValue("");
+  }
+});

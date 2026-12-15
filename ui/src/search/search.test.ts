@@ -203,6 +203,16 @@ test("the box sits at the window's centre when it fits, else in the span left fr
   // Too narrow to clear it: the panel is ignored.
   assert.deepEqual(searchPlace(900, 260, 420, 12, false, 416), searchPlace(900, 260, 420, 12, false));
   assert.deepEqual(searchPlace(1280, 260, 420, 12, false, 0), searchPlace(1280, 260, 420, 12, false));
+  // 1024 wide, identity to 406 (a file selected): span 418..592 is 174 wide, so the box takes it and ends before the inspector (#492).
+  {
+    const p = searchPlace(1024, 406, 420, 12, true);
+    assert.ok(p.left + p.width <= 1024 - 420 - 12, `right edge ${p.left + p.width}`);
+  }
+  // Even when the span is under the minimum, the right edge stays clear.
+  {
+    const p = searchPlace(1024, 560, 420, 12, true);
+    assert.ok(p.left + p.width <= 1024 - 420 - 12);
+  }
   // 1024 wide: the span 272..592 is narrower than the box: it takes the span.
   assert.deepEqual(searchPlace(1024, 260, 420, 12, false), { left: 272, width: 320 });
   // A wide window: centred.

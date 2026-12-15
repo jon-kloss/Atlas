@@ -173,6 +173,8 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
   const inputRef = useRef<HTMLInputElement>(null);
   // What had the focus when the field took it: the box gives it back on Esc, Enter and a command.
   const opener = useRef<HTMLElement | null>(null);
+  // Shift+Enter closed the box and the set is on its way: keep the query for the pill.
+  const pendingKeep = useRef(false);
   const giveFocusBack = useCallback(() => {
     const back = opener.current;
     opener.current = null;
@@ -408,6 +410,18 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
   }, [open, endPreview]);
   useEffect(() => () => void endPreview(false), [endPreview]);
 
+  // The collapsed pill shows the last query only while the results it kept
+  // are lit on the map; otherwise it shows the placeholder (#492).
+  const lit = useHighlight(store);
+  useEffect(() => {
+    if (open || query === "") return;
+    if (pendingKeep.current) {
+      if (searchOwns(lit)) pendingKeep.current = false;
+      return;
+    }
+    if (!searchOwns(lit)) setQuery("");
+  }, [open, lit, query]);
+
   const close = useCallback(
     (restore: boolean): Promise<void> => {
       setSearchOpen(false, store);
@@ -499,6 +513,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
       return;
     }
     if (recentKey) setRecent(rememberRecent(keyValue, recentKey, query));
+    pendingKeep.current = true;
     inputRef.current?.blur();
     // The box closes where it is: the camera stays, the set stays lit.
     void close(false)
@@ -508,6 +523,8 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
         setAnnounce(results.kept(k.light.nodes.length));
       })
       .catch((e: unknown) => {
+        pendingKeep.current = false;
+        setQuery("");
         console.error("atlas: could not keep the results lit", e);
       });
   };

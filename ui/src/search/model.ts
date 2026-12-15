@@ -158,7 +158,7 @@ export function rowTarget(row: Row | undefined): string | null {
  * The closed box's width and the open box's, CSS pixels. The same, so the
  * field does not jump sideways when it opens.
  */
-export const BOX_WIDTH = { closed: 520, open: 520, min: 200 } as const;
+export const BOX_WIDTH = { closed: 520, open: 520, min: 140 } as const;
 
 /**
  * Where the overlay box goes (SDD 17.1, top centre): centred in the window
@@ -183,6 +183,7 @@ export function searchPlace(
   const wanted = open ? BOX_WIDTH.open : BOX_WIDTH.closed;
   const width = Math.max(BOX_WIDTH.min, Math.min(wanted, to - from));
   const centred = windowWidth / 2 - width / 2;
-  const left = Math.max(from, Math.min(centred, to - width));
+  // The right edge never runs under the inspector, even when that pulls the left edge back.
+  const left = Math.min(Math.max(from, Math.min(centred, to - width)), to - width);
   return { left: Math.round(left), width: Math.round(width) };
 }
