@@ -34,7 +34,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::Instant;
 
 use atlas_graph::Graph;
-use atlas_scene::from_graph::OwnedSceneInput;
+use atlas_scene::from_graph::{OwnedSceneInput, hubs_of};
 use atlas_scene::ribbons::graph::{edges_of, table_from_graph};
 use atlas_scene::ribbons::{Grain, Ribbon, RibbonSet, RibbonTable, ViewParams};
 
@@ -127,7 +127,7 @@ impl Highways {
         let mut timing = StepTiming::default();
         if let Some((graph, input)) = source {
             let t = Instant::now();
-            let table = table_from_graph(&graph, &input, &[]);
+            let table = table_from_graph(&graph, &input, &hubs_of(&graph, &input));
             timing.table_ms = Some(ms(t));
             self.basis = Some((graph, input, table));
             self.views = [None, None];
@@ -162,10 +162,18 @@ impl Highways {
         }
         if changed > 0 {
             let city = &input.source.city;
-            if table.apply(city, &before, &after).is_err() {
+            // The hub set may have changed with the measures: the table
+            // holds it, so a different set means a fresh table.
+            let mut hubs: Vec<u32> = hubs_of(&graph, input)
+                .iter()
+                .filter_map(|&h| input.building_of(h))
+                .collect();
+            hubs.sort_unstable();
+            hubs.dedup();
+            if table.apply(city, &before, &after).is_err() || hubs != table.hubs() {
                 // Never expected: the table holds what `old` holds. A fresh
                 // build is always right.
-                *table = table_from_graph(&graph, input, &[]);
+                *table = table_from_graph(&graph, input, &hubs_of(&graph, input));
             }
             self.views = [None, None];
         }
@@ -193,6 +201,8 @@ impl Highways {
                             &input.source.city,
                             &ViewParams {
                                 grain: g,
+                                // Hub edges show on a click, as a focus (SDD 6.3).
+                                leave_out_hubs: true,
                                 ..ViewParams::default()
                             },
                         );
