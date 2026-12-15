@@ -168,6 +168,8 @@ struct Shared {
     deep_cancel: Mutex<Arc<AtomicBool>>,
     /// Held by the history run that is going, so a newer run starts after it.
     deep_gate: Mutex<()>,
+    /// History runs started so far (#538).
+    deep_runs: std::sync::atomic::AtomicUsize,
 }
 
 /// How long each part of [`IndexSession::shutdown`] took (#270).
@@ -280,6 +282,7 @@ impl IndexSession {
             on_history: opts.on_history.clone(),
             deep_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
             deep_gate: Mutex::new(()),
+            deep_runs: std::sync::atomic::AtomicUsize::new(0),
         });
         // Dropping `this` on an error stops the watcher and any history
         // walk, so the writer lock is released.
@@ -302,7 +305,13 @@ impl IndexSession {
         )?;
         // The catch-up is done and its link work queued: the history run
         // waits for the links, then reads the history in the background.
-        Shared::start_deep_history(&this.shared);
+        // The catch-up of a git repository has already started it (its
+        // `HEAD` is new to the session); a second run would cancel the
+        // first, which may have stored the walk already, and then report
+        // itself as Incremental (#538).
+        if this.shared.deep_runs.load(Ordering::SeqCst) == 0 {
+            Shared::start_deep_history(&this.shared);
+        }
         Ok(this)
     }
 
@@ -725,6 +734,7 @@ impl Shared {
         if !this.history_on || this.cancel.load(Ordering::Relaxed) {
             return;
         }
+        this.deep_runs.fetch_add(1, Ordering::SeqCst);
         let cancel = Arc::new(AtomicBool::new(false));
         let old = std::mem::replace(&mut *lock(&this.deep_cancel), Arc::clone(&cancel));
         old.store(true, Ordering::Relaxed);
@@ -1020,5 +1030,61 @@ fn start_watcher(shared: &Arc<Shared>) -> Result<Watcher> {
         Err(WatchError::LimitReached) => start(WatchMode::Poll(atlas_walk::watch::POLL_INTERVAL))
             .map_err(|e| AtlasError::Invalid(e.to_string())),
         Err(e) => Err(AtlasError::Invalid(e.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use std::process::Command;
+
+    fn git(dir: &Path, args: &[&str]) -> bool {
+        let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+        Command::new("git")
+            .current_dir(dir)
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "init.defaultBranch=main",
+            ])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", null)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "Author A")
+            .env("GIT_AUTHOR_EMAIL", "a@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Author A")
+            .env("GIT_COMMITTER_EMAIL", "a@example.invalid")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+
+    /// Opening a git repository starts one history run, not one from the
+    /// catch-up and another from `open` that cancels it (#538).
+    #[test]
+    fn open_starts_one_history_run() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("repo");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.rs"), "fn a() {}\n").unwrap();
+        if !(git(&root, &["init", "-q"])
+            && git(&root, &["add", "-A"])
+            && git(&root, &["commit", "-q", "-m", "a"]))
+        {
+            eprintln!("skipped: the git binary is not available");
+            return;
+        }
+        let opts = SessionOptions {
+            threads: 2,
+            cache_root: Some(tmp.path().join("cache")),
+            watch: false,
+            history: true,
+            ..SessionOptions::new(&root)
+        };
+        let s = IndexSession::open(&opts, Box::new(|_| {})).unwrap();
+        assert_eq!(s.shared.deep_runs.load(Ordering::SeqCst), 1);
+        s.wait_for_history();
+        s.shutdown();
     }
 }
