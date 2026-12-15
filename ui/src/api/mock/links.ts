@@ -189,6 +189,7 @@ export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean, 
       const a = find(f, from);
       const b = find(f, to);
       // Every shortest path, as Rust: a breadth-first search keeping all the parents on a shortest way, then the paths in order.
+      const cap = maxPaths ? Math.min(maxPaths, 20) : 20;
       const shortest = (x: number, y: number): number[][] => {
         const dist = new Map<number, number>([[x, 0]]);
         const parents = new Map<number, number[]>();
@@ -212,13 +213,19 @@ export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean, 
           frontier = next;
         }
         if (!dist.has(y)) return [];
-        const back = (n: number): number[][] =>
-          n === x ? [[x]] : [...(parents.get(n) ?? [])].sort((p, q) => p - q).flatMap((p) => back(p).map((path) => [...path, n]));
-        return back(y);
+        const back = (n: number, room: number): number[][] => {
+          if (n === x) return [[x]];
+          const out: number[][] = [];
+          for (const p of [...(parents.get(n) ?? [])].sort((u, v) => u - v)) {
+            for (const path of back(p, room - out.length)) out.push([...path, n]);
+            if (out.length >= room) break;
+          }
+          return out.slice(0, room);
+        };
+        return back(y, cap);
       };
       const [x, y] = [a.at[0], b.at[0]];
       // As Rust: `null` or 0 asks for the default (at most 20).
-      const cap = maxPaths ? Math.min(maxPaths, 20) : 20;
       const ask = x !== undefined && y !== undefined && x !== y;
       let found = ask ? shortest(x, y) : [];
       let direction: "fromTo" | "toFrom" | "none" = "fromTo";

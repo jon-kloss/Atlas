@@ -100,7 +100,7 @@ export function PathBetween() {
   // refresh that finds the same path neither flies back nor flickers.
   const lightKey =
     answer.status === "ok" && chain && chain.steps.length > 0
-      ? `${answer.from.id}|${answer.to.id}|${chain.steps.map((s) => s.id).join(",")}`
+      ? `${answer.from.id}|${answer.to.id}|${pathSummary(answer.frame)?.direction}|${chain.steps.map((s) => s.id).join(",")}`
       : "";
   const chosenNo = Math.min(chosen, Math.max(0, found.length - 1)) + 1;
   useEffect(() => {

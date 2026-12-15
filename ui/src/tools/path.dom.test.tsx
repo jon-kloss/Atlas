@@ -189,7 +189,9 @@ test("links-many: several paths, switching them moves the lit set and the legend
   const { createMockLinks } = await import("../api/mock/links");
   const { LINKS_NODES } = await import("../api/mock/fixture");
   const links = createMockLinks(() => LINKS_NODES, () => true, () => true);
-  const target = LINKS_NODES.filter((n) => n.kind === "file")[23]!;
+  const targets = LINKS_NODES.filter((n) => n.kind === "file");
+  expect(targets.length).toBeGreaterThan(23);
+  const target = targets[23]!;
   // The panel is on the small scenario: ask the many-files mock for the same start and a far file.
   vi.spyOn(api, "getPathsBetween").mockImplementation((f, _t, m, p) => links.getPathsBetween(f, target.id, m, p));
   const light = vi.spyOn(api, "setHighlight");
