@@ -811,7 +811,12 @@ fn split_mac<'a>(inputs: &'a Inputs, suite: &str, g: &mut Gate) -> Vec<&'a Loade
                     l.report.host_label, l.report.host.os_name, l.report.host.arch
                 ),
                 detail: format!(
-                    "not from the M1 Mac (decision 0001); repository {}",
+                    "{}; repository {}",
+                    if inputs.base.hosts.role(&l.report.host_label).is_none() {
+                        "host label not in hosts.toml"
+                    } else {
+                        "not from the M1 Mac (decision 0001)"
+                    },
                     pstr(&l.report.params, "repo").unwrap_or("?")
                 ),
                 source: l.file.clone(),
@@ -1044,12 +1049,12 @@ fn open_row(inputs: &Inputs, g: &mut Gate) {
                 }
                 let _ = write!(
                     r.detail,
-                    "{} files, links {}; first picture {}; headless, so window creation and the frame are not in it (the app has the last word)",
+                    "{} files{}; first picture {}; headless, so window creation and the frame are not in it (the app has the last word)",
                     pnum(&l.report, "files").unwrap_or(0),
-                    if l.report.params.get("links").and_then(Value::as_bool) == Some(true) {
-                        "on"
-                    } else {
-                        "off"
+                    match l.report.params.get("links").and_then(Value::as_bool) {
+                        Some(true) => ", links on",
+                        Some(false) => ", links off",
+                        None => "",
                     },
                     meas(&l.report, "warm.first_plots_ms")
                         .map_or_else(|| "not measured".into(), |p| fmt_value(p.value, &p.unit)),
