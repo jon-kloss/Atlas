@@ -680,6 +680,7 @@ fn open_and_rebuild_are_queued_for_the_shell() {
     assert!(s.set_repo(Some(atlas_api::RepoInfo {
         name: "r".into(),
         branch: None,
+        detached_at: None,
         root_label: "~/r".into(),
         levels: atlas_api::RepoInfo::all_levels(),
         git: atlas_api::GitState::None,
@@ -712,6 +713,7 @@ fn highlights_are_queued_and_published() {
     assert!(s.set_repo(Some(atlas_api::RepoInfo {
         name: "r".into(),
         branch: None,
+        detached_at: None,
         root_label: "~/r".into(),
         levels: atlas_api::RepoInfo::all_levels(),
         git: atlas_api::GitState::None,
