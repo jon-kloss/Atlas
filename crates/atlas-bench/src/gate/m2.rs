@@ -1020,9 +1020,9 @@ fn open_row(inputs: &Inputs, g: &mut Gate) {
                 r.status = Status::NotValid;
                 r.source = l.file.clone();
                 r.detail = "the report has no warm open (`--times 2` or more, and the second open must find the index)".into();
-                if l.report.params.get("links").and_then(Value::as_bool) != Some(true) {
-                    r.detail
-                        .push_str("; links were off or not recorded (no `--links`), and the row is with links on");
+                if let Some(note) = links_note(&l.report, "`--links`") {
+                    r.detail.push_str("; ");
+                    r.detail.push_str(&note);
                 }
             }
             Some(m) => {
@@ -1037,10 +1037,10 @@ fn open_row(inputs: &Inputs, g: &mut Gate) {
                         parsed.map_or_else(|| "an unknown number of".into(), |p| format!("{p:.0}"))
                     );
                 }
-                if l.report.params.get("links").and_then(Value::as_bool) != Some(true) {
+                if let Some(note) = links_note(&l.report, "`--links`") {
                     r.status = worst(r.status, Status::NotValid);
-                    r.detail
-                        .push_str("links were off (no `--links`); the row is with links on; ");
+                    r.detail.push_str(&note);
+                    r.detail.push_str("; ");
                 }
                 let _ = write!(
                     r.detail,
@@ -1087,10 +1087,10 @@ fn live_row(inputs: &Inputs, g: &mut Gate) {
             Some(m) => {
                 fill(&mut r, l, m);
                 r.superseded = old;
-                if l.report.params.get("links").and_then(Value::as_bool) != Some(true) {
+                if let Some(note) = links_note(&l.report, "`--no-links`") {
                     r.status = worst(r.status, Status::NotValid);
-                    r.detail
-                        .push_str("links were off (`--no-links`); the row is with links on; ");
+                    r.detail.push_str(&note);
+                    r.detail.push_str("; ");
                 }
                 let max = m
                     .stats
@@ -1360,4 +1360,16 @@ pub fn skeleton(generated: &str) -> String {
 /// Writes `out`: a fresh file or the existing one with its generated part replaced.
 pub fn write(gate: &Gate, out: &Path) -> Result<()> {
     super::write_with(out, &render(gate), skeleton)
+}
+
+/// Why a report is not a links-on report: `None` when it is one. A report
+/// with no `links` key says "not recorded" rather than "off" (#567).
+fn links_note(report: &Report, flag: &str) -> Option<String> {
+    match report.params.get("links").and_then(Value::as_bool) {
+        Some(true) => None,
+        Some(false) => Some(format!(
+            "links were off (no {flag}); the row is with links on"
+        )),
+        None => Some("links not recorded; the row is with links on".into()),
+    }
 }
