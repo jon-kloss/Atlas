@@ -40,6 +40,7 @@ import { createMockHistory } from "./history.ts";
 import { createMockLinks } from "./links.ts";
 import { alignClassCounts, countsFromTools } from "./lensCounts.ts";
 import { mockLight, mockMarks } from "./highlight.ts";
+import { mockFocus } from "./focus.ts";
 import { createMockBriefing } from "./briefing.ts";
 import { createMockIntros } from "./intros.ts";
 import { createMockSearch, searchSymbolOf } from "./search.ts";
@@ -171,6 +172,42 @@ export function createMockBackend(
   let closeConfirmed = false;
   let closed = 0;
 
+  // The focus (#536) and the page's own set are kept apart, as in Rust
+  // (crates/atlas-app/src/repo/focus.rs): the one set last is lit, and
+  // clearing one never clears the other.
+  let page: { label: string; nodes: NodeId[] } | null = scenario.highlight
+    ? { label: scenario.highlight.label, nodes: [...scenario.highlight.nodes] }
+    : null;
+  let orders = 0;
+  let pageOrder = 0;
+  let focusOrder = 0;
+  const relight = (newPage = false) => {
+    const s = current();
+    const ready = s.links.phase === "ready" || s.links.phase === "updating";
+    const focus =
+      ready && s.selection
+        ? mockFocus(scenario.nodes, s.selection.id, s.focusLinks.includePossible, scenario.manyImports === true)
+        : null;
+    const focusWins = focus != null && (page == null || focusOrder > pageOrder);
+    const lit = focusWins ? focus.lit : null;
+    if (JSON.stringify(s.focusLinks.lit) !== JSON.stringify(lit)) {
+      publish({ type: "focusLinksChanged", focusLinks: { ...s.focusLinks, lit } });
+    }
+    if (focusWins) {
+      const label = s.selection?.name ?? "";
+      const same = s.highlight != null && s.highlight.label === label && JSON.stringify(litFiles) === JSON.stringify(focus.files);
+      if (!same) publish({ type: "highlightChanged", highlight: lightUp(label, focus.files) });
+    } else if (page != null) {
+      if (newPage || s.highlight == null || s.highlight.label !== page.label) {
+        publish({ type: "highlightChanged", highlight: lightUp(page.label, page.nodes) });
+      }
+    } else {
+      litFiles = [];
+      // As Rust: no event when nothing was lit.
+      if (s.highlight != null) publish({ type: "highlightChanged", highlight: null });
+    }
+  };
+
   const files = createMockFiles(
     () => scenario.nodes,
     () => current().repo != null,
@@ -197,12 +234,21 @@ export function createMockBackend(
       if (tiers != null && tiers.length !== nodes.length) {
         throw new ApiFailure({ code: "refused", message: "mock: one tier per node" });
       }
-      publish({ type: "highlightChanged", highlight: lightUp(label, nodes) });
+      page = { label, nodes: [...nodes] };
+      pageOrder = ++orders;
+      // One highlightChanged per call, as Rust.
+      relight(true);
     },
     async clearHighlight() {
-      litFiles = [];
-      // As Rust: no event when nothing was lit.
-      if (current().highlight != null) publish({ type: "highlightChanged", highlight: null });
+      page = null;
+      pageOrder = ++orders;
+      relight();
+    },
+    async setFocusPossible(include) {
+      const now = current().focusLinks;
+      if (now.includePossible === include) return;
+      publish({ type: "focusLinksChanged", focusLinks: { ...now, includePossible: include } });
+      relight();
     },
     async getHighlightMarks() {
       const highlight = current().highlight;
@@ -358,9 +404,13 @@ export function createMockBackend(
       const node = scenario.nodes.find((n) => n.id === id) ?? problemNodeOf(id) ?? searchSymbolOf(scenario.nodes, id)?.symbol;
       if (!node) throw new ApiFailure({ code: "notFound", message: `mock: no node ${id}` });
       await change("selection", node, { type: "selectionChanged", selection: node });
+      focusOrder = ++orders;
+      relight();
     },
     async clearSelection() {
       await change("selection", null, { type: "selectionChanged", selection: null });
+      focusOrder = ++orders;
+      relight();
     },
     async previewNode(id, restore) {
       // As Rust: the node gets the hover; the mock has no screen to leave,

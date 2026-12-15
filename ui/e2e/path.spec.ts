@@ -50,8 +50,11 @@ test("Path between: two slots from the selection, the chain lit, swap, no path",
   // Both directions were tried: no offer to ask again the other way (#580).
   await expect(panel.getByRole("button", { name: /^Ask from / })).toHaveCount(0);
 
-  // Closing the panel puts the plain lens back.
+  // Closing the panel ends the tool's set; the focus on the selection (#536)
+  // is lit again, and the plain lens comes back once it is cleared.
   await page.getByRole("navigation", { name: "Tool rail" }).getByRole("button", { name: "Tools" }).click();
   await expect(page.getByLabel("Tool panel")).toHaveCount(0);
-  expect(await call(page, "return (await api.getSnapshot()).highlight;")).toBeNull();
+  await expect.poll(() => call(page, "return (await api.getSnapshot()).focusLinks.lit != null;")).toBe(true);
+  await call(page, "await api.clearSelection();");
+  await expect.poll(() => call(page, "return (await api.getSnapshot()).highlight;")).toBeNull();
 });

@@ -127,6 +127,8 @@ export interface ApiBackend extends LinksApi, BriefingApi, IntrosApi {
   setHighlight(label: string, nodes: NodeId[], tiers?: number[] | null): Promise<void>;
   /** Lights nothing any more. */
   clearHighlight(): Promise<void>;
+  /** Whether the focus (#536) lights and draws Possible connections too; arrives as `focusLinksChanged`. */
+  setFocusPossible(include: boolean): Promise<void>;
   /** The lit buildings for the minimap, in its coordinates; `notFound` while nothing is lit. */
   getHighlightMarks(): Promise<RectsFrame>;
   // File commands (#142), for the code panel. Files are named by node id,

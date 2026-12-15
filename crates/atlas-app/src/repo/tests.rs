@@ -190,6 +190,7 @@ pub(super) struct Main {
     links: Vec<LinksUpdate>,
     history: Vec<super::HistoryUpdate>,
     highlights: Vec<Option<crate::session::HighlightShown>>,
+    focus: Vec<Option<super::focus::FocusShown>>,
     /// Highways handed to the map (#454), and whether any came before
     /// the index was ready.
     ribbons: Vec<super::ribbons::RibbonsShown>,
@@ -234,6 +235,7 @@ fn open_live(
         links: Vec::new(),
         history: Vec::new(),
         highlights: Vec::new(),
+        focus: Vec::new(),
         ribbons: Vec::new(),
         ribbons_before_ready: false,
     }
@@ -280,6 +282,7 @@ impl Main {
                     self.ribbons_before_ready |= self.ready.is_empty();
                     self.ribbons.push(r);
                 }
+                RepoUpdate::Focus(f) => self.focus.push(f),
             }
         }
     }
@@ -1745,6 +1748,96 @@ fn highways_follow_the_connections_and_the_zoom_level() {
             }
         }
     }
+}
+
+/// #536: a selection lights its connections once they are found, with a
+/// ribbon to each far file; a new connection after a save is lit too; a
+/// set the page lights later wins, and ending the focus leaves it lit.
+#[test]
+fn a_focus_lights_the_selection_and_its_connections() {
+    use crate::session::focus_links::FocusAsk;
+    let (_tmp, root, cache) = dirs();
+    let ctl = Arc::new(Ctl::default());
+    ctl.links_on.store(true, Ordering::SeqCst);
+    let mut m = open_live(
+        &root,
+        &cache,
+        Fake::new(9, 0),
+        Arc::new(Starter(ctl.clone())),
+    );
+    m.until(LIMIT, |m| {
+        m.live.iter().any(|l| l.on) && m.phase() == Some(IndexPhase::Ready)
+    });
+    let id = |i| row(&fake_path(i)).id;
+    // Selected before the connections are found: nothing lit yet.
+    m.repo.session.set_focus(Some(FocusAsk {
+        node: id(0),
+        include_possible: false,
+    }));
+    std::thread::sleep(Duration::from_millis(50));
+    m.frame();
+    assert!(m.focus.is_empty(), "lit before the connections were found");
+    // Found: 0 imports 1, 3 imports 0.
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || {
+            c.set_edges(&atlas_graph::EdgeDelta {
+                files: vec![import(0, 1), import(3, 0)],
+            })
+        },
+        |m| m.focus.last().is_some_and(Option::is_some),
+    );
+    let f = m.focus.last().unwrap().clone().unwrap();
+    assert_eq!(f.lit.node, id(0).into());
+    assert_eq!((f.lit.uses, f.lit.used_by), (1, 1));
+    assert_eq!(f.ribbons.len(), 2);
+    m.until(LIMIT, |m| {
+        m.highlights
+            .last()
+            .is_some_and(|h| h.as_ref().is_some_and(|h| h.info.lit == 3))
+    });
+    // A save adds an import from 0 to 4: lit too.
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || {
+            c.set_edges(&atlas_graph::EdgeDelta {
+                files: vec![(id(0), vec![import(0, 1).1[0], import(0, 4).1[0]])],
+            })
+        },
+        |m| {
+            m.focus
+                .last()
+                .is_some_and(|f| f.as_ref().is_some_and(|f| f.lit.uses == 2))
+        },
+    );
+    m.until(LIMIT, |m| {
+        m.highlights
+            .last()
+            .is_some_and(|h| h.as_ref().is_some_and(|h| h.info.lit == 4))
+    });
+    // The page lights a set after the selection: it wins, the focus ends.
+    m.repo.session.set_highlight(ask("Search: f", vec![id(7)]));
+    m.until(LIMIT, |m| m.focus.last().is_some_and(Option::is_none));
+    m.until(LIMIT, |m| {
+        m.highlights
+            .last()
+            .is_some_and(|h| h.as_ref().is_some_and(|h| h.info.label == "Search: f"))
+    });
+    // A new selection lights over it; clearing it brings the set back.
+    m.repo.session.set_focus(Some(FocusAsk {
+        node: id(1),
+        include_possible: false,
+    }));
+    m.until(LIMIT, |m| m.focus.last().is_some_and(Option::is_some));
+    m.repo.session.set_focus(None);
+    m.until(LIMIT, |m| m.focus.last().is_some_and(Option::is_none));
+    m.until(LIMIT, |m| {
+        m.highlights
+            .last()
+            .is_some_and(|h| h.as_ref().is_some_and(|h| h.info.label == "Search: f"))
+    });
 }
 
 /// #454: the shell passes the zoom level's grain every frame; only a

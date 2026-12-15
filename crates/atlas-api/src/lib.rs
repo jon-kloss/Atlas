@@ -89,10 +89,11 @@ pub use lens::{
     CustomLensLoaded, LegendClass, LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES,
 };
 pub use state::{
-    CameraSummary, ChangedFiles, CodeRequest, DockedSizes, DropNotice, DropState, GitState,
-    Highlight, History, HistoryPhase, IndexError, IndexPhase, IndexStage, IndexState, LensId,
-    Links, LinksPhase, LiveUpdates, Location, MAX_HIGHLIGHT_LABEL, MAX_HIGHLIGHT_NODES,
-    MAX_UNSAVED, MapInsets, MapMode, RepoInfo, ScipPhase, ScipStatus, Snapshot, Theme, ZoomLevel,
+    CameraSummary, ChangedFiles, CodeRequest, DockedSizes, DropNotice, DropState, FocusLinks,
+    FocusLit, GitState, Highlight, History, HistoryPhase, IndexError, IndexPhase, IndexStage,
+    IndexState, LensId, Links, LinksPhase, LiveUpdates, Location, MAX_HIGHLIGHT_LABEL,
+    MAX_HIGHLIGHT_NODES, MAX_UNSAVED, MapInsets, MapMode, RepoInfo, ScipPhase, ScipStatus,
+    Snapshot, Theme, ZoomLevel,
 };
 
 /// A node id (SDD 5.1) as 16 lowercase hex digits.
@@ -371,6 +372,10 @@ pub enum ApiEvent {
     CodeRequested {
         code_request: Option<CodeRequest>,
     },
+    /// The focus lit something else, or the Possible toggle moved (#536).
+    FocusLinksChanged {
+        focus_links: FocusLinks,
+    },
 }
 
 /// One event on a webview's stream. `seq` comes from one counter for the
@@ -460,6 +465,9 @@ pub trait Backend: Send + Sync {
     /// lens and `highlight` becomes `None`. Lighting a set is the binary
     /// command `set_highlight` (its node ids can exceed the JSON size).
     fn clear_highlight(&self) -> Result<(), ApiError>;
+    /// Whether the focus (#536) lights and draws Possible connections too
+    /// (off by default, SDD 6.2). The change arrives as `focusLinksChanged`.
+    fn set_focus_possible(&self, include: bool) -> Result<(), ApiError>;
 
     // Navigation (#129). Each resolves once the move has started; the
     // camera then flies (at most 900 ms, SDD 4.4) and the interface sees it

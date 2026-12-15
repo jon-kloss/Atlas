@@ -76,6 +76,16 @@ pub(super) enum Msg {
     Measured(u64, atlas_core::Result<Option<MeasureSummary>>),
     /// The highway grain of the zoom level shown (#454).
     Grain(Option<atlas_scene::ribbons::Grain>),
+    /// Focus on the selection, or on nothing (#536).
+    Focus(Option<crate::session::focus_links::FocusAsk>),
+    /// A symbol's own focus, read from the index for ask number `seq` over
+    /// `input`, and how long it took (ms).
+    FocusSymbol {
+        seq: u64,
+        built: Option<crate::session::focus_links::FocusBuilt>,
+        input: Arc<OwnedSceneInput>,
+        ms: f64,
+    },
     /// How the live index `epoch` reads the git history (#443).
     History(u64, atlas_index::HistoryEvent),
 }
@@ -191,6 +201,8 @@ struct State {
     measure_failures: u32,
     /// The highlight set asked for and last published (#348).
     highlight: super::highlight::HighlightState,
+    /// The focus, and which of it and the page's set is lit (#536).
+    focus: super::focus::FocusState,
     /// The ribbon thread (#454), started with the first index shown;
     /// `None` before, or when it could not start.
     ribbons: Option<Sender<RibbonMsg>>,
@@ -257,6 +269,7 @@ impl Driver {
             measuring: false,
             measure_failures: 0,
             highlight: super::highlight::HighlightState::default(),
+            focus: super::focus::FocusState::default(),
             ribbons: None,
             grain: None,
             history: HistoryUpdate::off(),
@@ -388,6 +401,74 @@ impl State {
         self.emit(RepoUpdate::Highlight(shown));
     }
 
+    /// Builds the focus again when the selection, the connections or the
+    /// city changed (#536), lights it or the page's set, whichever is
+    /// newer, and tells the main thread what the focus draws.
+    fn refresh_focus(&mut self) {
+        let ready = matches!(
+            self.links.phase,
+            atlas_api::LinksPhase::Ready | atlas_api::LinksPhase::Updating
+        );
+        let snapshot = match &self.live {
+            LiveMode::On(li) if self.focus.node().is_some() => Some(li.snapshot()),
+            _ => None,
+        };
+        let shown = self.shown.as_ref().map(|s| {
+            let edges = self.focus.edges_for(snapshot, &s.graph);
+            (edges, s.graph.clone(), s.input.clone())
+        });
+        let r = self
+            .focus
+            .refresh(shown.as_ref().map(|(e, g, i)| (e, g, i)), ready);
+        if let (Some((seq, ask)), Some((_, graph, input))) = (r.symbol, shown) {
+            self.focus_symbol(seq, ask, graph, input);
+        }
+        let want = self.focus.highlight();
+        if want != self.highlight.ask {
+            self.highlight.ask = want;
+            self.highlight.asked += 1;
+        }
+        if let Some(update) = self.focus.take_update() {
+            self.emit(RepoUpdate::Focus(update));
+        }
+    }
+
+    /// Reads a symbol's own connections from the index on a worker (open
+    /// point F): the file's focus is lit meanwhile.
+    fn focus_symbol(
+        &mut self,
+        seq: u64,
+        ask: crate::session::focus_links::FocusAsk,
+        graph: Arc<Graph>,
+        input: Arc<OwnedSceneInput>,
+    ) {
+        let path = atlas_graph::location::index_path(&self.repo_dir);
+        let tx = self.d.tx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("atlas-focus".into())
+            .spawn(move || {
+                let t = Instant::now();
+                let built = Store::open_read_only(&path)
+                    .and_then(|store| {
+                        crate::session::focus_links::build_symbol(&graph, &input, &store, ask)
+                    })
+                    .unwrap_or_else(|e| {
+                        eprintln!("atlas-app: could not read a symbol's connections: {e}");
+                        None
+                    });
+                let ms = t.elapsed().as_secs_f64() * 1e3;
+                let _ = tx.send(Msg::FocusSymbol {
+                    seq,
+                    built,
+                    input,
+                    ms,
+                });
+            });
+        if let Err(e) = spawned {
+            self.log(&format!("could not start the focus thread: {e}"));
+        }
+    }
+
     fn flush(&mut self) {
         let now = self.now_ms();
         if let Some(state) = self.progress.take(now) {
@@ -472,7 +553,11 @@ impl State {
             }
             self.live_run();
             self.maybe_measure();
+            self.refresh_focus();
             self.refresh_highlight();
+            if let Some(line) = self.focus.take_timing() {
+                eprintln!("{line}");
+            }
             if self
                 .scene
                 .next_deadline()
@@ -550,8 +635,22 @@ impl State {
             Msg::CustomLens(v) => self.set_custom_lens(v),
             Msg::Theme(t) => self.set_theme(t),
             Msg::Highlight(ask) => {
-                self.highlight.ask = ask;
+                // The focus may stay lit over it (#536).
+                self.focus.page(ask);
+                self.highlight.ask = self.focus.highlight();
                 self.highlight.asked += 1;
+            }
+            Msg::Focus(ask) => self.focus.ask(ask),
+            Msg::FocusSymbol {
+                seq,
+                built,
+                input,
+                ms,
+            } => {
+                if built.is_some() {
+                    eprintln!("atlas focus: symbol connections read in {ms:.1} ms");
+                }
+                self.focus.symbol_built(seq, built, &input);
             }
             Msg::Event(id, e) => self.event(id, &e),
             Msg::Done(id, store, r) => self.done(id, *store, r),

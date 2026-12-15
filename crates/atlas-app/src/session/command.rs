@@ -59,6 +59,8 @@ pub enum SessionCommand {
     ConfirmClose {
         discard: bool,
     },
+    /// The focus lights and draws Possible connections too, or not (#536).
+    SetFocusPossible(bool),
 }
 
 /// A command and where its answer goes.

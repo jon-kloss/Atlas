@@ -25,6 +25,7 @@
 pub mod briefing;
 pub mod custom_lens;
 mod driver;
+pub mod focus;
 pub mod highlight;
 pub mod history;
 pub mod lenses;
@@ -231,6 +232,9 @@ pub enum RepoUpdate {
     /// The highways to draw from now on (#454), built on the ribbon thread
     /// after the scene batch of their city.
     Ribbons(ribbons::RibbonsShown),
+    /// The focus is lit with these ribbons, or ended (#536); its highlight
+    /// goes out as `Highlight`.
+    Focus(Option<focus::FocusShown>),
 }
 
 /// The connections of the open repository, for the interface (#422).
@@ -432,6 +436,11 @@ impl RepoSession {
     /// The grain of highways for the zoom level shown (#454).
     pub fn set_grain(&self, grain: Option<atlas_scene::ribbons::Grain>) {
         self.send(Msg::Grain(grain));
+    }
+
+    /// Focus on the selection, or on nothing (#536).
+    pub fn set_focus(&self, ask: Option<crate::session::focus_links::FocusAsk>) {
+        self.send(Msg::Focus(ask));
     }
 
     fn signal_stop(&mut self) {

@@ -17,6 +17,7 @@ pub mod close;
 pub mod command;
 mod first_launch;
 pub mod focus;
+pub mod focus_links;
 pub mod frame_rate;
 pub mod minimap;
 pub mod pick;
@@ -83,6 +84,9 @@ pub enum RepoRequest {
     Rebuild,
     /// Light a set of nodes, or nothing (#348).
     Highlight(Option<HighlightAsk>),
+    /// Focus on the selection, or on nothing (#536): its connections are
+    /// lit and drawn.
+    Focus(Option<focus_links::FocusAsk>),
     /// The values of the Custom lens (#561).
     CustomLens(Arc<atlas_scene::CustomValues>),
 }
@@ -263,6 +267,7 @@ impl Session {
             // No repository: no city for the minimap (#134), nothing lit.
             self.minimap.set(None);
             self.set_highlight(None);
+            self.set_focus_lit(None);
         }
         let event = self.state.set_repo(repo);
         self.publish(event)
@@ -273,6 +278,44 @@ impl Session {
     pub fn set_highlight(&mut self, shown: Option<&HighlightShown>) -> bool {
         self.marks.set(shown.map(|s| s.marks.clone()));
         let event = self.state.set_highlight(shown.map(|s| s.info.clone()));
+        self.publish(event)
+    }
+
+    /// Asks the repository thread to focus on the selection (#536), with
+    /// the Possible toggle as it is now.
+    fn ask_focus(&mut self) {
+        let s = self.state.snapshot();
+        if s.repo.is_none() {
+            return;
+        }
+        let ask = s
+            .selection
+            .as_ref()
+            .and_then(|n| n.id.parse().ok())
+            .map(|node| focus_links::FocusAsk {
+                node,
+                include_possible: s.focus_links.include_possible,
+            });
+        // The counts of another node are never shown for this one: they go
+        // until the repository thread lights the new focus.
+        let stale = s
+            .focus_links
+            .lit
+            .as_ref()
+            .is_some_and(|l| ask.is_none_or(|a| l.node.parse().ok() != Some(a.node)));
+        self.repo_requests.push(RepoRequest::Focus(ask));
+        if stale {
+            self.set_focus_lit(None);
+        }
+    }
+
+    /// What the focus lights now (#536), or nothing: `focusLinksChanged`.
+    pub fn set_focus_lit(&mut self, lit: Option<atlas_api::FocusLit>) -> bool {
+        let links = atlas_api::FocusLinks {
+            lit,
+            ..self.state.snapshot().focus_links.clone()
+        };
+        let event = self.state.set_focus_links(links);
         self.publish(event)
     }
 
@@ -437,16 +480,22 @@ impl Session {
         changed
     }
 
-    /// Publishes `event` if there is one. Never blocks.
+    /// Publishes `event` if there is one. Never blocks. A new selection
+    /// is also a new focus (#536), whatever changed it.
     pub fn publish(&mut self, event: Option<ApiEvent>) -> bool {
-        match event {
+        let selection = matches!(event, Some(ApiEvent::SelectionChanged { .. }));
+        let published = match event {
             Some(e) => {
                 self.hub.publish(e);
                 self.published += 1;
                 true
             }
             None => false,
+        };
+        if selection {
+            self.ask_focus();
         }
+        published
     }
 
     /// Navigation's state (#129).
@@ -735,6 +784,17 @@ impl Session {
                 }
                 self.repo_requests.push(RepoRequest::Highlight(ask));
                 None
+            }
+            SessionCommand::SetFocusPossible(include) => {
+                let links = atlas_api::FocusLinks {
+                    include_possible: include,
+                    ..self.state.snapshot().focus_links.clone()
+                };
+                let event = self.state.set_focus_links(links);
+                if event.is_some() {
+                    self.ask_focus();
+                }
+                event
             }
         };
         Ok(self.publish(event))

@@ -172,6 +172,9 @@ export function createTauriBackend(): ApiBackend {
     async clearHighlight() {
       unwrap(await commands.clearHighlight());
     },
+    async setFocusPossible(include) {
+      unwrap(await commands.setFocusPossible(include));
+    },
     async getHighlightMarks() {
       return unwrap(await getHighlightMarks());
     },

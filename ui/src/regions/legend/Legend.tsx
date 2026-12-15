@@ -6,12 +6,14 @@
 // values come from the connections (#444) says when they are missing or
 // from before the last change (`Snapshot.links`).
 
+import type { ReactNode } from "react";
 import { api, type Highlight, type LensInfo, type LensScale, type Links } from "../../api/client";
 import { categoryColour } from "../../theme";
-import { useHighlight, useLens, useLinks } from "../../state/selectors";
+import { useFocusLinks, useHighlight, useLens, useLinks, useSelection } from "../../state/selectors";
 import { noteLit } from "../../state/litSet";
 import * as text from "../../strings";
 import { useLensInfos } from "../lensInfo";
+import { FocusLine } from "./FocusLine";
 import { ShapeKey } from "./ShapeKey";
 
 /** Category chips shown before "and N more". */
@@ -159,6 +161,7 @@ export function LegendView({
   highlight = null,
   links,
   onClearHighlight = clearHighlight,
+  focus = null,
 }: {
   lens: LensInfo | undefined;
   active: string;
@@ -166,11 +169,15 @@ export function LegendView({
   /** The connections' state; without it no connection note is shown. */
   links?: Links;
   onClearHighlight?: () => void;
+  /** A focus lit (#536) takes the first line's place. */
+  focus?: ReactNode;
 }) {
   const connections = lens ? connectionsNote(lens, links) : null;
   return (
     <div className="legend" aria-label={text.legend.label} role="group">
-      <HighlightLine highlight={highlight} onClear={onClearHighlight} />
+      {/* A focus lit (#536) says what it lights itself; the set's live region stays, empty. */}
+      <HighlightLine highlight={focus ? null : highlight} onClear={onClearHighlight} />
+      {focus}
       {lens ? (
         <>
           <p className="legend-title">
@@ -202,8 +209,17 @@ export function Legend() {
   const active = useLens();
   const highlight = useHighlight();
   const links = useLinks();
+  const focusLinks = useFocusLinks();
+  const selection = useSelection();
   const { lenses } = useLensInfos();
+  const focus = focusLinks.lit ? <FocusLine focus={focusLinks} selection={selection} /> : null;
   return (
-    <LegendView lens={lenses.find((l) => l.id === active)} active={active} highlight={highlight} links={links} />
+    <LegendView
+      lens={lenses.find((l) => l.id === active)}
+      active={active}
+      highlight={highlight}
+      links={links}
+      focus={focus}
+    />
   );
 }
