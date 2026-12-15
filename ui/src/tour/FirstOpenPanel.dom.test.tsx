@@ -116,7 +116,7 @@ test("Show me around walks six stops, lights each, and finishing clears the ligh
   // The city stop names districts: nothing is dimmed, the whole city is framed.
   expect(atlasStore.getState().mirror?.highlight ?? null).toBeNull();
   expect(screen.queryByTestId("briefing")).toBeNull();
-  // Stop 2: the front door, with its code hand-off; blast radius is not in this build.
+  // Stop 2: the front door, with its code hand-off.
   fireEvent.click(within(card).getByRole("button", { name: "Next" }));
   await waitFor(() => expect(within(screen.getByTestId("tour-card")).getByText("Stop 2 of 6")).toBeTruthy());
   await settle();
@@ -216,4 +216,17 @@ test("a second folder with the same name starts its own first open", async () =>
   // Its own state: the paused tour of the first folder is not carried over.
   expect(tourStore.getState().repo).toBe("~/other/notes");
   expect(tourStore.getState().tour.status).toBe("off");
+});
+
+test("the heart hands off to Blast radius: the file is selected and the Tools panel opens", async () => {
+  await open();
+  fireEvent.click(await screen.findByRole("button", { name: /Show me around/ }));
+  for (let i = 0; i < 3; i++) fireEvent.click(screen.getByTestId("tour-next"));
+  const card = screen.getByTestId("tour-card");
+  expect(within(card).getByText("Stop 4 of 6")).toBeTruthy();
+  fireEvent.click(within(card).getByRole("button", { name: "What depends on this" }));
+  await settle();
+  expect(atlasStore.getState().local.openTool).toBe("tools");
+  expect(atlasStore.getState().mirror?.selection?.id).toBe("0000000000000083");
+  expect(tourStore.getState().tour).toEqual({ status: "paused", stop: 3 });
 });

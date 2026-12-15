@@ -169,6 +169,13 @@ export function FirstOpenPanel() {
           act({ kind: "explore" });
           api.select(h.node.id).catch(warn("could not show the file"));
           return;
+        case "blastRadius":
+          // The Tools panel's Blast radius answers about the selection
+          // (#449): select the file, then open the panel (open, never toggle).
+          act({ kind: "explore" });
+          api.select(h.node.id).catch(warn("could not select the file"));
+          atlasStore.setState((s) => ({ local: { ...s.local, openTool: "tools" } }));
+          return;
         default:
           // Not in this build (features.ts hides it).
           return;

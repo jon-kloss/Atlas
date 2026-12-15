@@ -181,6 +181,8 @@ export const listHubs = (includePossible: boolean) =>
 
 /** The header `set_highlight` reads the label from. */
 export const LABEL_HEADER = "x-atlas-label";
+/** Set to "1" when a tier byte per id follows the ids (#449). */
+export const TIERS_HEADER = "x-atlas-tiers";
 
 /**
  * Node ids as `set_highlight`'s body (#348): each id (16 lowercase hex
@@ -200,18 +202,37 @@ export function encodeNodeIds(nodes: readonly NodeId[]): Uint8Array {
 /**
  * Lights the files (and the files of the symbols) `nodes` names and dims
  * everything else (#348). The label (repository text may be in it) goes in
- * the `x-atlas-label` header, percent-encoded. Resolves once Rust queued the
- * request; what is lit arrives as `highlightChanged`.
+ * the `x-atlas-label` header, percent-encoded. With `tiers` (one per node,
+ * 0 brightest, #449) the body carries a byte per id after the ids and the
+ * `x-atlas-tiers` header says so. Resolves once Rust queued the request;
+ * what is lit arrives as `highlightChanged`.
  */
-export async function setHighlight(label: string, nodes: readonly NodeId[]): Promise<Result<null>> {
+export async function setHighlight(
+  label: string,
+  nodes: readonly NodeId[],
+  tiers?: readonly number[] | null,
+): Promise<Result<null>> {
   let body: Uint8Array;
   try {
-    body = encodeNodeIds(nodes);
+    const ids = encodeNodeIds(nodes);
+    if (tiers == null) {
+      body = ids;
+    } else {
+      if (tiers.length !== nodes.length) throw new Error("one tier per node");
+      body = new Uint8Array(ids.length + tiers.length);
+      body.set(ids);
+      tiers.forEach((t, i) => {
+        if (!Number.isInteger(t) || t < 0 || t > 255) throw new Error(`not a tier: ${t}`);
+        body[ids.length + i] = t;
+      });
+    }
   } catch (e) {
     return { status: "error", error: { code: "refused", message: e instanceof Error ? e.message : String(e) } };
   }
+  const headers: Record<string, string> = { [LABEL_HEADER]: encodeURIComponent(label) };
+  if (tiers != null) headers[TIERS_HEADER] = "1";
   try {
-    await invoke("set_highlight", body, { headers: { [LABEL_HEADER]: encodeURIComponent(label) } });
+    await invoke("set_highlight", body, { headers });
     return { status: "ok", data: null };
   } catch (e) {
     return { status: "error", error: asError(e) };

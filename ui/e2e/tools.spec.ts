@@ -1,0 +1,96 @@
+// The Tools panel and Blast radius (#449): open Tools from the rail, select
+// a file, read what depends on it by depth and district, change the depth
+// and the Possible toggle from the keyboard, see the legend say what is lit,
+// fly to a row, and close the panel to put the plain lens back. The mock's
+// connections are in ui/src/api/mock/links.ts.
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
+
+// e2eApi.js is built by e2e/vite.e2e.config.ts and shares the app's client.
+async function call<T>(page: Page, body: string): Promise<T> {
+  return page.evaluate(`(async () => { await import("/e2eApi.js"); const api = window.__atlasApi; ${body} })()`) as Promise<T>;
+}
+
+const legend = (page: Page) => page.getByRole("group", { name: "Legend" });
+
+test("Blast radius answers for the selection, by depth, lit on the map", async ({ page, open, shot }, info) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open("links");
+  const rail = page.getByRole("navigation", { name: "Tool rail" });
+  await expect(rail.getByRole("button")).toHaveText(["Lenses", "Tools"]);
+
+  const tools = rail.getByRole("button", { name: "Tools" });
+  await tools.focus();
+  await page.keyboard.press("Enter");
+  const panel = page.getByLabel("Tool panel");
+  await expect(panel.getByRole("radio", { name: "Blast radius" })).toBeChecked();
+  await expect(panel.getByText(/Select a file, symbol or folder/)).toBeVisible();
+  // The links scenario is following a change on disk: the panel says so.
+  await expect(panel.getByTestId("blast-links")).toHaveText(/may be out of date/);
+
+  // Select the third file: only a Possible edge points at it.
+  const ids = ["0000000000000001", "0000000000000002", "0000000000000003"];
+  const started = Date.now();
+  await call(page, `await api.select("${ids[2]}");`);
+  const answer = panel.getByTestId("blast-answer");
+  await expect(answer.locator(".blast-summary")).toHaveText("Nothing depends on this, within 2 layers.");
+  info.annotations.push({ type: "panel time", description: `${Date.now() - started} ms from select to answer (mock)` });
+  await expect(legend(page).getByTestId("legend-highlight")).toHaveText("");
+
+  // Possible on, from the keyboard: two files in two layers.
+  const possible = panel.getByRole("checkbox", { name: "Include Possible connections" });
+  await possible.focus();
+  await page.keyboard.press("Space");
+  await expect(answer.locator(".blast-summary")).toHaveText("2 files in 1 district depend on this, within 2 layers.");
+  await expect(panel.getByRole("list", { name: "By depth" }).getByRole("listitem")).toHaveText([/Direct\s*1/, /Depth 2\s*1/]);
+  await expect(panel.getByTestId("blast-grain")).toContainText("Between files");
+  await expect(panel.getByTestId("blast-grain")).toContainText("Possible connections included.");
+  // The legend says what the tool lit; the name is text, not markup.
+  const line = legend(page).getByTestId("legend-highlight");
+  await expect(line).toContainText("Blast radius: <b>not bold</b>.rs, depth 2");
+  await expect(line).toContainText("Lit: 3 files");
+  await shot("tools-blast-night");
+
+  // Depth 1 with the arrow keys: the direct dependant only.
+  const two = panel.getByRole("radio", { name: "2 layers" });
+  await two.focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(panel.getByRole("radio", { name: "1, direct dependants only" })).toBeChecked();
+  await expect(answer.locator(".blast-summary")).toHaveText("1 file in 1 district depends on this, directly.");
+  await expect(line).toContainText("depth 1");
+
+  // A row flies to its file and keeps the selection.
+  await panel.getByRole("button", { name: "Fly to src/main.rs" }).click();
+  await expect.poll(() => call<string>(page, "return (await api.getSnapshot()).selection.id;")).toBe(ids[2]);
+
+  // Closing the panel puts the plain lens back.
+  await tools.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Tool panel")).toHaveCount(0);
+  await expect(line).toHaveText("");
+  expect(await call(page, "return (await api.getSnapshot()).highlight;")).toBeNull();
+});
+
+test("Blast radius in Blueprint, in the docked rail", async ({ page, open, shot }) => {
+  await page.addInitScript(() => {
+    (window as unknown as { __ATLAS_SHELL__: unknown }).__ATLAS_SHELL__ = {
+      theme: "blueprint",
+      layout: "docked",
+      region: "rail",
+      reason: "forced",
+      detail: "--layout docked",
+      notice: false,
+    };
+  });
+  // The rail column's webview: the rail and the open tool's panel.
+  await page.setViewportSize({ width: 400, height: 800 });
+  await open("links");
+  await call(page, `await api.select("0000000000000001");`);
+  await page.getByRole("navigation", { name: "Tool rail" }).getByRole("button", { name: "Tools" }).click();
+  const panel = page.getByLabel("Tool panel");
+  await expect(panel.getByTestId("blast-answer").locator(".blast-summary")).toHaveText(
+    "1 file in 1 district depends on this, within 2 layers.",
+  );
+  await expect(panel.getByRole("button", { name: "Fly to src/lib.rs" })).toBeVisible();
+  await shot("tools-blast-blueprint-docked");
+});

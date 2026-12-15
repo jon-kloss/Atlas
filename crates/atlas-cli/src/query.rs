@@ -60,7 +60,7 @@ pub enum Tool {
         /// symbol of the file and is answered for the file
         target: String,
         /// Layers of dependants to follow
-        #[arg(long, default_value_t = 2)]
+        #[arg(long, default_value_t = 2, value_parser = crate::cli::at_least_one::<u32>)]
         depth: u32,
         /// Also follow Possible edges
         #[arg(long)]
@@ -326,12 +326,44 @@ fn blast(idx: &Index, target: &str, depth: u32, possible: bool) -> Result<Value,
             .store
             .symbols_of(g.id(start))
             .map_err(|e| Fail::failed(e.to_string()))?;
-        if !syms.iter().any(|s| s.name == name) {
+        let same: Vec<_> = syms.iter().filter(|s| s.name == name).collect();
+        let shown = clean(path);
+        if same.is_empty() {
+            let mut names: Vec<String> = syms.iter().map(|s| clean(&s.name)).collect();
+            names.sort();
+            names.dedup();
+            let hint = if names.is_empty() {
+                "the file has no symbols; type the file path alone".to_string()
+            } else {
+                let more = names.len().saturating_sub(5);
+                names.truncate(5);
+                let tail = if more > 0 {
+                    format!(", and {more} more")
+                } else {
+                    String::new()
+                };
+                format!(
+                    "symbols in this file include {}{tail}; type {shown}#<one of them>",
+                    names.join(", ")
+                )
+            };
             return Err(Fail::usage(format!(
-                "{}: no symbol {} in the file",
-                clean(path),
+                "{shown}: no symbol named {} in the file ({hint})",
                 clean(name)
             )));
+        }
+        if same.len() > 1 {
+            // The answer is for the whole file whichever one is meant, so it
+            // is still given; the note goes to stderr.
+            let mut at: Vec<u32> = same.iter().map(|s| s.start_line).collect();
+            at.sort_unstable();
+            let lines: Vec<String> = at.iter().map(u32::to_string).collect();
+            eprintln!(
+                "atlas: note: {} symbols are named {} in {shown} (lines {}); the answer is for the whole file",
+                same.len(),
+                clean(name),
+                lines.join(", ")
+            );
         }
     }
     let mut scratch = Scratch::new();

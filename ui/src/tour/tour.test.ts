@@ -87,9 +87,14 @@ test("a stop frames its first camera node at Files, or the whole city", () => {
 test("only hand-offs to features in this build are shown", () => {
   assert.deepEqual(
     shownHandoffs(stop()).map((h) => h.feature),
+    ["code", "blastRadius", "map"],
+  );
+  assert.equal(TOUR_FEATURES.search, false);
+  const none = { ...TOUR_FEATURES, blastRadius: false };
+  assert.deepEqual(
+    shownHandoffs(stop(), none).map((h) => h.feature),
     ["code", "map"],
   );
-  assert.equal(TOUR_FEATURES.blastRadius, false);
   const all = Object.fromEntries(Object.keys(TOUR_FEATURES).map((k) => [k, true])) as typeof TOUR_FEATURES;
   assert.equal(shownHandoffs(stop(), all).length, 3);
 });

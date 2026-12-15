@@ -27,8 +27,11 @@ export interface LayoutState {
   inspectorCollapsed: boolean;
 }
 
-/** The tools the rail offers. M1 has one; the others arrive with their stories. */
-export type ToolId = "lenses";
+/**
+ * The tools the rail offers: Lenses (#135) and Tools (#449: blast radius;
+ * path, cycles and unused arrive with their stories).
+ */
+export type ToolId = "lenses" | "tools";
 
 export interface LocalState {
   /** What the native shell told this webview (shell.ts). */

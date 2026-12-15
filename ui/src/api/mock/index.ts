@@ -100,7 +100,10 @@ export function createMockBackend(
     /** What the native shell does on a drag or a refused drop (#137). */
     simulateDrop(update: Partial<DropState>): void;
   } {
-  const scenario = typeof name === "string" ? (scenarios[name] ?? scenarios.small) : name;
+  if (typeof name === "string" && !Object.hasOwn(scenarios, name)) {
+    console.warn(`atlas mock: unknown scenario "${name}", using "small"`);
+  }
+  const scenario = typeof name === "string" ? (Object.hasOwn(scenarios, name) ? scenarios[name] : scenarios.small) : name;
   // The state is the scenario's snapshot with its script applied. Until a
   // command changes something, `subscribe` replays the scenario (snapshot,
   // then script) so the client's filtering is exercised; afterwards it
@@ -176,8 +179,12 @@ export function createMockBackend(
       requireRepo();
       return mockRects(units, current().layoutGeneration);
     },
-    async setHighlight(label, nodes) {
+    async setHighlight(label, nodes, tiers) {
       requireRepo();
+      // The mock draws no map: tiers only have to be one per node, as Rust asks.
+      if (tiers != null && tiers.length !== nodes.length) {
+        throw new ApiFailure({ code: "refused", message: "mock: one tier per node" });
+      }
       publish({ type: "highlightChanged", highlight: lightUp(label, nodes) });
     },
     async clearHighlight() {

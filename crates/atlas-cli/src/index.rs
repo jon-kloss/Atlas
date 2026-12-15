@@ -53,7 +53,7 @@ pub fn run(args: &IndexArgs) -> ExitCode {
         Ok(_) => return usage(&format!("{}: not a folder", clean_path(&given))),
         Err(e) => return usage(&format!("{}: {e}", clean_path(&given))),
     };
-    let threads = match atlas_parse::resolve_threads(args.threads) {
+    let threads = match atlas_parse::resolve_threads(args.threads.unwrap_or(0)) {
         Ok(n) => n,
         Err(e) => return usage(&e),
     };
@@ -210,7 +210,7 @@ pub fn run(args: &IndexArgs) -> ExitCode {
     };
     if args.json {
         println!("{}", to_json(&report));
-    } else {
+    } else if !args.quiet {
         print!("{}", to_text(&report));
     }
     if args.problems && !args.quiet {
