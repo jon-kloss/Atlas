@@ -5,11 +5,16 @@
 import { useState } from "react";
 import * as text from "../strings";
 import { BlastRadius } from "./BlastRadius";
+import { PathBetween } from "./PathBetween";
+import { pathTool } from "../strings/path";
 import "./tools.css";
 
-type ToolKind = "blast";
+type ToolKind = "blast" | "path";
 
-const KINDS: { id: ToolKind; label: string }[] = [{ id: "blast", label: text.tools.blast }];
+const KINDS: { id: ToolKind; label: string }[] = [
+  { id: "blast", label: text.tools.blast },
+  { id: "path", label: pathTool.title },
+];
 
 export function ToolsPanel() {
   const [tool, setTool] = useState<ToolKind>("blast");
@@ -26,6 +31,7 @@ export function ToolsPanel() {
         ))}
       </div>
       {tool === "blast" && <BlastRadius />}
+      {tool === "path" && <PathBetween />}
     </div>
   );
 }

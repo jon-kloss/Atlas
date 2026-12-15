@@ -1,0 +1,157 @@
+// The Path between tool (#510) against the mock backend's small repository:
+// lib.rs and main.rs depend on each other, and main.rs reaches
+// "<b>not bold</b>.rs" only through a Possible edge, which paths leave out
+// (ui/src/api/mock/links.ts). The mock cannot answer "the other way round";
+// that test spies the query.
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { App } from "../App";
+import { api } from "../api/client";
+import { ApiFailure } from "../api/backend";
+import { scenarios } from "../api/mock/fixture";
+import { atlasStore, connect, setLocal } from "../state/store";
+import { DEFAULT_CONFIG } from "../shell";
+
+const [main, lib, bold] = scenarios.small.nodes;
+
+async function select(id: string | null) {
+  await act(() => (id ? api.select(id) : api.clearSelection()));
+  await waitFor(() => expect(atlasStore.getState().mirror?.selection?.id ?? null).toBe(id));
+}
+
+function openPath() {
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+  const panel = screen.getByLabelText("Tool panel");
+  fireEvent.click(within(panel).getByRole("radio", { name: "Path between" }));
+  return panel;
+}
+
+async function pick(panel: HTMLElement, slot: "From" | "To", id: string) {
+  await select(id);
+  await waitFor(() => expect(within(panel).getByRole("button", { name: `Use selection for ${slot}` })).toHaveProperty("disabled", false));
+  fireEvent.click(within(panel).getByRole("button", { name: `Use selection for ${slot}` }));
+}
+
+const summary = () => screen.getByTestId("path-summary").textContent;
+
+beforeEach(async () => {
+  setLocal({ shell: { ...DEFAULT_CONFIG }, openTool: null });
+  await connect(api, atlasStore);
+  await waitFor(() => expect(atlasStore.getState().mirror?.repo).toBeTruthy());
+  await select(null);
+});
+afterEach(async () => {
+  cleanup();
+  vi.restoreAllMocks();
+  setLocal({ openTool: null });
+  await act(() => api.clearHighlight());
+});
+
+test("the tool picker lists Path between; the slots start empty and take the selection", async () => {
+  const panel = openPath();
+  expect(within(panel).getByTestId("path-slot-from").textContent).toBe("Nothing picked");
+  expect(within(panel).getByText("Pick two nodes to see how they connect.")).toBeTruthy();
+  expect(within(panel).getByRole("button", { name: "Use selection for From" })).toHaveProperty("disabled", true);
+  await pick(panel, "From", lib.id);
+  expect(within(panel).getByTestId("path-slot-from").textContent).toBe(lib.path);
+  expect(within(panel).getByText("Pick two nodes to see how they connect.")).toBeTruthy();
+});
+
+test("a path: the chain of files, lit on the map, flown to its start", async () => {
+  const light = vi.spyOn(api, "setHighlight");
+  const fly = vi.spyOn(api, "flyTo");
+  const ask = vi.spyOn(api, "getPathsBetween");
+  const panel = openPath();
+  await pick(panel, "From", lib.id);
+  await pick(panel, "To", main.id);
+  await waitFor(() => expect(screen.getByTestId("path-summary")).toBeTruthy());
+  expect(ask).toHaveBeenLastCalledWith(lib.id, main.id, 20);
+  expect(summary()).toBe("lib.rs depends on main.rs, through each path below. 1 shortest path.");
+  const steps = within(panel).getByRole("list", { name: "Files on path 1" });
+  expect(within(steps).getAllByRole("listitem").length).toBe(2);
+  await waitFor(() => expect(light).toHaveBeenLastCalledWith("Path: lib.rs to main.rs, path 1", [lib.id, main.id], [0, 0]));
+  expect(fly).toHaveBeenCalledWith({ node: lib.id });
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Path: lib.rs to main.rs, path 1"));
+  // Possible connections are left out, and the panel says so.
+  expect(within(panel).getByText(/Possible connections are left out of paths/)).toBeTruthy();
+  expect(within(panel).queryByRole("checkbox")).toBeNull();
+});
+
+test("the other way round: the answer says which direction it found", async () => {
+  const real = api.getPathsBetween.bind(api);
+  vi.spyOn(api, "getPathsBetween").mockImplementation(async (f, t, m) => {
+    const one = await real(f, t, m);
+    const s = one.meta.summary;
+    return { ...one, meta: { ...one.meta, summary: s.query === "paths" ? { ...s, direction: "toFrom" as const } : s } };
+  });
+  const panel = openPath();
+  await pick(panel, "From", main.id);
+  await pick(panel, "To", lib.id);
+  await waitFor(() => expect(summary()).toMatch(/^Nothing links main\.rs to lib\.rs\. The other way round, lib\.rs depends on main\.rs/));
+});
+
+test("no path says both directions were tried, and offers the other question", async () => {
+  const clear = vi.spyOn(api, "clearHighlight");
+  const panel = openPath();
+  await pick(panel, "From", main.id);
+  await pick(panel, "To", bold.id);
+  await waitFor(() => expect(summary()).toBe(`No path from main.rs to ${bold.name} , and none from ${bold.name} to main.rs. Both directions were tried.`.replace(" ,", ",")));
+  expect(clear).not.toHaveBeenCalled();
+  fireEvent.click(within(panel).getByRole("button", { name: `Ask from ${bold.name} to main.rs` }));
+  expect(within(panel).getByTestId("path-slot-from").textContent).toBe(bold.path ?? bold.name);
+  expect(within(panel).getByTestId("path-slot-to").textContent).toBe(main.path);
+  // Repository text is text, never markup.
+  expect(panel.querySelector("b")).toBeNull();
+});
+
+test("swap and clear; the same node on both ends is not asked", async () => {
+  const ask = vi.spyOn(api, "getPathsBetween");
+  const panel = openPath();
+  await pick(panel, "From", lib.id);
+  await pick(panel, "To", lib.id);
+  expect(within(panel).getByText("Both ends are the same node.")).toBeTruthy();
+  expect(ask).not.toHaveBeenCalled();
+  await pick(panel, "To", main.id);
+  await waitFor(() => expect(summary()).toMatch(/^lib\.rs depends on main\.rs/));
+  fireEvent.click(within(panel).getByRole("button", { name: "Swap" }));
+  expect(within(panel).getByTestId("path-slot-from").textContent).toBe(main.path);
+  await waitFor(() => expect(summary()).toMatch(/^main\.rs depends on lib\.rs/));
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight).toBeTruthy());
+  fireEvent.click(within(panel).getByRole("button", { name: "Clear To" }));
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight ?? null).toBeNull());
+  expect(within(panel).getByText("Pick two nodes to see how they connect.")).toBeTruthy();
+});
+
+test("several paths: choosing one lights it; closing the panel clears the map", async () => {
+  const real = api.getPathsBetween.bind(api);
+  vi.spyOn(api, "getPathsBetween").mockImplementation(async (f, t, m) => {
+    const one = await real(f, t, m);
+    const [a, b] = one.rows;
+    // A second, longer-named path through the third file.
+    const row = (r: typeof a, group: number, count: number) => ({ ...r!, group, count });
+    return { ...one, rows: [row(a, 0, 0), row(b, 0, 1), row(a, 1, 0), row(bold ? { ...b!, id: bold.id, name: "alt.rs", path: "src/alt.rs" } : b, 1, 1), row(b, 1, 2)] };
+  });
+  const light = vi.spyOn(api, "setHighlight");
+  const panel = openPath();
+  await pick(panel, "From", lib.id);
+  await pick(panel, "To", main.id);
+  await waitFor(() => expect(summary()).toMatch(/2 shortest paths\.$/));
+  const group = within(panel).getByRole("radiogroup", { name: "Paths" });
+  expect(within(group).getAllByRole("radio").map((r) => r.getAttribute("aria-label"))).toEqual(["Path 1, 2 files", "Path 2, 3 files"]);
+  fireEvent.click(within(group).getByRole("radio", { name: "Path 2, 3 files" }));
+  await waitFor(() => expect(light).toHaveBeenLastCalledWith("Path: lib.rs to main.rs, path 2", [lib.id, bold.id, main.id], [0, 0, 0]));
+  expect(within(panel).getByRole("list", { name: "Files on path 2" })).toBeTruthy();
+  cleanup();
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight ?? null).toBeNull());
+});
+
+test("a failed query is said, not hidden", async () => {
+  vi.spyOn(api, "getPathsBetween").mockRejectedValue(new Error("boom"));
+  const panel = openPath();
+  await pick(panel, "From", lib.id);
+  await pick(panel, "To", main.id);
+  await waitFor(() => expect(within(panel).getByRole("alert").textContent).toBe("The paths could not be found."));
+  vi.restoreAllMocks();
+  void ApiFailure;
+});
