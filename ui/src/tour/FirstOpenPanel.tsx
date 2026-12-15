@@ -17,6 +17,7 @@ import { useEffect, useRef } from "react";
 import { useStore } from "zustand";
 import { ApiFailure, api, type FirstOpen, type Handoff, type NodeRef, type TourStop } from "../api/client.ts";
 import { useIndex, useLinks, useRepo } from "../state/selectors.ts";
+import { litWriter } from "../state/litSet.ts";
 import { atlasStore, setSearchOpen } from "../state/store.ts";
 import { firstOpenStrings as t } from "../strings.ts";
 import { BriefingView } from "./Briefing.tsx";
@@ -34,31 +35,18 @@ function fly(p: NodeRef) {
   api.flyTo({ node: p.id, level: arrivalLevel(p) }).catch(warn("could not fly there"));
 }
 
-/** The labels the tour lights its stops under. */
-const TOUR_LABELS = new Set(Object.values(t.stop).map((title) => t.litLabel(title)));
+/** The tour's writer: it releases only a set it still owns (#518). */
+const lit = litWriter();
 
-/** Whether the tour lit a set that it has not cleared since. */
-let tourLit = false;
-
-/**
- * Clears what is lit only when the tour lit it: a set the user lit since
- * stays. The mirror may still lag behind the tour's own last request, so a
- * tour label or nothing there counts as the tour's.
- */
 function clearTourLight() {
-  if (!tourLit) return;
-  const label = atlasStore.getState().mirror?.highlight?.label;
-  tourLit = false;
-  if (label != null && !TOUR_LABELS.has(label)) return;
-  api.clearHighlight().catch(warn("could not clear the tour's light"));
+  lit.release();
 }
 
 /** Lights a stop's nodes and moves the camera to it. */
 function showStop(stop: TourStop) {
   const ids = focusIds(stop);
   if (ids.length > 0) {
-    tourLit = true;
-    api.setHighlight(t.litLabel(t.stop[stop.kind]), ids).catch(warn("could not light the tour stop"));
+    lit.light(t.litLabel(t.stop[stop.kind]), ids).catch(warn("could not light the tour stop"));
   }
   else clearTourLight();
   const move = cameraFor(stop);
@@ -89,28 +77,36 @@ function act(action: TourAction) {
 /** Resumes a paused tour at its stop, from wherever the selection is (#578). */
 export function returnToTour() {
   if (tourStore.getState().tour.status !== "paused") return;
-  act({ kind: "return" });
-  // The briefing and its card live in the inspector with nothing selected.
-  if (atlasStore.getState().mirror?.selection != null) api.clearSelection().catch(warn("could not clear the selection"));
+  // The briefing and its card live in the inspector with nothing selected:
+  // clear the selection first, then show the stop.
+  const cleared = atlasStore.getState().mirror?.selection != null ? api.clearSelection() : Promise.resolve();
+  cleared.catch(warn("could not clear the selection")).finally(() => act({ kind: "return" }));
 }
 
 function handoff(h: Handoff) {
   switch (h.feature) {
     case "map":
       act({ kind: "close" });
+      tourStore.setState({ wantFocus: null });
       api.fitAll().catch(warn("could not show the map"));
       return;
     case "code":
       act({ kind: "explore" });
       tourStore.setState({ wantFocus: "bar" });
-      api.select(h.node.id).catch(warn("could not show the file"));
+      api.select(h.node.id).catch((e: unknown) => {
+        tourStore.setState({ wantFocus: null });
+        warn("could not show the file")(e);
+      });
       return;
     case "blastRadius":
       // The Tools panel's Blast radius answers about the selection
       // (#449): select the file, then open the panel (open, never toggle).
       act({ kind: "explore" });
       tourStore.setState({ wantFocus: "bar" });
-      api.select(h.node.id).catch(warn("could not select the file"));
+      api.select(h.node.id).catch((e: unknown) => {
+        tourStore.setState({ wantFocus: null });
+        warn("could not select the file")(e);
+      });
       atlasStore.setState((s) => ({ local: { ...s.local, openTool: "tools" } }));
       return;
     case "search":
@@ -118,6 +114,7 @@ function handoff(h: Handoff) {
       // no way yet to be handed a query, so a stop's suggested query is
       // not filled in.
       act({ kind: "explore" });
+      tourStore.setState({ wantFocus: null });
       setSearchOpen(true);
       return;
     default:

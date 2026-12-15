@@ -9,6 +9,8 @@ import { atlasStore, createAtlasStore } from "../state/store";
 import { applyEvent } from "../state/reduce";
 import { Inspector } from "../inspector/Inspector";
 import { tourStore, createTourStore } from "./store";
+import { noteLit } from "../state/litSet";
+import { BRIEFING_LIB } from "../api/mock/briefing";
 
 const held = vi.hoisted(() => ({ api: undefined as unknown as Api }));
 vi.mock("../api/client", async (original) => ({
@@ -194,6 +196,7 @@ test("leaving the tour never clears a set the user lit since", async () => {
   fireEvent.click(screen.getByTestId("tour-next"));
   fireEvent.click(within(screen.getByTestId("tour-card")).getByRole("button", { name: "Explore from here" }));
   await settle();
+  noteLit("Search: store");
   await act(async () => {
     await api.setHighlight("Search: store", ["0000000000000084"]);
   });
@@ -323,4 +326,17 @@ test("without connections the rows say so and the tour has fewer stops (#578)", 
   expect(await screen.findByRole("button", { name: /Show me around \(4 stops/ })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "More about this repository" }));
   expect(screen.getByRole("region", { name: "Landmarks" }).textContent).toContain("not found yet");
+});
+
+test("a set another writer lit since survives the tour closing (#578)", async () => {
+  const api = await open();
+  await start();
+  fireEvent.click(screen.getByTestId("tour-next"));
+  await settle();
+  expect((await api.getSnapshot()).highlight?.label).toBe("Tour: The front door");
+  noteLit("Search: other");
+  await api.setHighlight("Search: other", [BRIEFING_LIB.id]);
+  fireEvent.keyDown(screen.getByTestId("tour-card"), { key: "Escape" });
+  await settle();
+  expect((await api.getSnapshot()).highlight?.label).toBe("Search: other");
 });
