@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use atlas_core::text::{keep, lower, sub_words, tokens};
-use atlas_core::{Lang, NodeId, Result, Subkind};
+use atlas_core::{Lang, NodeId, NodeKind, Result, Subkind};
 use atlas_graph::schema::meta_key;
 use atlas_graph::text::{TextHit, TextQuery, terms};
 use atlas_graph::{Store, WriteTx};
