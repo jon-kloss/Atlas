@@ -70,6 +70,8 @@ export type {
   LegendEntry,
   LensValue,
   LineEnding,
+  History,
+  HistoryPhase,
   Links,
   LinksPhase,
   LiveUpdates,

@@ -8,6 +8,7 @@ import "./status.css";
 import {
   useChangedFiles,
   useFrameRate,
+  useHistory,
   useIndex,
   useLinks,
   useLowPower,
@@ -25,9 +26,10 @@ export function StatusRegion() {
   const fps = useFrameRate();
   const generation = useChangedFiles().generation;
   const links = useLinks();
+  const history = useHistory();
   const [listOpen, setListOpen] = useState(false);
 
-  const line = statusLine(index, repo, links);
+  const line = statusLine(index, repo, links, history);
   const problems = problemsLabel(index.parseProblems);
   const open = listOpen && problems != null;
   // The list closes for good when the last problem goes, so a later one does
@@ -37,7 +39,7 @@ export function StatusRegion() {
   return (
     <>
       <div className="status-stack">
-        <Notices key={repo?.rootLabel ?? ""} ids={activeNotices(index, repo, lowPower)} error={index.error ?? null} />
+        <Notices key={repo?.rootLabel ?? ""} ids={activeNotices(index, repo, lowPower, history)} error={index.error ?? null} history={history} />
         {open && (
           <ParseProblems
             count={index.parseProblems}

@@ -347,6 +347,28 @@ impl Session {
         changed | self.refresh_targets(|id| removed.contains(id), false)
     }
 
+    /// The git history's state changed (#443): `historyChanged`. With
+    /// `data_changed` the generation moves, so lenses and panels that show
+    /// history refresh.
+    pub fn history_changed(&mut self, update: &crate::repo::HistoryUpdate) -> bool {
+        let now = &self.state.snapshot().history;
+        let history = atlas_api::History {
+            phase: update.phase,
+            commits: update.commits,
+            blame_done: update.blame_done,
+            blame_total: update.blame_total,
+            complete: update.complete,
+            oldest_time: update.oldest_time,
+            generation: if update.data_changed {
+                now.generation.wrapping_add(1)
+            } else {
+                now.generation
+            },
+        };
+        let event = self.state.set_history(history);
+        self.publish(event)
+    }
+
     /// The connections' state changed (#422): `linksChanged`. With `files`
     /// (at most 100 nodes and whether there were more) the generation moves,
     /// so panels that show connections refresh.

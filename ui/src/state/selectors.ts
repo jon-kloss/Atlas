@@ -16,6 +16,7 @@ import type {
   Highlight,
   IndexState,
   LensId,
+  History,
   Links,
   LiveUpdates,
   Location,
@@ -61,6 +62,7 @@ const pick = {
   highlight: field("highlight"),
   liveUpdates: field("liveUpdates"),
   links: field("links"),
+  history: field("history"),
   diskChange: field("diskChange"),
   frameRate: field("frameRate"),
   drop: field("drop"),
@@ -119,6 +121,14 @@ export const useLiveUpdates = (store: AtlasStore = atlasStore): LiveUpdates =>
  * (`generation` moves with them: refresh panels that show connections).
  */
 export const useLinks = (store: AtlasStore = atlasStore): Links => useStore(store, pick.links);
+/**
+ * The git history of the open repository (#443): where reading it is, how
+ * far back it goes and whether it is whole (`generation` moves when history
+ * data in the map's graph changed: refresh lenses and panels that show it).
+ * Counts only: no author name reaches the page through this.
+ */
+export const useHistory = (store: AtlasStore = atlasStore): History =>
+  useStore(store, pick.history);
 /**
  * The last change on disk to a file open in the code panel, not by Atlas
  * (#142): the panel offers reload, keep mine, or compare.

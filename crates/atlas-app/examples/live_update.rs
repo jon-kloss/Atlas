@@ -90,6 +90,8 @@ fn main() {
         theme: Theme::Night,
         live: Arc::new(Watching {
             links,
+            // The history walk would compete with the saves being timed.
+            history: false,
             ..Watching::default()
         }),
     };
