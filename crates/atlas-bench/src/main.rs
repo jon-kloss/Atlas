@@ -192,18 +192,18 @@ fn run() -> Result<()> {
     Ok(())
 }
 
-/// `atlas-bench gate [--milestone m0|m1] [--dir D] [--out F] [--hosts F] [--require-complete]`
+/// `atlas-bench gate [--milestone m0|m1|m2] [--dir D] [--out F] [--hosts F] [--require-complete]`
 #[derive(Parser)]
 #[command(
     name = "atlas-bench gate",
-    about = "Write the M0 or M1 gate report from the report files"
+    about = "Write the M0, M1 or M2 gate report from the report files"
 )]
 struct GateCli {
-    /// Which gate: m0 (default) or m1.
+    /// Which gate: m0 (default), m1 or m2.
     #[arg(long, value_enum, default_value = "m0")]
     milestone: Milestone,
-    /// Folder with the report files. Default: docs/reports/m0 (or m1 with
-    /// `--milestone m1`) in the workspace.
+    /// Folder with the report files. Default: docs/reports/m0 (m1 or m2 with
+    /// `--milestone`) in the workspace. The m2 gate reads sub-folders too.
     #[arg(long)]
     dir: Option<PathBuf>,
     /// Output file; its folder must exist. Default: GATE.md inside --dir.
@@ -222,6 +222,7 @@ struct GateCli {
 enum Milestone {
     M0,
     M1,
+    M2,
 }
 
 fn run_gate() -> Result<ExitCode> {
@@ -233,7 +234,8 @@ fn run_gate() -> Result<ExitCode> {
             match cli.milestone {
                 Milestone::M0 => m0,
                 Milestone::M1 if m0.ends_with("docs/reports/m0") => m0.with_file_name("m1"),
-                Milestone::M1 => anyhow::bail!(
+                Milestone::M2 if m0.ends_with("docs/reports/m0") => m0.with_file_name("m2"),
+                Milestone::M1 | Milestone::M2 => anyhow::bail!(
                     "not inside the Atlas workspace; give the report folder with --dir"
                 ),
             }
@@ -262,6 +264,15 @@ fn run_gate() -> Result<ExitCode> {
                 eprintln!("WARNING: {w}");
             }
             atlas_bench::gate::m1::write(&gate, &out)?;
+            (gate.is_complete(), gate.summary())
+        }
+        Milestone::M2 => {
+            let inputs = atlas_bench::gate::m2::load(&dir, cli.hosts.as_deref())?;
+            let gate = atlas_bench::gate::m2::build(&inputs);
+            for w in gate.warnings() {
+                eprintln!("WARNING: {w}");
+            }
+            atlas_bench::gate::m2::write(&gate, &out)?;
             (gate.is_complete(), gate.summary())
         }
     };

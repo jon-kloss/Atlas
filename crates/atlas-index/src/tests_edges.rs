@@ -1,0 +1,406 @@
+//! Tests edges and the tests-that-reach-it count (SDD 6.1, 9; open question
+//! Q23, default: derived in the measure stage, not written by the resolver).
+//!
+//! A test file is a live file with the `TEST` flag, which the index sets by
+//! the SDD 4.1 path rule or by the test marker the parser finds in the file
+//! (a Rust `#[test]` function outside `#[cfg(test)]`, a Python `pytest` or
+//! `unittest` import, a JavaScript or TypeScript test-framework import).
+//! Test functions inside a source file (a Rust `#[cfg(test)]` module) do
+//! not make it a test file: at file grain their edges cannot be told from
+//! the file's own.
+//!
+//! * **Tests edges.** One edge from a test file to each non-test file it
+//!   has a direct dependency edge to (imports, calls, uses type, inherits,
+//!   `Likely` or better, at file grain). Its confidence is the highest of
+//!   those edges, its count their summed counts. No sites: the edges are
+//!   owned by the measure stage and rewritten as a whole.
+//! * **`TestsReaching`.** For every live file, the number of distinct test
+//!   files with a path of such dependency edges to it, through any files;
+//!   the file itself is not counted.
+//!
+//! The count is a bitset propagation over the condensation of the file
+//! graph (its strongly connected components, numbered so that a dependency
+//! has a lower number than its dependant): a block of up to 512 source
+//! components, each holding test files, sets one bit each; the bits flow
+//! from the highest component down to every component reached, which adds
+//! the test files of the sources whose bits it holds. Blocks are
+//! independent and their counts add up, so the result does not depend on
+//! the thread count.
+
+use std::collections::BTreeMap;
+
+use atlas_core::{Confidence, EdgeKind, NodeFlags, NodeId, NodeKind};
+use atlas_graph::EdgeRow;
+use atlas_graph::memory::{Graph, Ix, SYMBOL_BIT};
+use atlas_graph::query::EdgeFilter;
+use atlas_graph::query::scc::Components;
+use rayon::prelude::*;
+
+/// Words of 64 bits in one block's masks.
+const WORDS: usize = 8;
+/// Source components per block.
+const BLOCK: usize = WORDS * 64;
+
+/// What [`tests_measure`] found.
+#[derive(Clone, Debug, Default)]
+pub struct TestsMeasure {
+    /// Tests edges, sorted by (src, dst) as signed ids.
+    pub edges: Vec<EdgeRow>,
+    /// Tests that reach each file, by structure index (0 for anything that
+    /// is not a live file).
+    pub reaching: Vec<u32>,
+    /// Live test files.
+    pub test_files: u64,
+}
+
+fn is_test(g: &Graph, n: Ix) -> bool {
+    g.flags(n).contains(NodeFlags::TEST)
+}
+
+fn live_file(g: &Graph, n: Ix) -> bool {
+    n & SYMBOL_BIT == 0 && g.is_live(n) && g.kind(n) == NodeKind::File
+}
+
+/// Derive Tests edges and `TestsReaching` from the file-grain dependency
+/// edges of `g`, over its components `comps` under
+/// [`EdgeFilter::dependencies`]. Blocks run on `pool`, one scratch per
+/// thread: 64 bytes per component in the masks and 4 in the counts, so at
+/// most 68 bytes per component per thread, as for reach.
+pub fn tests_measure(g: &Graph, comps: &Components, pool: &rayon::ThreadPool) -> TestsMeasure {
+    let filter = EdgeFilter::dependencies();
+    let k = comps.len();
+    let mut direct: BTreeMap<(i64, i64), (Confidence, u32, NodeId, NodeId)> = BTreeMap::new();
+    let mut cond: Vec<(u32, u32)> = Vec::new();
+    for &s in comps.files() {
+        let Some(cs) = comps.component(s) else {
+            continue;
+        };
+        let test = is_test(g, s);
+        for i in g.out.row(s) {
+            let (d, kind, conf) = (g.out.target[i], g.out.kind[i], g.out.confidence[i]);
+            if d == s || !kind.is_dependency() || !filter.accepts(kind, conf) || !live_file(g, d) {
+                continue;
+            }
+            if test && !is_test(g, d) {
+                let (src, dst) = (g.id(s), g.id(d));
+                let v = direct
+                    .entry((src.as_i64(), dst.as_i64()))
+                    .or_insert((conf, 0, src, dst));
+                v.0 = v.0.max(conf);
+                v.1 = v.1.saturating_add(g.out.count[i]);
+            }
+            if let Some(cd) = comps.component(d)
+                && cd != cs
+            {
+                cond.push((cs, cd));
+            }
+        }
+    }
+    let edges = direct
+        .into_values()
+        .map(|(confidence, count, src, dst)| EdgeRow {
+            src,
+            dst,
+            kind: EdgeKind::Tests,
+            confidence,
+            count,
+        })
+        .collect();
+
+    // The condensation as rows of successors (lower numbers).
+    cond.sort_unstable();
+    cond.dedup();
+    let mut off = vec![0u32; k + 1];
+    for &(a, _) in &cond {
+        off[a as usize + 1] += 1;
+    }
+    for i in 0..k {
+        off[i + 1] += off[i];
+    }
+    let succ: Vec<u32> = cond.iter().map(|&(_, b)| b).collect();
+    drop(cond);
+
+    // Test files per component; the sources are the components with any.
+    let mut weight = vec![0u32; k];
+    let mut test_files = 0u64;
+    for c in 0..k as u32 {
+        for f in comps.members(c) {
+            if is_test(g, f) {
+                weight[c as usize] += 1;
+                test_files += 1;
+            }
+        }
+    }
+    let sources: Vec<u32> = (0..k as u32).filter(|&c| weight[c as usize] > 0).collect();
+    let pivot = (0..k as u32)
+        .max_by_key(|&c| (comps.size(c), std::cmp::Reverse(c)))
+        .unwrap_or(0);
+    let ctx = Ctx::new(&off, &succ, &weight, pivot);
+
+    // One scratch per thread, not per block: thread `j` takes blocks `j`,
+    // `j + t`, ... Its masks cover the components up to its highest source.
+    let blocks: Vec<&[u32]> = sources.chunks(BLOCK).collect();
+    let t = pool.current_num_threads().clamp(1, blocks.len().max(1));
+    let mut acc = pool.install(|| {
+        (0..t)
+            .into_par_iter()
+            .map(|j| {
+                let mine = || blocks.iter().skip(j).step_by(t);
+                let top = mine().filter_map(|b| b.last()).max().map_or(0, |&c| c + 1);
+                let mut acc = vec![0u32; k];
+                let mut s = Scratch::new(top as usize);
+                for b in mine() {
+                    ctx.block(b, &mut s, &mut acc);
+                }
+                acc
+            })
+            .reduce_with(|mut a, b| {
+                for (x, y) in a.iter_mut().zip(b) {
+                    *x += y;
+                }
+                a
+            })
+            .unwrap_or_else(|| vec![0; k])
+    });
+    ctx.finish(&mut acc);
+
+    let mut reaching = vec![0u32; g.structure_len()];
+    for c in 0..k as u32 {
+        for f in comps.members(c) {
+            reaching[f as usize] = acc[c as usize] - u32::from(is_test(g, f));
+        }
+    }
+    TestsMeasure {
+        edges,
+        reaching,
+        test_files,
+    }
+}
+
+fn bit(set: &[u64], c: u32) -> bool {
+    set[c as usize / 64] >> (c % 64) & 1 == 1
+}
+
+fn set_bit(set: &mut [u64], c: u32) {
+    set[c as usize / 64] |= 1 << (c % 64);
+}
+
+/// The condensation, the test files per component and the pivot shortcut
+/// (as in `atlas_graph::query::reach`): the largest component is the pivot
+/// `P`, `X` is `P` and its ancestors. Every descendant of `P` is reached by
+/// every test file in `X`, so a block drops the bits of its `X` sources on
+/// the way into a descendant of `P`, and [`Ctx::finish`] adds the test
+/// files of `X` to each descendant instead. Without it every block with a
+/// source above a large cycle walks the whole graph below it.
+struct Ctx<'a> {
+    off: &'a [u32],
+    succ: &'a [u32],
+    weight: &'a [u32],
+    /// One bit per component: in `X`.
+    in_x: Vec<u64>,
+    /// One bit per component: a descendant of the pivot, not the pivot.
+    below: Vec<u64>,
+    /// Test files in `X`.
+    x_weight: u32,
+}
+
+/// One thread's working space: 64 bytes of masks per component up to its
+/// highest source, one pending bit each, and the weight tables of a block.
+struct Scratch {
+    masks: Vec<[u64; WORDS]>,
+    pending: Vec<u64>,
+    table: Vec<[u32; 256]>,
+}
+
+impl Scratch {
+    fn new(components: usize) -> Scratch {
+        Scratch {
+            masks: vec![[0; WORDS]; components],
+            pending: vec![0; components.div_ceil(64)],
+            table: vec![[0; 256]; WORDS * 8],
+        }
+    }
+}
+
+impl<'a> Ctx<'a> {
+    fn new(off: &'a [u32], succ: &'a [u32], weight: &'a [u32], pivot: u32) -> Ctx<'a> {
+        let k = weight.len();
+        let row = |c: u32| &succ[off[c as usize] as usize..off[c as usize + 1] as usize];
+        let words = k.div_ceil(64);
+        let (mut in_x, mut below) = (vec![0u64; words], vec![0u64; words]);
+        let mut x_weight = 0;
+        if k > 0 {
+            // Ancestors have higher numbers, so one pass upwards finds them...
+            set_bit(&mut in_x, pivot);
+            x_weight += weight[pivot as usize];
+            for c in pivot + 1..k as u32 {
+                if row(c).iter().any(|&d| bit(&in_x, d)) {
+                    set_bit(&mut in_x, c);
+                    x_weight += weight[c as usize];
+                }
+            }
+            // ...and one pass downwards the descendants.
+            for c in (0..=pivot).rev() {
+                if c == pivot || bit(&below, c) {
+                    for &d in row(c) {
+                        set_bit(&mut below, d);
+                    }
+                }
+            }
+        }
+        Ctx {
+            off,
+            succ,
+            weight,
+            in_x,
+            below,
+            x_weight,
+        }
+    }
+
+    /// Add to `acc` the test files of the `block` sources (at most
+    /// [`BLOCK`], ascending component numbers) that reach each component,
+    /// own component included, `X` sources left out below the pivot.
+    /// `s` is clean on entry and on return.
+    fn block(&self, block: &[u32], s: &mut Scratch, acc: &mut [u32]) {
+        let Some(&top) = block.last() else {
+            return;
+        };
+        for (byte, t) in s.table.iter_mut().enumerate() {
+            t[0] = 0;
+            for v in 1..256usize {
+                let i = byte * 8 + v.trailing_zeros() as usize;
+                let w = block.get(i).map_or(0, |&c| self.weight[c as usize]);
+                t[v] = t[v & (v - 1)] + w;
+            }
+        }
+        let mut x_bits = [0u64; WORDS];
+        for (i, &c) in block.iter().enumerate() {
+            s.masks[c as usize][i / 64] |= 1 << (i % 64);
+            set_bit(&mut s.pending, c);
+            if bit(&self.in_x, c) {
+                x_bits[i / 64] |= 1 << (i % 64);
+            }
+        }
+        // Every dependency has a lower number than its dependant, so a scan
+        // from the top down finds each component after all those that pass
+        // bits to it.
+        for word in (0..=top as usize / 64).rev() {
+            while s.pending[word] != 0 {
+                let b = 63 - s.pending[word].leading_zeros();
+                s.pending[word] &= !(1u64 << b);
+                let c = (word * 64) as u32 + b;
+                let m = std::mem::replace(&mut s.masks[c as usize], [0; WORDS]);
+                let mut sum = 0u32;
+                for (w, &bits) in m.iter().enumerate() {
+                    if bits == 0 {
+                        continue;
+                    }
+                    for b in 0..8 {
+                        sum += s.table[w * 8 + b][(bits >> (b * 8)) as usize & 0xff];
+                    }
+                }
+                acc[c as usize] += sum;
+                let mut x_free = m;
+                let mut any_free = false;
+                for w in 0..WORDS {
+                    x_free[w] &= !x_bits[w];
+                    any_free |= x_free[w] != 0;
+                }
+                for &d in
+                    &self.succ[self.off[c as usize] as usize..self.off[c as usize + 1] as usize]
+                {
+                    let pass = if !bit(&self.below, d) {
+                        &m
+                    } else if any_free {
+                        &x_free
+                    } else {
+                        continue;
+                    };
+                    let t = &mut s.masks[d as usize];
+                    for w in 0..WORDS {
+                        t[w] |= pass[w];
+                    }
+                    set_bit(&mut s.pending, d);
+                }
+            }
+        }
+    }
+
+    /// Add the test files of `X` to every descendant of the pivot, once,
+    /// after every block.
+    fn finish(&self, acc: &mut [u32]) {
+        for (c, a) in acc.iter_mut().enumerate() {
+            if bit(&self.below, c as u32) {
+                *a += self.x_weight;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Components 0..6 numbered so that dependencies are lower: 5 -> 3,
+    /// 4 -> 3, 3 -> 2, 3 -> 1, 2 -> 0, 1 -> 0 (a diamond below 3).
+    fn graph() -> (Vec<u32>, Vec<u32>) {
+        let rows: [&[u32]; 6] = [&[], &[0], &[0], &[1, 2], &[3], &[3]];
+        let mut off = vec![0u32];
+        let mut succ = Vec::new();
+        for r in rows {
+            succ.extend_from_slice(r);
+            off.push(succ.len() as u32);
+        }
+        (off, succ)
+    }
+
+    /// Plain search from every source, for comparison.
+    fn by_search(off: &[u32], succ: &[u32], weight: &[u32]) -> Vec<u32> {
+        let k = weight.len();
+        let mut acc = vec![0; k];
+        for s in 0..k {
+            let mut seen = vec![false; k];
+            let mut stack = vec![s as u32];
+            seen[s] = true;
+            while let Some(c) = stack.pop() {
+                acc[c as usize] += weight[s];
+                for &d in &succ[off[c as usize] as usize..off[c as usize + 1] as usize] {
+                    if !seen[d as usize] {
+                        seen[d as usize] = true;
+                        stack.push(d);
+                    }
+                }
+            }
+        }
+        acc
+    }
+
+    fn run(weight: &[u32], pivot: u32, blocks: &[&[u32]]) -> Vec<u32> {
+        let (off, succ) = graph();
+        let ctx = Ctx::new(&off, &succ, weight, pivot);
+        let mut s = Scratch::new(weight.len());
+        let mut acc = vec![0; weight.len()];
+        for b in blocks {
+            ctx.block(b, &mut s, &mut acc);
+        }
+        assert!(s.masks.iter().all(|m| *m == [0; WORDS]), "masks left clean");
+        assert!(s.pending.iter().all(|&p| p == 0), "nothing pending");
+        ctx.finish(&mut acc);
+        acc
+    }
+
+    #[test]
+    fn blocks_and_the_pivot_shortcut_count_each_source_once() {
+        let (off, succ) = graph();
+        let weight = [0, 1, 0, 1, 2, 1];
+        let want = by_search(&off, &succ, &weight);
+        assert_eq!(want, [5, 5, 4, 4, 2, 1]);
+        let sources = [1u32, 3, 4, 5];
+        for pivot in 0..6 {
+            assert_eq!(run(&weight, pivot, &[&sources]), want, "pivot {pivot}");
+            let split: Vec<&[u32]> = sources.chunks(1).collect();
+            assert_eq!(run(&weight, pivot, &split), want, "pivot {pivot}, split");
+        }
+    }
+}

@@ -28,7 +28,8 @@ use atlas_core::{FileKind, MetricKey, NodeId, NodeKind, Result};
 use atlas_graph::{Graph, Store};
 use atlas_index::measure::MeasureSummary;
 use atlas_index::{
-    GraphChange, IndexEvent, IndexSession, LinkListener, Moved, SessionOptions, StopTimes,
+    GraphChange, HistoryListener, IndexEvent, IndexSession, LinkListener, Moved, SessionOptions,
+    StopTimes,
 };
 use atlas_layout::model::{ContainerIn, Measure};
 use atlas_layout::{Change, LiveLayout};
@@ -48,6 +49,10 @@ pub type LiveEvents = Box<dyn Fn(IndexEvent) + Send + Sync>;
 /// (#422): after each link update and each step of its background pass, on
 /// the thread that ran it.
 pub type LiveLinks = LinkListener;
+
+/// Where a live index with history says how reading the git history goes
+/// (#443), on the thread that reads it.
+pub type LiveHistory = HistoryListener;
 
 /// What a background measure run tells: its summary, `None` when the
 /// measures were current already.
@@ -94,6 +99,20 @@ pub trait LiveStarter: Send + Sync + 'static {
     fn links(&self) -> bool {
         false
     }
+    /// [`LiveStarter::start`] for an index that also reads the git history
+    /// in the background and tells `history` how it goes (#443). A starter
+    /// that does not read history ignores `history`.
+    fn start_with_history(
+        &self,
+        root: &Path,
+        cache_root: &Path,
+        events: LiveEvents,
+        links: LiveLinks,
+        history: LiveHistory,
+    ) -> Result<Box<dyn LiveIndex>> {
+        let _ = history;
+        self.start(root, cache_root, events, links)
+    }
 }
 
 impl LiveIndex for IndexSession {
@@ -126,6 +145,9 @@ pub struct Watching {
     /// Keep connections current and hold them in the graph (#422). On by
     /// default.
     pub links: bool,
+    /// Read the git history and blame in the background (#443). On by
+    /// default.
+    pub history: bool,
 }
 
 impl Default for Watching {
@@ -133,7 +155,30 @@ impl Default for Watching {
         Watching {
             threads: 0,
             links: true,
+            history: true,
         }
+    }
+}
+
+impl Watching {
+    fn open(
+        &self,
+        root: &Path,
+        cache_root: &Path,
+        events: LiveEvents,
+        links: LiveLinks,
+        history: Option<LiveHistory>,
+    ) -> Result<Box<dyn LiveIndex>> {
+        let mut opts = SessionOptions::new(root);
+        opts.threads = self.threads;
+        opts.cache_root = Some(cache_root.to_path_buf());
+        opts.links = self.links;
+        opts.on_links = self.links.then_some(links);
+        opts.history = self.history && history.is_some();
+        opts.on_history = history.filter(|_| self.history);
+        // A SCIP index asked for or remembered (#457); links read it.
+        opts.scip = super::scip::for_open(cache_root, root).filter(|_| self.links);
+        Ok(Box::new(IndexSession::open(&opts, events)?))
     }
 }
 
@@ -145,14 +190,18 @@ impl LiveStarter for Watching {
         events: LiveEvents,
         links: LiveLinks,
     ) -> Result<Box<dyn LiveIndex>> {
-        let mut opts = SessionOptions::new(root);
-        opts.threads = self.threads;
-        opts.cache_root = Some(cache_root.to_path_buf());
-        opts.links = self.links;
-        opts.on_links = self.links.then_some(links);
-        // A SCIP index asked for or remembered (#457); links read it.
-        opts.scip = super::scip::for_open(cache_root, root).filter(|_| self.links);
-        Ok(Box::new(IndexSession::open(&opts, events)?))
+        self.open(root, cache_root, events, links, None)
+    }
+
+    fn start_with_history(
+        &self,
+        root: &Path,
+        cache_root: &Path,
+        events: LiveEvents,
+        links: LiveLinks,
+        history: LiveHistory,
+    ) -> Result<Box<dyn LiveIndex>> {
+        self.open(root, cache_root, events, links, Some(history))
     }
 
     fn links(&self) -> bool {

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { IndexState, Links, RepoInfo, ScipStatus } from "../../api/bindings.ts";
+import type { History, IndexState, Links, RepoInfo, ScipStatus } from "../../api/bindings.ts";
 import {
   activeNotices,
   formatCount,
   frameRateLabel,
+  historyDate,
+  historyIsShort,
   problemsLabel,
   scipLabel,
   statusLine,
@@ -99,6 +101,58 @@ test("the SCIP label says what the index gave, or why it is not used (#457)", ()
     "SCIP not used: the SCIP index is refused: another repository",
   );
   assert.match(scipLabel(scip({ phase: "dropped" })) ?? "", /next open/);
+});
+
+test("ready says while the git history is read, after the connections' words (#443)", () => {
+  const history = (phase: History["phase"], over: Partial<History> = {}): History => ({
+    phase,
+    commits: 0,
+    blameDone: 0,
+    blameTotal: 0,
+    complete: true,
+    oldestTime: null,
+    generation: 0,
+    ...over,
+  });
+  const ready = { ...base, phase: "ready" as const, done: 120 };
+  const line = (h: History, l?: Links) => statusLine(ready, repo(), l, h).text;
+  assert.equal(line(history("reading")), "Ready: 120 files, reading history");
+  assert.equal(line(history("reading", { commits: 12345 })), "Ready: 120 files, reading history: 12,345 commits");
+  assert.equal(line(history("blaming")), "Ready: 120 files, reading history: blame");
+  assert.equal(
+    line(history("blaming", { blameDone: 30, blameTotal: 9000 })),
+    "Ready: 120 files, reading history: blame 30 of 9,000 files",
+  );
+  assert.equal(line(history("failed")), "Ready: 120 files, history could not be read");
+  for (const done of ["off", "ready", "noGit"] as const) assert.equal(line(history(done)), "Ready: 120 files");
+  const links: Links = { phase: "ready", measuresCurrent: false, generation: 1, nodes: [], more: false };
+  assert.equal(
+    line(history("reading", { commits: 3 }), links),
+    "Ready: 120 files, measuring connections, reading history: 3 commits",
+  );
+  // The city is ready: that is what is announced.
+  assert.equal(statusLine(ready, repo(), undefined, history("reading")).announce, "Ready");
+});
+
+test("a short history says so once it has been read, and only with git (#443)", () => {
+  const h = (phase: History["phase"], complete: boolean): History => ({
+    phase,
+    commits: 5,
+    blameDone: 0,
+    blameTotal: 0,
+    complete,
+    oldestTime: 1_700_000_000,
+    generation: 0,
+  });
+  const ids = (hist: History, git: RepoInfo["git"] = "shallow") =>
+    activeNotices({ ...base, phase: "ready", done: 3 }, repo(git), false, hist);
+  assert.deepEqual(ids(h("ready", false)), ["short-history"]);
+  assert.deepEqual(ids(h("blaming", false)), [], "completeness is known when the run ends");
+  assert.deepEqual(ids(h("reading", false)), [], "not known until the walk is done");
+  assert.deepEqual(ids(h("ready", true)), []);
+  assert.deepEqual(ids(h("noGit", false)), []);
+  assert.equal(historyIsShort(undefined), false);
+  assert.equal(historyDate(1_700_000_000), "2023-11-14");
 });
 
 test("the problem count is singular for one and absent for none", () => {

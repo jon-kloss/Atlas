@@ -44,6 +44,7 @@ fn open_and_wait(root: &Path, cache: &Path, want: &[ScipPhase]) -> Option<ScipSt
         live: Arc::new(Watching {
             threads: 2,
             links: true,
+            history: false,
         }),
     };
     let mut repo = OpenRepo::open(root.to_path_buf(), options, Arc::new(|| {})).unwrap();

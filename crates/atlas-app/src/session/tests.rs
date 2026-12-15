@@ -633,6 +633,7 @@ fn highlights_are_queued_and_published() {
     let ask = HighlightAsk {
         label: "db".into(),
         nodes: vec![atlas_core::NodeId(5)].into(),
+        tiers: None,
     };
     let err = call(&mut s, &h, SessionCommand::SetHighlight(Some(ask.clone()))).unwrap_err();
     assert_eq!(err.code, ErrorCode::NoRepository);
@@ -794,6 +795,29 @@ fn a_new_city_reaches_the_minimap_slot_before_layout_changed() {
     // A live change that moves plots carries its generation to the slot.
     s.files_changed(None, vec![id(1)], false, true, &[]);
     assert_eq!(h.minimap.get().unwrap().generation, 2);
+}
+
+/// #443: the generation moves only when history data changed; counts and
+/// phase alone keep it.
+#[test]
+fn history_changed_moves_the_generation_with_data_only() {
+    use atlas_api::HistoryPhase as P;
+    let (mut s, _h, _hub) = session();
+    let mut u = crate::repo::HistoryUpdate::reading();
+    assert!(s.history_changed(&u));
+    assert_eq!(s.state().snapshot().history.generation, 0);
+    assert_eq!(s.state().snapshot().history.phase, P::Reading);
+    u.phase = P::Blaming;
+    u.blame_total = 7;
+    u.data_changed = true;
+    assert!(s.history_changed(&u));
+    let h = s.state().snapshot().history.clone();
+    assert_eq!((h.generation, h.blame_total), (1, 7));
+    u.data_changed = false;
+    u.blame_done = 3;
+    assert!(s.history_changed(&u));
+    assert_eq!(s.state().snapshot().history.generation, 1);
+    assert!(!s.history_changed(&u), "no change, no event");
 }
 
 /// #422: `linksChanged` moves the generation only when files changed; a

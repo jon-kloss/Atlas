@@ -68,6 +68,15 @@
       "more": false,
       "scip": null
     },
+    "history": {
+      "phase": "off",
+      "commits": 0,
+      "blameDone": 0,
+      "blameTotal": 0,
+      "complete": false,
+      "oldestTime": null,
+      "generation": 0
+    },
     "diskChange": {
       "generation": 0,
       "node": null,
@@ -162,6 +171,15 @@
       "nodes": [],
       "more": false,
       "scip": null
+    },
+    "history": {
+      "phase": "off",
+      "commits": 0,
+      "blameDone": 0,
+      "blameTotal": 0,
+      "complete": false,
+      "oldestTime": null,
+      "generation": 0
     },
     "diskChange": {
       "generation": 0,
@@ -525,6 +543,15 @@
       ],
       "more": false,
       "scip": null
+    },
+    "history": {
+      "phase": "off",
+      "commits": 0,
+      "blameDone": 0,
+      "blameTotal": 0,
+      "complete": false,
+      "oldestTime": null,
+      "generation": 0
     },
     "diskChange": {
       "generation": 1,

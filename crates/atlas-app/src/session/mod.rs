@@ -92,6 +92,9 @@ pub struct HighlightAsk {
     /// For the legend; at most [`atlas_api::MAX_HIGHLIGHT_LABEL`] characters.
     pub label: String,
     pub nodes: Arc<[atlas_core::NodeId]>,
+    /// A strength tier per node, aligned with `nodes` (#449: blast radius
+    /// by depth, 0 brightest); `None` lights every node alike.
+    pub tiers: Option<Arc<[u8]>>,
 }
 
 /// A highlight as the repository thread resolved it, for the session and
@@ -344,6 +347,28 @@ impl Session {
         changed | self.refresh_targets(|id| removed.contains(id), false)
     }
 
+    /// The git history's state changed (#443): `historyChanged`. With
+    /// `data_changed` the generation moves, so lenses and panels that show
+    /// history refresh.
+    pub fn history_changed(&mut self, update: &crate::repo::HistoryUpdate) -> bool {
+        let now = &self.state.snapshot().history;
+        let history = atlas_api::History {
+            phase: update.phase,
+            commits: update.commits,
+            blame_done: update.blame_done,
+            blame_total: update.blame_total,
+            complete: update.complete,
+            oldest_time: update.oldest_time,
+            generation: if update.data_changed {
+                now.generation.wrapping_add(1)
+            } else {
+                now.generation
+            },
+        };
+        let event = self.state.set_history(history);
+        self.publish(event)
+    }
+
     /// The connections' state changed (#422): `linksChanged`. With `files`
     /// (at most 100 nodes and whether there were more) the generation moves,
     /// so panels that show connections refresh.
@@ -574,6 +599,35 @@ impl Session {
                 self.select(Some(node), nav)
             }
             SessionCommand::ClearSelection => self.select(None, nav),
+            SessionCommand::Preview { node: id, restore } => {
+                let node = match id {
+                    Some(id) => {
+                        let node = self.lookup.node(&id)?;
+                        // Off screen: fly to it. A node with no plot (not
+                        // laid out yet) is still lit when it appears.
+                        if let Some(ctx) = nav {
+                            match self.run_nav(&crate::nav::NavCommand::Reveal(id), ctx) {
+                                Ok(()) => {}
+                                Err(e) if e.code == ErrorCode::NotFound => {}
+                                Err(e) => return Err(e),
+                            }
+                        }
+                        Some(node)
+                    }
+                    None => {
+                        if let Some(ctx) = nav {
+                            self.run_nav(&crate::nav::NavCommand::EndPreview { restore }, ctx)?;
+                        }
+                        // A pointer hover held back while the preview was lit
+                        // takes its place.
+                        self.hover_held.take().flatten()
+                    }
+                };
+                // Never the selection: Enter commits with `select`.
+                // The preview replaces a hover the pointer had held back.
+                self.hover_held = None;
+                self.state.set_hover(node)
+            }
             SessionCommand::Nav(command) => {
                 let Some(ctx) = nav else {
                     return Err(ApiError::new(ErrorCode::Busy, "the map is not ready"));

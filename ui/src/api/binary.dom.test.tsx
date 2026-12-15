@@ -61,3 +61,18 @@ test("getHighlightMarks decodes the rects frame, and notFound is an error", asyn
   core.invoke.mockRejectedValue({ code: "notFound", message: "nothing is lit" });
   expect(await getHighlightMarks()).toEqual({ status: "error", error: { code: "notFound", message: "nothing is lit" } });
 });
+
+test("setHighlight with tiers sends a byte per id after the ids and the x-atlas-tiers header (#449)", async () => {
+  core.invoke.mockResolvedValue(null);
+  const got = await setHighlight("Blast radius", ["0000000000000001", "0000000000000002"], [0, 3]);
+  expect(got).toEqual({ status: "ok", data: null });
+  const [, body, options] = core.invoke.mock.calls[0];
+  expect(Array.from(body as Uint8Array)).toEqual([1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 3]);
+  expect(options.headers["x-atlas-tiers"]).toBe("1");
+  core.invoke.mockReset();
+  for (const tiers of [[0], [0, 256], [0, 1.5]]) {
+    const bad = await setHighlight("x", ["0000000000000001", "0000000000000002"], tiers);
+    expect(bad.status).toBe("error");
+  }
+  expect(core.invoke).not.toHaveBeenCalled();
+});

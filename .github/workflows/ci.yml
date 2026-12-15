@@ -4,6 +4,12 @@ on:
   pull_request:
   push:
     branches: [main]
+    # Planning-only pushes do not start a run: on main a new run replaces
+    # the one still waiting, so they kept every merge's run from finishing.
+    paths-ignore:
+      - 'docs/plan/**'
+      - 'docs/decisions/**'
+      - 'AGENTS.md'
 
 permissions:
   contents: read

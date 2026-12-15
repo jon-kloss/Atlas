@@ -76,6 +76,7 @@ pub const API_COMMANDS: &[&str] = &[
     "search_names",
     "search_text",
     "search_topic",
+    "preview_node",
 ];
 
 /// The tauri-specta builder holding every API command, for the invoke
@@ -119,6 +120,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             search::search_names::<R>,
             search::search_text::<R>,
             search::search_topic::<R>,
+            preview_node::<R>,
         ])
         // Metadata of the binary frames (`atlas_api::frame`).
         .typ::<atlas_api::frame::BytesMeta>()
@@ -197,6 +199,9 @@ impl Backend for AppBackend {
     }
     fn clear_selection(&self) -> Result<(), ApiError> {
         self.session.call(SessionCommand::ClearSelection)
+    }
+    fn preview_node(&self, node: Option<NodeId>, restore: bool) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::Preview { node, restore })
     }
     fn set_lens(&self, lens: LensId) -> Result<(), ApiError> {
         self.session.call(SessionCommand::SetLens(lens))
@@ -376,6 +381,18 @@ pub async fn select<R: Runtime>(app: AppHandle<R>, id: NodeId) -> Result<(), Api
 #[tauri::command]
 pub async fn clear_selection<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiError> {
     on_backend(&app, |b| b.clear_selection()).await
+}
+
+/// The search box's preview (#466): lights `node` with the hover highlight
+/// and brings it on screen; `None` ends it, `restore` flying the camera back
+/// to where it was before the preview.
+#[tauri::command]
+pub async fn preview_node<R: Runtime>(
+    app: AppHandle<R>,
+    node: Option<NodeId>,
+    restore: bool,
+) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.preview_node(node, restore)).await
 }
 
 /// Sets the lens.

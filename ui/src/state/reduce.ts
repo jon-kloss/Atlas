@@ -63,6 +63,8 @@ export function applyChange(s: Snapshot, e: ApiEvent): Snapshot {
       return { ...s, liveUpdates: e.liveUpdates };
     case "linksChanged":
       return { ...s, links: e.links };
+    case "historyChanged":
+      return { ...s, history: e.history };
     case "fileChangedOnDisk":
       return { ...s, diskChange: e.diskChange };
     case "frameStats":
@@ -112,6 +114,15 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   layoutGeneration: 0,
   liveUpdates: { on: false, reason: null },
   links: { phase: "off", measuresCurrent: false, generation: 0, nodes: [], more: false, scip: null },
+  history: {
+    phase: "off",
+    commits: 0,
+    blameDone: 0,
+    blameTotal: 0,
+    complete: false,
+    oldestTime: null,
+    generation: 0,
+  },
   diskChange: { generation: 0, node: null, diskHash: null, deleted: false },
   frameRate: null,
   highlight: null,

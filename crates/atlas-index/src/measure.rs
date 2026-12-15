@@ -8,10 +8,13 @@
 //!   differ; `FanIn`, `FanOut`, `CycleSize` (cycles of more than one file)
 //!   and `Hub` (value 1) only where non-zero;
 //! * `Unused` (2 unused, 1 possibly unused) for files and symbols, by the
-//!   provisional rules of [`atlas_graph::query::unused`].
+//!   provisional rules of [`atlas_graph::query::unused`];
+//! * `TestsReaching` for every parsed file, 0 included, and the `Tests`
+//!   edges from test files to the files they depend on directly
+//!   ([`crate::tests_edges`], story #458).
 //!
-//! One transaction deletes the old values of those keys and writes the new
-//! ones, so a failed run leaves the old metrics. `meta` then holds
+//! One transaction deletes the old values of those keys and the old `Tests`
+//! edges and writes the new ones, so a failed run leaves the old metrics. `meta` then holds
 //! `measured_for` (the `links_version` the metrics were computed from, so a
 //! reader sees stale ones) and `landmarks` (ten file ids, 16 hex digits
 //! each, comma separated, best first).
@@ -21,14 +24,14 @@
 
 use std::time::Instant;
 
-use atlas_core::{AtlasError, MetricKey, NodeFlags, NodeKind, Result};
-use atlas_graph::Store;
+use atlas_core::{AtlasError, EdgeKind, MetricKey, NodeFlags, NodeKind, Result};
 use atlas_graph::memory::{Graph, Load};
 use atlas_graph::query::EdgeFilter;
 use atlas_graph::query::cycles::{cycle_size, file_cycles};
 use atlas_graph::query::fan::{fan_in, fan_out, hubs};
 use atlas_graph::query::reach::{ReachPlan, ReachScratch, landmarks, reach_blocks, reach_finish};
 use atlas_graph::query::unused::{UnusedLevel, unused_files};
+use atlas_graph::{EdgeRow, Store};
 use rayon::prelude::*;
 
 use crate::cold::WORKER_STACK;
@@ -41,13 +44,14 @@ pub const MEASURED_FOR: &str = "measured_for";
 pub const LANDMARKS: &str = "landmarks";
 
 /// The metrics this stage owns.
-pub const KEYS: [MetricKey; 6] = [
+pub const KEYS: [MetricKey; 7] = [
     MetricKey::Reach,
     MetricKey::FanIn,
     MetricKey::FanOut,
     MetricKey::CycleSize,
     MetricKey::Hub,
     MetricKey::Unused,
+    MetricKey::TestsReaching,
 ];
 
 /// What a run did. Timings are milliseconds and never stored.
@@ -57,6 +61,8 @@ pub struct MeasureSummary {
     pub reach_ms: f64,
     pub cycles_ms: f64,
     pub unused_ms: f64,
+    /// Tests edges and tests that reach each file.
+    pub tests_ms: f64,
     pub write_ms: f64,
     /// Live files in the graph.
     pub files: u64,
@@ -67,6 +73,12 @@ pub struct MeasureSummary {
     pub possibly_unused_files: u64,
     pub unused_symbols: u64,
     pub possibly_unused_symbols: u64,
+    /// Live test files.
+    pub test_files: u64,
+    /// Tests edges written.
+    pub tests_edges: u64,
+    /// Parsed non-test files no test reaches.
+    pub untested_files: u64,
     /// Threads used for reach.
     pub threads: usize,
     /// Peak resident memory of the process in kilobytes after the run (Linux
@@ -97,6 +109,7 @@ pub fn bump_links_version(store: &mut Store) -> Result<()> {
 pub fn clear(store: &mut Store) -> Result<()> {
     store.write(|w| {
         w.delete_metric_keys(&KEYS)?;
+        w.delete_edges_of_kind(EdgeKind::Tests)?;
         w.set_meta(MEASURED_FOR, "")?;
         w.set_meta(LANDMARKS, "")?;
         w.set_meta(LINKS_VERSION, "0")
@@ -133,6 +146,8 @@ pub fn measure_graph(store: &mut Store, g: &Graph, threads: usize) -> Result<Mea
 pub struct Measured {
     rows: Vec<(atlas_core::NodeId, MetricKey, f64)>,
     landmarks: Vec<String>,
+    /// `Tests` edges, sorted by (src, dst).
+    tests: Vec<EdgeRow>,
 }
 
 /// Compute the measures of `g` without writing (story #422): `store` is
@@ -198,6 +213,12 @@ pub fn measure_rows(
     let symbols = store.unused_symbols()?;
     sum.unused_ms = ms(t);
 
+    let t = Instant::now();
+    let tm = crate::tests_edges::tests_measure(g, comps, &pool);
+    sum.test_files = tm.test_files;
+    sum.tests_edges = tm.edges.len() as u64;
+    sum.tests_ms = ms(t);
+
     let mut rows = Vec::new();
     for n in 0..g.structure_len() as u32 {
         if !g.is_live(n) || g.kind(n) != NodeKind::File {
@@ -208,6 +229,10 @@ pub fn measure_rows(
         let i = n as usize;
         if g.flags(n).bits() & NodeFlags::NOT_PARSED.bits() == 0 {
             rows.push((id, MetricKey::Reach, f64::from(reach[i])));
+            rows.push((id, MetricKey::TestsReaching, f64::from(tm.reaching[i])));
+            if tm.reaching[i] == 0 && !g.flags(n).contains(NodeFlags::TEST) {
+                sum.untested_files += 1;
+            }
         }
         for (key, v) in [
             (MetricKey::FanIn, fin[i]),
@@ -237,7 +262,14 @@ pub fn measure_rows(
         }
     }
     let landmarks: Vec<String> = top.iter().map(|&n| format!("{:016x}", g.id(n).0)).collect();
-    Ok((Measured { rows, landmarks }, sum))
+    Ok((
+        Measured {
+            rows,
+            landmarks,
+            tests: tm.edges,
+        },
+        sum,
+    ))
 }
 
 impl Measured {
@@ -246,8 +278,14 @@ impl Measured {
         &self.rows
     }
 
+    /// The `Tests` edges, sorted by (src, dst).
+    pub fn tests_edges(&self) -> &[EdgeRow] {
+        &self.tests
+    }
+
     /// What must change in `stored` (read with [`stored_measures`]) for it
-    /// to hold these values: rows to set and (node, key) pairs to delete.
+    /// to hold these values: rows to set and (node, key) pairs to delete,
+    /// and `Tests` edges to write and to delete.
     pub fn diff(&self, stored: &StoredMeasures) -> MeasureDiff {
         let mut left = stored.0.clone();
         let mut set = Vec::new();
@@ -259,19 +297,48 @@ impl Measured {
         }
         let mut delete: Vec<(atlas_core::NodeId, MetricKey)> = left.into_keys().collect();
         delete.sort_unstable_by_key(|&(id, k)| (id, k.value()));
+        // Tests edges: new and changed ones are written, gone ones deleted
+        // by key.
+        let old: std::collections::HashMap<(i64, i64), &EdgeRow> = stored
+            .1
+            .iter()
+            .map(|e| ((e.src.as_i64(), e.dst.as_i64()), e))
+            .collect();
+        let new: std::collections::HashSet<(i64, i64)> = self
+            .tests
+            .iter()
+            .map(|e| (e.src.as_i64(), e.dst.as_i64()))
+            .collect();
+        let tests_set = self
+            .tests
+            .iter()
+            .filter(|e| old.get(&(e.src.as_i64(), e.dst.as_i64())) != Some(e))
+            .copied()
+            .collect();
+        let tests_delete = stored
+            .1
+            .iter()
+            .filter(|e| !new.contains(&(e.src.as_i64(), e.dst.as_i64())))
+            .map(|e| (e.src, e.dst))
+            .collect();
         MeasureDiff {
             set,
             delete,
             landmarks: self.landmarks.join(","),
+            tests_set,
+            tests_delete,
         }
     }
 }
 
-/// The stored values of the measure keys.
+/// The stored values of the measure keys and the stored `Tests` edges.
 #[derive(Clone, Debug, Default)]
-pub struct StoredMeasures(std::collections::HashMap<(atlas_core::NodeId, MetricKey), f64>);
+pub struct StoredMeasures(
+    std::collections::HashMap<(atlas_core::NodeId, MetricKey), f64>,
+    Vec<EdgeRow>,
+);
 
-/// Read the stored values of [`KEYS`].
+/// Read the stored values of [`KEYS`] and the `Tests` edges.
 pub fn stored_measures(store: &Store) -> Result<StoredMeasures> {
     let mut out = std::collections::HashMap::new();
     for key in KEYS {
@@ -279,7 +346,36 @@ pub fn stored_measures(store: &Store) -> Result<StoredMeasures> {
             out.insert((id, key), v);
         }
     }
-    Ok(StoredMeasures(out))
+    Ok(StoredMeasures(out, stored_tests_edges(store)?))
+}
+
+/// The stored `Tests` edges, sorted by (src, dst) as signed ids.
+/// One scan of `edge` that keeps only those rows (no index on kind; the
+/// typed reader would load every edge).
+pub fn stored_tests_edges(store: &Store) -> Result<Vec<EdgeRow>> {
+    let db = |e: &dyn std::fmt::Display| AtlasError::Store(e.to_string());
+    let conn = store.raw_connection();
+    let mut st = conn
+        .prepare(
+            "SELECT a.hash, b.hash, e.confidence, e.count FROM edge e \
+             JOIN node a ON a.id = e.src JOIN node b ON b.id = e.dst WHERE e.kind = ?1",
+        )
+        .map_err(|e| db(&e))?;
+    let mut rows = st.query([EdgeKind::Tests.value()]).map_err(|e| db(&e))?;
+    let mut tests = Vec::new();
+    while let Some(r) = rows.next().map_err(|e| db(&e))? {
+        let conf: u8 = r.get(2).map_err(|e| db(&e))?;
+        tests.push(EdgeRow {
+            src: atlas_core::NodeId::from_i64(r.get(0).map_err(|e| db(&e))?),
+            dst: atlas_core::NodeId::from_i64(r.get(1).map_err(|e| db(&e))?),
+            kind: EdgeKind::Tests,
+            confidence: atlas_core::Confidence::from_value(conf)
+                .ok_or_else(|| AtlasError::Store(format!("bad confidence {conf}")))?,
+            count: r.get(3).map_err(|e| db(&e))?,
+        });
+    }
+    tests.sort_unstable_by_key(|e| (e.src.as_i64(), e.dst.as_i64()));
+    Ok(tests)
 }
 
 /// The writes that bring stored measures to a new run's values.
@@ -288,6 +384,10 @@ pub struct MeasureDiff {
     pub set: Vec<(atlas_core::NodeId, MetricKey, f64)>,
     pub delete: Vec<(atlas_core::NodeId, MetricKey)>,
     landmarks: String,
+    /// `Tests` edges to write (insert or replace).
+    pub tests_set: Vec<EdgeRow>,
+    /// `Tests` edges to delete, by (src, dst).
+    pub tests_delete: Vec<(atlas_core::NodeId, atlas_core::NodeId)>,
 }
 
 /// Write `d`, computed from the links at `version`: the store then holds
@@ -300,6 +400,13 @@ pub fn write_measure_diff(store: &mut Store, d: &MeasureDiff, version: u64) -> R
             w.delete_metrics(&[id], &[key])?;
         }
         w.set_metrics(&d.set)?;
+        let gone: Vec<_> = d
+            .tests_delete
+            .iter()
+            .map(|&(s, t)| (s, t, EdgeKind::Tests))
+            .collect();
+        w.delete_edges(&gone)?;
+        w.upsert_edges(&d.tests_set)?;
         w.set_meta(MEASURED_FOR, &version.to_string())?;
         w.set_meta(LANDMARKS, &d.landmarks)
     })?;
@@ -313,6 +420,8 @@ pub fn write_measures(store: &mut Store, m: &Measured, version: u64) -> Result<f
     store.write(|w| {
         w.delete_metric_keys(&KEYS)?;
         w.set_metrics(&m.rows)?;
+        w.delete_edges_of_kind(EdgeKind::Tests)?;
+        w.upsert_edges(&m.tests)?;
         w.set_meta(MEASURED_FOR, &version.to_string())?;
         w.set_meta(LANDMARKS, &m.landmarks.join(","))
     })?;

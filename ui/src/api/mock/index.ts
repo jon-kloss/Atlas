@@ -38,7 +38,7 @@ import { createMockFiles, type MockFiles } from "./files.ts";
 import { mockRects } from "./minimap.ts";
 import { createMockLinks } from "./links.ts";
 import { mockLight, mockMarks } from "./highlight.ts";
-import { createMockSearch } from "./search.ts";
+import { createMockSearch, searchSymbolOf } from "./search.ts";
 
 export { scenarios };
 
@@ -100,7 +100,10 @@ export function createMockBackend(
     /** What the native shell does on a drag or a refused drop (#137). */
     simulateDrop(update: Partial<DropState>): void;
   } {
-  const scenario = typeof name === "string" ? (scenarios[name] ?? scenarios.small) : name;
+  if (typeof name === "string" && !Object.hasOwn(scenarios, name)) {
+    console.warn(`atlas mock: unknown scenario "${name}", using "small"`);
+  }
+  const scenario = typeof name === "string" ? (Object.hasOwn(scenarios, name) ? scenarios[name] : scenarios.small) : name;
   // The state is the scenario's snapshot with its script applied. Until a
   // command changes something, `subscribe` replays the scenario (snapshot,
   // then script) so the client's filtering is exercised; afterwards it
@@ -175,8 +178,12 @@ export function createMockBackend(
       requireRepo();
       return mockRects(units, current().layoutGeneration);
     },
-    async setHighlight(label, nodes) {
+    async setHighlight(label, nodes, tiers) {
       requireRepo();
+      // The mock draws no map: tiers only have to be one per node, as Rust asks.
+      if (tiers != null && tiers.length !== nodes.length) {
+        throw new ApiFailure({ code: "refused", message: "mock: one tier per node" });
+      }
       publish({ type: "highlightChanged", highlight: lightUp(label, nodes) });
     },
     async clearHighlight() {
@@ -318,12 +325,20 @@ export function createMockBackend(
       if (current().repo == null) {
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
       }
-      const node = scenario.nodes.find((n) => n.id === id) ?? problemNodeOf(id);
+      const node = scenario.nodes.find((n) => n.id === id) ?? problemNodeOf(id) ?? searchSymbolOf(scenario.nodes, id)?.symbol;
       if (!node) throw new ApiFailure({ code: "notFound", message: `mock: no node ${id}` });
       await change("selection", node, { type: "selectionChanged", selection: node });
     },
     async clearSelection() {
       await change("selection", null, { type: "selectionChanged", selection: null });
+    },
+    async previewNode(id, restore) {
+      // As Rust: the node gets the hover; the mock has no screen to leave,
+      // so the camera never moves. Tests read the calls back.
+      const node = id == null ? null : find(id);
+      const g = globalThis as { __atlasPreviewCalls?: { node: string | null; restore: boolean }[] };
+      (g.__atlasPreviewCalls ??= []).push({ node: id, restore });
+      await change("hover", node, { type: "hoverChanged", hover: node });
     },
     async setLens(lens) {
       await change("lens", lens, { type: "lensChanged", lens });
@@ -486,7 +501,10 @@ export function createMockBackend(
 
   function find(id: string): NodeRef {
     requireRepo();
-    const node = [SMALL_UNIT, SMALL_MODULE, ...scenario.nodes].find((n) => n.id === id) ?? problemNodeOf(id);
+    const node =
+      [SMALL_UNIT, SMALL_MODULE, ...scenario.nodes].find((n) => n.id === id) ??
+      problemNodeOf(id) ??
+      searchSymbolOf(scenario.nodes, id)?.symbol;
     if (!node) throw new ApiFailure({ code: "notFound", message: `mock: no node ${id}` });
     return node;
   }
@@ -507,7 +525,9 @@ export function createMockBackend(
     return i < 0 ? [0, 0] : [10 * (i + 1), -10 * (i + 1)];
   }
 
-  function navigate(node: NodeRef, asked: ZoomLevel) {
+  function navigate(askedNode: NodeRef, asked: ZoomLevel) {
+    // A search hit's symbol is framed by its file, as in Rust.
+    const node = askedNode.kind === "symbol" ? (searchSymbolOf(scenario.nodes, askedNode.id)?.file ?? askedNode) : askedNode;
     // A level the project skips gives the nearest one it has, as in Rust.
     const level = LEVELS[Math.max(LEVELS.indexOf(asked), LEVELS.indexOf(opening()))];
     const location: Location = {

@@ -519,6 +519,48 @@ fn blast_radius_of_a_symbol_takes_the_first_hop_from_the_store() {
     assert_eq!(depths(&rows), vec![(A2, 1)]);
 }
 
+/// What the tools panel lights for a symbol's blast radius (#449): its
+/// first hop (taken from the store, at symbol grain) at the brightest tier,
+/// each later layer one tier dimmer. The app's graph holds no symbols, so a
+/// symbol id lights nothing: the page sends the selection only when it is a
+/// file, and here alpha's own file is lit as the layer-2 dependant it is.
+#[test]
+fn a_symbols_blast_radius_lights_its_first_hop_brightest() {
+    let s = store();
+    let g = graph(&s);
+    let (meta, rows) = ask(
+        &g,
+        &s,
+        Query::BlastRadius {
+            node: NodeId(ALPHA),
+            depth: 3,
+            include_possible: false,
+        },
+    );
+    assert_eq!(meta.grain, Grain::Symbol);
+    // Only symbol edges into alpha make layer 1: one.rs's other symbols and
+    // t.rs (a test edge and a call to the file) do not.
+    let first: Vec<u64> = rows.iter().filter(|r| r.depth == 1).map(id).collect();
+    assert_eq!(first, vec![A2, B1]);
+    // As the page sends them: every row at its layer less one.
+    let nodes: Vec<NodeId> = rows.iter().map(|r| NodeId(r.id)).collect();
+    let tiers: Vec<u8> = rows.iter().map(|r| r.depth.saturating_sub(1)).collect();
+    let (lit, missed) = crate::repo::highlight::resolve_tiered(&g, &nodes, &tiers);
+    assert_eq!(missed, 0);
+    assert_eq!(
+        lit.iter().map(|&(n, t)| (n.0, t)).collect::<Vec<_>>(),
+        // t.rs calls one.rs: layer 3.
+        vec![(A1, 1), (A2, 0), (B1, 0), (B2, 1), (T, 2)]
+    );
+    // A file named twice keeps its brightest tier; a symbol lights nothing.
+    let (lit, missed) = crate::repo::highlight::resolve_tiered(
+        &g,
+        &[NodeId(B2), NodeId(ALPHA), NodeId(B2)],
+        &[3, 0, 1],
+    );
+    assert_eq!((lit, missed), (vec![(NodeId(B2), 1)], 1));
+}
+
 #[test]
 fn paths_between_files_and_symbols() {
     let s = store();
