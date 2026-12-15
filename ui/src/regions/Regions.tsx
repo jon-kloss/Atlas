@@ -24,14 +24,26 @@ export function IdentityBar({ children }: Slot) {
  * Left edge. The rail itself is always visible; `panel` is the one open
  * tool's panel, drawn beside it (#135).
  */
-export function ToolRail({ children, panel }: Slot & { panel?: ReactNode }) {
+export function ToolRail({ children, panel, onEscape }: Slot & { panel?: ReactNode; onEscape?: () => void }) {
   return (
     <>
       <nav className="region region-rail" data-region="rail" data-panel aria-label="Tool rail">
         {children}
       </nav>
       {panel != null && (
-        <section className="region region-tool-panel" data-region="tool-panel" data-panel aria-label="Tool panel">
+        <section
+          className="region region-tool-panel"
+          data-region="tool-panel"
+          data-panel
+          aria-label="Tool panel"
+          onKeyDown={(e) => {
+            // Esc with the focus inside the panel closes it (#549), unless
+            // something nearer (a field's own Esc) already took the key.
+            if (e.key !== "Escape" || e.defaultPrevented || !onEscape) return;
+            e.preventDefault();
+            onEscape();
+          }}
+        >
           {panel}
         </section>
       )}

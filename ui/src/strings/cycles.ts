@@ -34,7 +34,7 @@ export const cyclesTool = {
     `Ring of ${n} ${modules ? "folders" : "files"}, starting at ${first}`,
   members: "Members, in the order of the loop",
   /** Under a chosen ring: where it is on the map. */
-  onMap: "The members are lit on the map. The loop drawn through them comes with the focus path.",
+  onMap: (n: string, count: number): string => `${n} ${count === 1 ? "member is" : "members are"} lit on the map.`,
   offLoop: "Also in the ring",
   flyTo: (path: string): string => `Fly to ${path}`,
   showAll: (n: number): string => `Show all: ${n} more`,
@@ -55,8 +55,7 @@ export const unusedTool = {
   linksUpdating: "Connections are being updated after a change on disk: this answer may be out of date.",
   provisional: "Provisional",
   /** What is never listed (QUESTIONS 45): the count cannot be given yet. */
-  leftOut:
-    "Left out: constants and statics, files with an exported symbol, files named like an entry point, and test files. Functions passed as values can still look unused.",
+  leftOut: "Also left out: constants and statics. Functions passed as values can still look unused.",
   /** Level 3 (decision 0039). */
   summary: (files: string, filesCount: number, symbols: string, symbolsCount: number): string =>
     `${files} unused ${filesCount === 1 ? "file" : "files"} and ${symbols} unused ${symbolsCount === 1 ? "symbol" : "symbols"}`,
@@ -66,7 +65,7 @@ export const unusedTool = {
   symbolsTitle: (n: string): string => `Unused symbols (${n})`,
   possiblyTitle: (n: string): string => `Possibly unused (${n})`,
   possiblyHint:
-    "Only a Possible connection, a guess between several candidates, points at these. They may be used.",
+    "Only a guess points at these: a name that could mean several things, so the connection is not certain. They may be used.",
   fileKind: "file",
   symbolKind: "symbol",
   select: (path: string): string => `Select ${path}`,

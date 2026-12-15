@@ -16,6 +16,11 @@ export function fly(node: string) {
   });
 }
 
+/** "Not found yet" beside a list the tool is showing would contradict it: show it only without one. */
+export function notePhase(phase: LinksPhase, listed: boolean): LinksPhase {
+  return listed && (phase === "off" || phase === "resolving") ? "ready" : phase;
+}
+
 /** The note that says the connections are not ready or are being updated. */
 export function LinksNote({ phase, off, updating, testId }: { phase: LinksPhase; off: string; updating: string; testId: string }) {
   if (phase === "off" || phase === "resolving") {
