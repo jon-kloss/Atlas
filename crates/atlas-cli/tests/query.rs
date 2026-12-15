@@ -33,7 +33,7 @@ fn env() -> Env {
     w("src/b.rs", "pub fn beta() { crate::c::gamma(); }\n");
     w(
         "src/c.rs",
-        "pub fn gamma() { crate::b::beta(); }\nfn orphan() {}\n",
+        "pub fn gamma() { crate::b::beta(); }\nfn orphan() { let _f = spare; }\nfn spare() {}\n",
     );
     w("lone.py", "def _quiet():\n    pass\n");
     let cache = tmp.path().join("cache");
@@ -188,7 +188,8 @@ fn unused_is_provisional_and_sorted() {
     // Not asked for: no list, which would read as "none" (#481), only counts.
     assert!(v.get("symbols").is_none(), "{v}");
     assert_eq!(v["unused_symbols"], 2);
-    assert_eq!(v["possibly_unused_symbols"], 0);
+    // `spare` is only named as a value: possibly unused (bug #395).
+    assert_eq!(v["possibly_unused_symbols"], 1);
     let s = q(&e, "unused", &["--symbols", "--include-possible"]);
     let names: Vec<&str> = s["symbols"]
         .as_array()
@@ -198,7 +199,7 @@ fn unused_is_provisional_and_sorted() {
         .collect();
     // Private and uncalled in Python and in Rust; the called and the public
     // functions are not listed.
-    assert_eq!(names, ["_quiet", "orphan"]);
+    assert_eq!(names, ["_quiet", "orphan", "spare"]);
     assert_eq!(s["symbols"][0]["line"], 1);
     assert_eq!(s["symbols"][1]["path"], "src/c.rs");
     assert_eq!(s, q(&e, "unused", &["--symbols", "--include-possible"]));
