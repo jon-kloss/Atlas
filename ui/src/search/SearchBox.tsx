@@ -180,6 +180,23 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
   const theme = useTheme(store);
   const { lenses } = useLensInfos();
   const inputRef = useRef<HTMLInputElement>(null);
+  // What had the focus when the field took it: the box gives it back on Esc, Enter and a command.
+  const opener = useRef<HTMLElement | null>(null);
+  // Shift+Enter closed the box and the set is on its way: keep the query for the pill.
+  const pendingKeep = useRef(false);
+  const giveFocusBack = useCallback(() => {
+    const back = opener.current;
+    opener.current = null;
+    // Something else took the focus meanwhile (a command's own panel): leave it.
+    const now = document.activeElement;
+    if (now !== inputRef.current && now !== document.body) return;
+    // Nothing had the focus when the box opened: the map's surface takes it, so
+    // the next Tab starts from the map rather than from the top (#492).
+    const fallback = document.querySelector<HTMLElement>(".input-surface");
+    if (back?.isConnected) back.focus();
+    else if (fallback) fallback.focus();
+    else inputRef.current?.blur();
+  }, []);
   const listId = useId();
   const [query, setQuery] = useState("");
   const [answer, setAnswer] = useState<Answer>(IDLE);
@@ -412,6 +429,18 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
   }, [open, endPreview]);
   useEffect(() => () => void endPreview(false), [endPreview]);
 
+  // The collapsed pill shows the last query only while the results it kept
+  // are lit on the map; otherwise it shows the placeholder (#492).
+  const lit = useHighlight(store);
+  useEffect(() => {
+    if (open || query === "") return;
+    if (pendingKeep.current) {
+      if (searchOwns(lit)) pendingKeep.current = false;
+      return;
+    }
+    if (!searchOwns(lit)) setQuery("");
+  }, [open, lit, query]);
+
   const close = useCallback(
     (restore: boolean): Promise<void> => {
       setSearchOpen(false, store);
@@ -462,12 +491,12 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
             inputRef.current?.focus();
             return;
           }
-          inputRef.current?.blur();
           void close(false)
             .then(() => row.command.run(ctx))
             .catch((e: unknown) => {
               console.error("atlas: a search command failed", e);
-            });
+            })
+            .finally(giveFocusBack);
           return;
         case "text":
         case "topic": {
@@ -477,7 +506,6 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
           const at = row.type === "text" ? row.hit.lines[0] : undefined;
           const code = row.type === "text" && at ? { file: row.hit.file, line: at.line } : null;
           if (recentKey) setRecent(rememberRecent(keyValue, recentKey, query));
-          inputRef.current?.blur();
           void close(false)
             .then(() => api.select(id))
             .then(() =>
@@ -491,13 +519,13 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
             .then(() => api.flyTo({ node: id }))
             .catch((e: unknown) => {
               console.error("atlas: could not fly to the search result", e);
-            });
+            })
+            .finally(giveFocusBack);
           return;
         }
         case "node": {
           const id = row.hit.id;
           if (recentKey && !empty) setRecent(rememberRecent(keyValue, recentKey, query));
-          inputRef.current?.blur();
           // Enter commits: the preview ends where it is, then the selection
           // and one flight (one place in the history).
           void close(false)
@@ -505,12 +533,13 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
             .then(() => api.flyTo({ node: id }))
             .catch((e: unknown) => {
               console.error("atlas: could not fly to the search result", e);
-            });
+            })
+            .finally(giveFocusBack);
           return;
         }
       }
     },
-    [close, ctx, recentKey, empty, keyValue, query],
+    [close, ctx, recentKey, empty, keyValue, query, giveFocusBack],
   );
 
   /** What Shift+Enter keeps: what the list shows, by the query's kind. */
@@ -537,6 +566,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
       return;
     }
     if (recentKey) setRecent(rememberRecent(keyValue, recentKey, query));
+    pendingKeep.current = true;
     inputRef.current?.blur();
     // The box closes where it is: the camera stays, the set stays lit.
     void close(false)
@@ -549,6 +579,8 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
         setAnnounce(results.kept(k.light.nodes.length));
       })
       .catch((e: unknown) => {
+        pendingKeep.current = false;
+        setQuery("");
         console.error("atlas: could not keep the results lit", e);
       });
   };
@@ -591,7 +623,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
       e.stopPropagation();
       // Esc cancels: the camera goes back to where the box opened.
       void close(true);
-      inputRef.current?.blur();
+      giveFocusBack();
     }
   };
 
@@ -636,7 +668,12 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
             setCommandError(null);
             if (!open) setSearchOpen(true, store);
           }}
-          onFocus={() => setSearchOpen(true, store)}
+          onFocus={(e) => {
+            const from = e.relatedTarget;
+                        // Only a fresh opening names the opener: a refocus while open (alt-tab) keeps it.
+            if (!open) opener.current = from instanceof HTMLElement ? from : null;
+            setSearchOpen(true, store);
+          }}
           onKeyDown={onKeyDown}
         />
         {!open && (

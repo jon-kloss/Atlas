@@ -47,11 +47,11 @@ test("Ctrl+K, landmarks, typing, preview and Enter", async ({ page, open, shot }
   // The preview ended with the box.
   expect(await snapshot<string | null>(page, "return (await api.getSnapshot()).hover?.id ?? null;")).toBeNull();
 
-  // Opening again selects the last query, so typing replaces it; cleared,
-  // the box lists it under Recent searches.
+  // Nothing is kept lit, so the pill is back to its placeholder (#492); the
+  // box lists the query under Recent searches.
+  await expect(field(page)).toHaveValue("");
   await page.keyboard.press("Control+K");
-  await expect(field(page)).toHaveValue("ma");
-  await page.keyboard.press("Backspace");
+  await expect(field(page)).toHaveValue("");
   await expect(results(page).getByRole("group", { name: "Recent searches" })).toContainText("ma");
   await page.getByRole("button", { name: "Clear recent searches" }).click();
   await expect(results(page).getByRole("group", { name: "Recent searches" })).toHaveCount(0);

@@ -139,23 +139,27 @@ test("the command table: map, lenses from list_lenses, the other theme", () => {
   assert.equal(SOURCES.length, 6);
 });
 
-test("commands match by name start, word or keyword start, then letters in order", async () => {
+test("commands match by name start, word or keyword start, then inside the name", async () => {
   const all = allCommands(ctx());
   const fit = all.find((c) => c.id === "fit-all")!;
   assert.equal(commandScore("fit", fit), 3);
   assert.equal(commandScore("every", fit), 2);
   assert.equal(commandScore("home", fit), 2);
-  assert.equal(commandScore("fte", fit), 1);
+  assert.equal(commandScore("thing", fit), 1);
+  // A scattered subsequence is no match (#492).
+  assert.equal(commandScore("fte", fit), 0);
   assert.equal(commandScore("fe", fit), 0);
   assert.equal(commandScore("", fit), 0);
   assert.deepEqual(matchCommands("2d", all).map((c) => c.id), ["mode-2d"]);
-  assert.deepEqual(matchCommands("lens", all).map((c) => c.id), ["lens-size", "lens-structure", "custom-lens-load", "tool-lenses", "tool-tools"]);
+  assert.deepEqual(matchCommands("lens", all).map((c) => c.id), ["lens-size", "lens-structure", "custom-lens-load", "tool-lenses"]);
   assert.deepEqual(matchCommands("dark", all), []);
   assert.deepEqual(matchCommands("zzz", all), []);
   const c = ctx();
   // The custom lens command needs a typed path: its own test below.
   for (const cmd of allCommands(c).filter((x) => x.id !== "custom-lens-load")) await cmd.run(c);
   assert.deepEqual(c.calls, ["mode 2d", "fit", "lens structure", "lens size", "tool lenses", "theme blueprint", "tool tools"]);
+  assert.deepEqual(matchCommands("blue", all).map((x) => x.id), ["theme-blueprint"]);
+  assert.ok(!matchCommands("blue", all).some((x) => x.id === "tool-tools"));
   assert.deepEqual(matchCommands("blast", all).map((x) => x.id), ["tool-tools"]);
 });
 
@@ -267,6 +271,21 @@ test("the box sits at the window's centre when it fits, else in the span left fr
   assert.deepEqual(searchPlace(1280, 260, 420, 12, true), searchPlace(1280, 260, 420, 12, false));
   // Inspector collapsed: centred in the window.
   assert.deepEqual(searchPlace(1280, 260, 36, 12, false), { left: 380, width: 520 });
+  // An open tool panel (right edge 416) clears the left side too (#492).
+  assert.deepEqual(searchPlace(1280, 260, 420, 12, false, 416), { left: 428, width: 420 });
+  // Too narrow to clear it: the panel is ignored.
+  assert.deepEqual(searchPlace(900, 260, 420, 12, false, 416), searchPlace(900, 260, 420, 12, false));
+  assert.deepEqual(searchPlace(1280, 260, 420, 12, false, 0), searchPlace(1280, 260, 420, 12, false));
+  // 1024 wide, identity to 406 (a file selected): span 418..592 is 174 wide, so the box takes it and ends before the inspector (#492).
+  {
+    const p = searchPlace(1024, 406, 420, 12, true);
+    assert.ok(p.left + p.width <= 1024 - 420 - 12, `right edge ${p.left + p.width}`);
+  }
+  // Even when the span is under the minimum, the right edge stays clear.
+  {
+    const p = searchPlace(1024, 560, 420, 12, true);
+    assert.ok(p.left + p.width <= 1024 - 420 - 12);
+  }
   // 1024 wide: the span 272..592 is narrower than the box: it takes the span.
   assert.deepEqual(searchPlace(1024, 260, 420, 12, false), { left: 272, width: 320 });
   // A wide window: centred.

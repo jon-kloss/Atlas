@@ -630,4 +630,19 @@ export const scenarios: Record<string, Scenario> = {
     nodes: SMALL_NODES,
     lensUnits: MANY_UNITS,
   },
+  // Connections measured and current (#492): the empty search box lists
+  // Landmarks.
+  linksMeasured: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      location: { level: "files" },
+      repo: repo("small"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
+      links: { phase: "ready", measuresCurrent: true, generation: 3, nodes: [], more: false },
+    },
+    script: [],
+    nodes: SMALL_NODES,
+    lensUnits: SMALL_UNITS,
+  },
 };
