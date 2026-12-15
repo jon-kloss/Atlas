@@ -33,6 +33,13 @@ export const commands = {
 	/** Sets the lens. */
 	setLens: (lens: LensId, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_lens", { lens }, options)),
 	/**
+	 * Loads a CSV or JSON lens file as the values of the Custom lens and shows
+	 * that lens (#561). The answer says how many rows it held; paths the
+	 * repository does not have are counted in the lens's `note`. `refused` with
+	 * a plain message for a file that cannot be used.
+	 */
+	loadCustomLens: (path: string, options?: InvokeOptions) => typedError<CustomLensLoaded, ApiError>(__TAURI_INVOKE("load_custom_lens", { path }, options)),
+	/**
 	 * The lenses the map offers, each with what its colour and height mean
 	 * and, once the index is ready, the real range or the unit names.
 	 */
@@ -159,6 +166,13 @@ export const commands = {
 	 */
 	confirmClose: (discard: boolean, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("confirm_close", { discard }, options)),
 	/**
+	 * Asks every webview's inspector to open the code panel on the file `node`
+	 * names at `line` (#528). A file's line is checked against the file on
+	 * disk here, on the blocking pool: past its end is `notFound`. Everything
+	 * else (an unknown node, line 0, no repository) the session answers.
+	 */
+	showCode: (node: NodeId, line: number, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("show_code", { node, line }, options)),
+	/**
 	 * Opens a file or symbol in the editor (#146, SDD 13.2): VS Code unless
 	 * `--editor` or `ATLAS_EDITOR` names another. A file opens at line 1, a
 	 * symbol at the first line of its span; `line` and `column` (1-based,
@@ -177,6 +191,10 @@ export const commands = {
 	getFirstOpen: (options?: InvokeOptions) => typedError<FirstOpen, ApiError>(__TAURI_INVOKE("get_first_open", undefined, options)),
 	/** Records what the user has seen of the open repository's first open. */
 	setFirstOpen: (seen: FirstOpen, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_first_open", { seen }, options)),
+	/** The ids of the introductions the user has already seen. */
+	getIntrosSeen: (options?: InvokeOptions) => typedError<string[], ApiError>(__TAURI_INVOKE("get_intros_seen", undefined, options)),
+	/** Records introductions as seen. */
+	markIntrosSeen: (ids: string[], options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("mark_intros_seen", { ids }, options)),
 	/**
 	 * Files and symbols by part of their name, best first: on every
 	 * keystroke. At most `limit` hits (50 at most); an empty query gives the
@@ -308,7 +326,9 @@ export type ApiEvent =
  */
 { type: "closeRequested"; closeRequest: number } | 
 /**  What is lit on the map changed (#348). */
-{ type: "highlightChanged"; highlight?: Highlight | null };
+{ type: "highlightChanged"; highlight?: Highlight | null } | 
+/**  Code was asked for at a line (#528); `codeRequest.seq` is new. */
+{ type: "codeRequested"; codeRequest?: CodeRequest | null };
 
 /**  A note about how much Atlas could read of a file (SDD 17.3, 21). */
 export type Badge = 
@@ -427,6 +447,22 @@ export type ChangedFiles = {
 };
 
 /**
+ *  A request to show a file's code at a line (#528), made by `show_code`.
+ *  The docked layout's search rail and inspector are separate webviews, so
+ *  the request lives in the shared session state.
+ */
+export type CodeRequest = {
+	/**  The node the request named: a file, or a symbol of `file`. */
+	node: NodeId,
+	/**  The file to open. */
+	file: NodeRef,
+	/**  The line to scroll to, counted from 1. */
+	line: number,
+	/**  Rises with every request, so the same line asked twice opens again. */
+	seq: number,
+};
+
+/**
  *  How sure Atlas is of an edge (SDD 6.2), lowest first. Mirrors
  *  `atlas_core::Confidence`.
  */
@@ -441,6 +477,18 @@ export type ConnectionGroup = {
 	nodes: number,
 	/**  References behind them: the sum of the rows' `count`. */
 	references: number,
+};
+
+/**
+ *  What loading a Custom lens file found (#561). The unknown paths are
+ *  counted against the open repository when the lens is built, and shown
+ *  in the lens's `note`.
+ */
+export type CustomLensLoaded = {
+	/**  Rows read. */
+	rows: number,
+	/**  The file has a height column. */
+	hasHeight: boolean,
 };
 
 /**  Which way a connection runs, seen from the node asked about. */
@@ -853,7 +901,9 @@ export type LegendEntry = {
  *  A lens: what the map's colour and height show (SDD 9). The lens table
  *  is `atlas_scene::lens::defs`; a new lens adds its variant here too.
  */
-export type LensId = "structure" | "size" | "dependencies" | "cycles" | "unused";
+export type LensId = "structure" | "size" | "dependencies" | "cycles" | "unused" | 
+/**  Values from a file the user loads (#561). */
+"custom";
 
 /**  A lens as the legend and the lens panel describe it. */
 export type LensInfo = {
@@ -1273,6 +1323,11 @@ export type RepoInfo = {
 	/**  The checked-out branch; `None` for a detached head or no Git. */
 	branch?: string | null,
 	/**
+	 *  The short commit id (seven hex digits) when `HEAD` is detached, where
+	 *  the branch would go; `None` on a branch or with no Git (#587).
+	 */
+	detachedAt?: string | null,
+	/**
 	 *  How the page names where the repository is, as the user opened it.
 	 *  Never written to logs or reports (it can hold the user's home).
 	 */
@@ -1348,6 +1403,8 @@ export type ScipStatus = {
 	documents: number,
 	/**  Documents whose connections are used. */
 	used: number,
+	/**  Documents read and checked that gave no exact connection. */
+	empty: number,
 	/**
 	 *  Documents skipped because their file changed since the index was
 	 *  made.
@@ -1442,6 +1499,12 @@ export type Snapshot = {
 	 *  and everything else dims. `None` when nothing is.
 	 */
 	highlight?: Highlight | null,
+	/**
+	 *  The last request to show code at a line (#528): every webview's
+	 *  inspector opens the code panel on `file` and scrolls to `line` when
+	 *  `seq` moves. `None` until the first request.
+	 */
+	codeRequest?: CodeRequest | null,
 };
 
 /**  Metadata of a `Spans` frame. */
@@ -1549,9 +1612,11 @@ export type TextHit = {
 	/**  Up to [`MAX_TEXT_LINES`] matching lines. */
 	lines: HitLine[],
 	/**
-	 *  How many lines of the hit match in all, those in `lines` included
-	 *  (a count, not the lines). More than `lines.len()` when some are not
-	 *  shown.
+	 *  How many distinct lines match in this hit, those in `lines` included
+	 *  (a count, not the lines): for a symbol hit the lines inside the
+	 *  symbol's own range (without the symbols nested in it), for a file hit
+	 *  the lines of the file outside its symbols. More than `lines.len()`
+	 *  when some are not shown.
 	 */
 	matchingLines: number,
 };

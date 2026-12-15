@@ -4,6 +4,7 @@
 // lines and reasons are invented; names are repository text.
 
 import { ApiFailure } from "../backend.ts";
+import { mockText } from "./files.ts";
 import type {
   NameAnswer,
   NameHit,
@@ -150,6 +151,10 @@ export function createMockSearch(
       const words = query.toLowerCase().replaceAll('"', " ").split(/\s+/).filter((w) => w !== "");
       const hits: TextHit[] = [];
       for (const e of entries(nodes())) {
+        const fileNode = nodes().find((n) => n.id === e.file);
+        // Lines that exist in the mock's file: 3, the first, the middle and the last in turn (#601).
+        const count = fileNode ? mockText(fileNode).split("\n").length - 1 : 1;
+        const at = Math.max(1, Math.min(count, [3, 1, Math.ceil(count / 2), count][hits.length % 4]));
         const line = `// ${e.name}: the mock line for ${e.qualified}`;
         if (words.length === 0 || !words.every((w) => line.toLowerCase().includes(w.replace(/\*$/, "")))) continue;
         hits.push({
@@ -159,8 +164,8 @@ export function createMockSearch(
           path: e.path,
           file: e.file,
           columns: ["comment"],
-          lines: [{ line: 3, text: line }],
-          matchingLines: 1 + (hits.length % 3 === 1 ? 2 : 0),
+          lines: [{ line: at, text: line }],
+          matchingLines: [1, 3, 2][hits.length % 3] ?? 1,
         });
       }
       const max = Math.max(1, Math.min(limit, MAX_HITS.text));

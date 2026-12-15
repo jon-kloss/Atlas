@@ -84,12 +84,14 @@ use specta::Type;
 mod state;
 
 pub use file::{DiskChange, Encoding, LineEnding, ReadOnlyReason, SaveOutcome};
-pub use lens::{LegendClass, LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
+pub use lens::{
+    CustomLensLoaded, LegendClass, LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES,
+};
 pub use state::{
-    CameraSummary, ChangedFiles, DockedSizes, DropNotice, DropState, GitState, Highlight, History,
-    HistoryPhase, IndexError, IndexPhase, IndexStage, IndexState, LensId, Links, LinksPhase,
-    LiveUpdates, Location, MAX_HIGHLIGHT_LABEL, MAX_HIGHLIGHT_NODES, MAX_UNSAVED, MapInsets,
-    MapMode, RepoInfo, ScipPhase, ScipStatus, Snapshot, Theme, ZoomLevel,
+    CameraSummary, ChangedFiles, CodeRequest, DockedSizes, DropNotice, DropState, GitState,
+    Highlight, History, HistoryPhase, IndexError, IndexPhase, IndexStage, IndexState, LensId,
+    Links, LinksPhase, LiveUpdates, Location, MAX_HIGHLIGHT_LABEL, MAX_HIGHLIGHT_NODES,
+    MAX_UNSAVED, MapInsets, MapMode, RepoInfo, ScipPhase, ScipStatus, Snapshot, Theme, ZoomLevel,
 };
 
 /// A node id (SDD 5.1) as 16 lowercase hex digits.
@@ -364,6 +366,10 @@ pub enum ApiEvent {
     HighlightChanged {
         highlight: Option<Highlight>,
     },
+    /// Code was asked for at a line (#528); `codeRequest.seq` is new.
+    CodeRequested {
+        code_request: Option<CodeRequest>,
+    },
 }
 
 /// One event on a webview's stream. `seq` comes from one counter for the
@@ -403,6 +409,14 @@ pub trait Backend: Send + Sync {
     /// have, `noRepository` when none is open.
     fn preview_node(&self, node: Option<NodeId>, restore: bool) -> Result<(), ApiError>;
     fn set_lens(&self, lens: LensId) -> Result<(), ApiError>;
+    /// Reads the CSV or JSON lens file at the full `path` (`~` is the home
+    /// folder), makes it the values of the Custom lens and shows that lens
+    /// (#561, SDD 9). The file is data: it is size-limited, must be UTF-8
+    /// text and keeps its paths inside the repository. `refused` with a
+    /// plain message (with the line) for a file that cannot be used,
+    /// `noRepository` when none is open. Paths the repository does not hold
+    /// are counted in the lens's `note`, not an error.
+    fn load_custom_lens(&self, path: String) -> Result<CustomLensLoaded, ApiError>;
     fn set_mode(&self, mode: MapMode) -> Result<(), ApiError>;
     fn set_theme(&self, theme: Theme) -> Result<(), ApiError>;
     /// Tells the map how much of the window the panels cover (#127), in
@@ -491,6 +505,16 @@ pub trait Backend: Send + Sync {
     /// `refused` and the window stays open. Not answering (Cancel) keeps
     /// it open too.
     fn confirm_close(&self, discard: bool) -> Result<(), ApiError>;
+
+    // Showing code at a line (#528).
+
+    /// Asks every webview's inspector to open the code panel on the file
+    /// `node` names (or a symbol's file) at `line`, counted from 1; the
+    /// request arrives as `codeRequested` with a new `seq`. `notFound` for
+    /// an unknown node, a node that is not a file or symbol, or (for a file
+    /// that can be read) a line past its end; `refused` for line 0; `noRepository` when none
+    /// is open. On a failure nothing changes.
+    fn show_code(&self, node: NodeId, line: u32) -> Result<(), ApiError>;
 }
 
 #[cfg(test)]

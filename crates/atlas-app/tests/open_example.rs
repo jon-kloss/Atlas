@@ -51,3 +51,19 @@ fn open_with_links_prints_the_links_line() {
     assert!(out.status.success(), "failed: {err}");
     assert!(text.contains("atlas links: links_ms="), "stdout: {text}");
 }
+
+#[test]
+fn times_zero_is_a_usage_error_and_writes_no_report() {
+    let bin = example();
+    let dir = tempfile::tempdir().unwrap();
+    let report = dir.path().join("r.json");
+    let out = Command::new(bin)
+        .arg(dir.path())
+        .args(["--times", "0", "--host-label", "t", "--report"])
+        .arg(&report)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--times must be at least 1"));
+    assert!(!report.exists());
+}

@@ -17,6 +17,8 @@ pub enum SessionCommand {
     Select(NodeId),
     ClearSelection,
     SetLens(LensId),
+    /// The values of the Custom lens, read from a file (#561); shows the lens.
+    LoadCustomLens(std::sync::Arc<atlas_scene::CustomValues>),
     SetMode(MapMode),
     SetTheme(Theme),
     SetMapInsets(MapInsets),
@@ -47,6 +49,11 @@ pub enum SessionCommand {
     SetUnsaved {
         node: NodeId,
         unsaved: bool,
+    },
+    /// Show a file's code at a line in every webview's inspector (#528).
+    ShowCode {
+        node: NodeId,
+        line: u32,
     },
     /// The page's answer to a held-back close (#144).
     ConfirmClose {

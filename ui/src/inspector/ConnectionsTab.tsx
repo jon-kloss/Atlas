@@ -106,6 +106,9 @@ function Item({ item, style, onPick }: { item: ConnectionItem; style?: React.CSS
   }
   const r = item.row;
   const text = r.path || r.name;
+  // No empty directory box: it would sit on its own baseline and lift the name (#566).
+  const dir = text.slice(0, text.lastIndexOf("/") + 1);
+  const base = text.slice(text.lastIndexOf("/") + 1);
   const kind = t.kind[r.edgeKind!];
   const confidence = t.confidence[r.confidence!];
   return (
@@ -118,8 +121,14 @@ function Item({ item, style, onPick }: { item: ConnectionItem; style?: React.CSS
         onClick={() => onPick(r)}
       >
         <span className="connections-path" title={text}>
-          <span className="connections-dir">{text.slice(0, text.lastIndexOf("/") + 1)}</span>
-          <span className="connections-base">{text.slice(text.lastIndexOf("/") + 1)}</span>
+          {dir !== "" && (
+            <span className="connections-dir" dir="auto">
+              {dir}
+            </span>
+          )}
+          <span className="connections-base" dir="auto">
+            {base}
+          </span>
         </span>
         <span className={`connections-confidence is-${r.confidence}`}>{confidence}</span>
         <span className="connections-count">{formatCount(r.count)}</span>

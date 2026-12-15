@@ -6,9 +6,9 @@ commit = "839abf0081a919cce3b73c11830df1a3482f2443"
 atlas_version = "0.0.0"
 dump_format = "atlas-graph-dump 2"
 extract_format = 15
-digest = "blake3:480d625325f7bd0d537fbcd788064e350393617c6f7d241c7184ffd1894d1dcc"
+digest = "blake3:053a5aa0377f204f9e9a630ebef6a29bb96bd8be958b21a3217f2b751a7c734d"
 dump_lines = 443853
-dump_bytes = 35090181
+dump_bytes = 35090127
 sample_files = 200
 
 [counts]

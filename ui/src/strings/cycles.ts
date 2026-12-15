@@ -17,7 +17,7 @@ export const cyclesTool = {
   loading: "Looking for rings…",
   failed: "The cycles could not be found.",
   noRepository: "Open a repository to use the tools.",
-  linksOff: "Connections are not found yet. The tools answer once they are.",
+  linksOff: "Connections are not found yet. The tools will answer once the connections are found.",
   linksUpdating: "Connections are being updated after a change on disk: this answer may be out of date.",
   /** Level 3 (decision 0039): what the answer says about this repository. */
   summary: (n: string, count: number, largest: string, modules: boolean): string =>
@@ -35,7 +35,9 @@ export const cyclesTool = {
   members: "Members, in the order of the loop",
   /** Under a chosen ring: where it is on the map. */
   onMap: (n: string, count: number): string => `${n} ${count === 1 ? "member is" : "members are"} lit on the map.`,
-  offLoop: "Also in the ring",
+  /** Under a chosen ring when nothing is lit: why, in the legend's words. */
+  noneLit: (notOnMap: string): string => `${notOnMap} not on the map, so nothing is lit.`,
+  offLoop: "Also in the ring, not on the loop itself",
   flyTo: (path: string): string => `Fly to ${path}`,
   showAll: (n: number): string => `Show all: ${n} more`,
   /** Under a cut list: "Showing 200 of 4,180 members." */
@@ -51,9 +53,10 @@ export const unusedTool = {
   loading: "Looking for unused code…",
   failed: "The unused code could not be found.",
   noRepository: "Open a repository to use the tools.",
-  linksOff: "Connections are not found yet. The tools answer once they are.",
+  linksOff: "Connections are not found yet. The tools will answer once the connections are found.",
   linksUpdating: "Connections are being updated after a change on disk: this answer may be out of date.",
   provisional: "Provisional",
+  provisionalWhy: "These lists may be wrong until the app knows which files are entry points.",
   /** What is never listed (QUESTIONS 45): the count cannot be given yet. */
   /** With no note from the back end the whole list is said here. */
   leftOutAll:

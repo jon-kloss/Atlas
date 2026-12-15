@@ -247,6 +247,10 @@ fn state_commands_round_trip_through_the_main_thread() {
     let err = invoke(&w, "select", json!({"id": "0000000000000001"})).unwrap_err();
     assert_eq!(err["code"], "noRepository");
     assert!(invoke(&w, "set_lens", json!({"lens": "nope"})).is_err());
+    // The Custom lens file (#561): a plain refusal for a path that is not a
+    // full path, and no repository first.
+    let err = invoke(&w, "load_custom_lens", json!({"path": "lens.csv"})).unwrap_err();
+    assert_eq!(err["code"], "noRepository");
 
     let after = snapshot(invoke(&w, "get_snapshot", json!({})).unwrap());
     assert_eq!(after.lens, atlas_api::LensId::Size);

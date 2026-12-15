@@ -8,6 +8,7 @@
 
 import type {
   ApiError,
+  CustomLensLoaded,
   Envelope,
   ExportFormat,
   ExportOutcome,
@@ -32,6 +33,7 @@ import type {
 import type { FileFrame, NodeListFrame, RectsFrame, SpansFrame } from "./frame.ts";
 import type { LinksApi } from "./links.ts";
 import type { BriefingApi } from "./briefing.ts";
+import type { IntrosApi } from "./intros.ts";
 
 /** What `setDockedSizes` asks for (#128): one side or both. */
 export interface DockedSizeRequest {
@@ -49,7 +51,7 @@ export class ApiFailure extends Error {
   }
 }
 
-export interface ApiBackend extends LinksApi, BriefingApi {
+export interface ApiBackend extends LinksApi, BriefingApi, IntrosApi {
   /** The current state, with the `seq` of the last event it reflects. */
   getSnapshot(): Promise<Snapshot>;
   /**
@@ -65,6 +67,8 @@ export interface ApiBackend extends LinksApi, BriefingApi {
   clearSelection(): Promise<void>;
   previewNode(node: NodeId | null, restore: boolean): Promise<void>;
   setLens(lens: LensId): Promise<void>;
+  /** Loads a CSV or JSON lens file as the Custom lens and shows it (#561). */
+  loadCustomLens(path: string): Promise<CustomLensLoaded>;
   /** The lenses with what colour and height mean and the real scale (#135). */
   listLenses(): Promise<LensInfo[]>;
   setMode(mode: MapMode): Promise<void>;
@@ -192,6 +196,13 @@ export interface ApiBackend extends LinksApi, BriefingApi {
    * or nothing is unsaved any more; `refused` otherwise.
    */
   confirmClose(discard: boolean): Promise<void>;
+  /**
+   * Asks every webview's inspector to open the code panel on the file at a
+   * line (#528); `codeRequested` follows with a new `seq`. `notFound` for an
+   * unknown node, a node that is no file or symbol, or a line past the end
+   * of the file; `refused` for line 0.
+   */
+  showCode(node: NodeId, line: number): Promise<void>;
 }
 
 /** Unwraps a generated command result: data, or throws `ApiFailure`. */

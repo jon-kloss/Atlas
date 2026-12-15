@@ -15,7 +15,7 @@ use atlas_index::measure::MeasureSummary;
 use atlas_index::{GraphChange, IndexEvent, IndexSummary, LinkChange, StopTimes, is_cancelled};
 use atlas_layout::model::{ContainerIn, Layout};
 use atlas_layout::{BatchReport, LiveLayout};
-use atlas_scene::from_graph::{OwnedSceneInput, lens_values, load_symbols, scene_input};
+use atlas_scene::from_graph::{OwnedSceneInput, lens_values_with, load_symbols, scene_input};
 use atlas_scene::worker::{SceneMsg, SceneWorker, WorkerConfig};
 use atlas_scene::{FloorTable, SceneStage};
 
@@ -56,6 +56,8 @@ pub const SLOW_CLOSE: Duration = Duration::from_millis(100);
 pub(super) enum Msg {
     Rebuild,
     Lens(atlas_api::LensId),
+    /// The values of the Custom lens (#561).
+    CustomLens(Arc<atlas_scene::CustomValues>),
     Theme(atlas_api::Theme),
     /// Light a set of nodes, or nothing (#348).
     Highlight(Option<crate::session::HighlightAsk>),
@@ -202,12 +204,19 @@ struct State {
     history_held: bool,
     /// Feeds the search service (#424).
     search: super::search::SearchFeed,
+    /// The Custom lens's values, from the user's file (#561).
+    custom: Option<Arc<atlas_scene::CustomValues>>,
+    /// The Custom lens's note, counted once when the file is loaded (the
+    /// count walks every path, too much for each live update).
+    custom_note: Option<String>,
 }
 
 impl Driver {
     pub fn run(self) {
         let name = super::repo_name(&self.root);
         let mut s = State {
+            custom: None,
+            custom_note: None,
             repo_dir: PathBuf::new(),
             name,
             index: None,
@@ -427,8 +436,10 @@ impl State {
             Some(i) if i.shallow => atlas_api::GitState::Shallow,
             Some(_) => atlas_api::GitState::Full,
         };
+        let detached = info.as_ref().and_then(detached_at);
         let branch = info.and_then(|i| i.branch);
         self.emit(RepoUpdate::Branch(branch));
+        self.emit(RepoUpdate::Detached(detached));
         self.emit(RepoUpdate::Git(git));
         // A repository opened before this one: its connections are gone.
         self.publish_links(atlas_api::LinksPhase::Off, None);
@@ -536,6 +547,7 @@ impl State {
             Msg::Stop => return true,
             Msg::Rebuild => self.rebuild(),
             Msg::Lens(l) => self.set_lens(l),
+            Msg::CustomLens(v) => self.set_custom_lens(v),
             Msg::Theme(t) => self.set_theme(t),
             Msg::Highlight(ask) => {
                 self.highlight.ask = ask;
@@ -725,9 +737,44 @@ impl State {
         }
         self.d.lens = lens;
         if let Some(s) = &self.shown {
-            let values = lens_values(&s.graph, &s.input, scene_lens(lens));
+            let values = self.lens_values(&s.graph, &s.input, scene_lens(lens));
             self.scene(SceneMsg::Lens(values));
         }
+    }
+
+    /// The Custom lens's values arrived: show them when the lens is on, and
+    /// describe the lens again (its legend range and its note).
+    fn set_custom_lens(&mut self, values: Arc<atlas_scene::CustomValues>) {
+        self.custom_note = self
+            .shown
+            .as_ref()
+            .and_then(|s| super::lenses::custom_loaded_note(&s.graph, &s.input, &values));
+        self.custom = Some(values);
+        let Some(s) = &self.shown else {
+            return;
+        };
+        let infos = super::lenses::lens_infos(
+            &s.graph,
+            &s.input,
+            &s.names,
+            self.custom.as_deref(),
+            self.custom_note.as_deref(),
+        );
+        if self.d.lens == atlas_api::LensId::Custom {
+            let values = self.lens_values(&s.graph, &s.input, scene_lens(self.d.lens));
+            self.scene(SceneMsg::Lens(values));
+        }
+        self.emit(RepoUpdate::Lenses(infos));
+    }
+
+    /// The values of `lens` over `input`, with the Custom lens's file.
+    fn lens_values(
+        &self,
+        graph: &Graph,
+        input: &OwnedSceneInput,
+        lens: atlas_scene::LensId,
+    ) -> atlas_scene::LensInput {
+        lens_values_with(graph, input, lens, self.custom.as_deref())
     }
 
     /// Lens colours in the theme's ramp: the shown lens is sent again so
@@ -739,7 +786,7 @@ impl State {
         self.d.theme = theme;
         self.scene.set_ramps(super::theme_ramps(theme));
         if let Some(s) = &self.shown {
-            let values = lens_values(&s.graph, &s.input, scene_lens(self.d.lens));
+            let values = self.lens_values(&s.graph, &s.input, scene_lens(self.d.lens));
             self.scene(SceneMsg::Lens(values));
         }
     }
@@ -882,7 +929,7 @@ impl State {
             self.log(&format!("could not save the layout lock: {e}"));
         }
         let input = scene_input(&graph, &placed.layout);
-        let lens = lens_values(&graph, &input, scene_lens(self.d.lens));
+        let lens = self.lens_values(&graph, &input, scene_lens(self.d.lens));
         self.input_version += 1;
         match self.scene.stage() {
             None => self.scene(SceneMsg::Build {
@@ -911,7 +958,11 @@ impl State {
             world: nav_world(&input.source.city, &placed.layout, &placed.names),
         });
         self.emit(RepoUpdate::Lenses(super::lenses::lens_infos(
-            &graph, &input,
+            &graph,
+            &input,
+            &placed.names,
+            self.custom.as_deref(),
+            self.custom_note.as_deref(),
         )));
         let first_plots =
             first_plots.unwrap_or_else(|| self.d.opened.elapsed().as_secs_f64() * 1e3);
@@ -1504,8 +1555,14 @@ impl State {
         let values = lens
             .def()
             .uses_connections
-            .then(|| lens_values(&graph, &s.input, lens));
-        let infos = super::lenses::lens_infos(&graph, &s.input);
+            .then(|| lens_values_with(&graph, &s.input, lens, self.custom.as_deref()));
+        let infos = super::lenses::lens_infos(
+            &graph,
+            &s.input,
+            &s.names,
+            self.custom.as_deref(),
+            self.custom_note.as_deref(),
+        );
         if let Some(v) = values {
             self.scene(SceneMsg::Lens(v));
         }
@@ -1540,7 +1597,7 @@ impl State {
         };
         let (layout, report, moved_plots) = self.relayout(&graph, &change);
         let input = scene_input(&graph, &layout);
-        let lens = lens_values(&graph, &input, scene_lens(self.d.lens));
+        let lens = self.lens_values(&graph, &input, scene_lens(self.d.lens));
         let mut changed: Vec<u32> = change
             .added
             .iter()
@@ -1580,8 +1637,17 @@ impl State {
                 world,
             });
         }
+        let names = self
+            .shown
+            .as_ref()
+            .map(|s| s.names.as_slice())
+            .unwrap_or(&[]);
         self.emit(RepoUpdate::Lenses(super::lenses::lens_infos(
-            &graph, &input,
+            &graph,
+            &input,
+            names,
+            self.custom.as_deref(),
+            self.custom_note.as_deref(),
         )));
         let parse_problems = input
             .graph_ix
@@ -1898,4 +1964,39 @@ fn floor_msg(
         strips,
     };
     (Some(msg), problem)
+}
+
+/// The short commit id of a detached `HEAD` (#587): seven hex digits.
+pub(super) fn detached_at(info: &atlas_git::RepoInfo) -> Option<String> {
+    let head = info.head.filter(|_| info.detached)?;
+    Some(
+        head[..4]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()[..7]
+            .to_owned(),
+    )
+}
+
+#[cfg(test)]
+mod detached_tests {
+    use super::detached_at;
+
+    #[test]
+    fn a_detached_head_gives_seven_hex_digits_and_a_branch_gives_none() {
+        let mut info = atlas_git::RepoInfo {
+            head: Some([
+                0xab, 0xcd, 0xef, 0x12, 0x34, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ]),
+            detached: true,
+            ..Default::default()
+        };
+        assert_eq!(detached_at(&info).as_deref(), Some("abcdef1"));
+        info.detached = false;
+        info.branch = Some("main".into());
+        assert_eq!(detached_at(&info), None);
+        info.detached = true;
+        info.head = None;
+        assert_eq!(detached_at(&info), None);
+    }
 }

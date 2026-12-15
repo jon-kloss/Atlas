@@ -76,3 +76,13 @@ test("no repository, and an unknown node", async () => {
   await assert.rejects(b.getConnections("00000000000000ff"), code("notFound"));
   await assert.rejects(b.getBlastRadius("00000000000000ff", 1, false), code("notFound"));
 });
+
+test("the mock agrees with itself on districts and legend values (#489)", async () => {
+  const empty = createMockBackend("emptyrepo", (run) => run());
+  const o = await empty.getRepoOverview();
+  assert.equal(o.kind === "repo" ? o.units : -1, 0);
+  for (const name of ["updating", "error"]) {
+    const b = createMockBackend(name, (run) => run());
+    assert.notEqual((await b.listLenses())[0].scale.kind, "none", name);
+  }
+});

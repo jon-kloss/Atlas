@@ -866,3 +866,83 @@ fn common_layout(graph: &atlas_graph::Graph) -> atlas_scene::from_graph::OwnedSc
     let layout = atlas_layout::survey(&plan.tree);
     atlas_scene::from_graph::scene_input(graph, &layout)
 }
+
+/// Changes-with edges (git history) are not dependencies: adding them to the
+/// graph, whole or as a patch, leaves the table and the highways as they were
+/// (#541). Tests edges still count.
+#[test]
+fn changes_with_edges_make_no_highway() {
+    use atlas_graph::{EdgeDelta, FileEdge};
+    use atlas_scene::ribbons::graph::{apply_delta, edges_of, table_from_graph};
+    let graph = atlas_graph::synth::synth_graph(3_000, 7);
+    let input = common_layout(&graph);
+    let city = &input.source.city;
+    let table = table_from_graph(&graph, &input, &[]);
+    let params = ViewParams {
+        grain: Grain::District,
+        ..ViewParams::default()
+    };
+    let before = table.view(city, &params);
+    assert!(!before.ribbons.is_empty(), "the fixture must have highways");
+
+    // Give files in different modules a changes-with edge to a far file.
+    let n = input.graph_ix.len();
+    let mut delta = EdgeDelta::default();
+    for k in 0..40 {
+        let (a, b) = (
+            input.graph_ix[k * 7 % n],
+            input.graph_ix[(k * 7 + n / 2) % n],
+        );
+        if a == b {
+            continue;
+        }
+        let mut list: Vec<FileEdge> = graph
+            .out
+            .row(a)
+            .map(|i| FileEdge {
+                dst: graph.id(graph.out.target[i]),
+                kind: graph.out.kind[i],
+                confidence: graph.out.confidence[i],
+                count: graph.out.count[i],
+            })
+            .collect();
+        if list.iter().any(|e| e.dst == graph.id(b)) {
+            continue;
+        }
+        list.push(FileEdge {
+            dst: graph.id(b),
+            kind: EdgeKind::ChangesWith,
+            confidence: Confidence::Exact,
+            count: 9,
+        });
+        delta.files.push((graph.id(a), list));
+    }
+    assert!(delta.files.len() > 10);
+
+    let mut with = graph.clone();
+    with.apply_edges(&delta).unwrap();
+    // The new edges are in the graph, and out of the highway edges.
+    for &(src, _) in &delta.files {
+        let ix = with.ix(src).unwrap();
+        assert!(
+            with.out
+                .row(ix)
+                .any(|i| with.out.kind[i] == EdgeKind::ChangesWith)
+        );
+        assert!(
+            edges_of(&with, &input, ix)
+                .iter()
+                .all(|e| e.kind != EdgeKind::ChangesWith)
+        );
+    }
+
+    // Built whole, and patched.
+    let fresh = table_from_graph(&with, &input, &[]);
+    let mut patched = table.clone();
+    apply_delta(&mut patched, &graph, &input, &delta).unwrap();
+    for t in [&fresh, &patched] {
+        assert_eq!(t.rows(), table.rows());
+        assert_eq!(t.stats(), table.stats());
+        assert_eq!(t.view(city, &params), before);
+    }
+}
