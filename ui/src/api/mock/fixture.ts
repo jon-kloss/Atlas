@@ -494,6 +494,9 @@ export const scenarios: Record<string, Scenario> = {
     },
     script: [],
     nodes: SMALL_NODES,
+    // A first open that fails builds no city (crates/atlas-app/src/repo/tests.rs,
+    // a_first_open_that_fails_reports_an_error): the minimap is empty (#520).
+    units: 0,
   },
   nogit: {
     snapshot: {
