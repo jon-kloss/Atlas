@@ -45,7 +45,7 @@ test("Tab reaches the buttons and shows focus", async ({ page, open }) => {
   await call(page, `await api.flyTo({ node: "0000000000000001", level: null });`);
   await bar(page).getByRole("button", { name: "Show the whole repository small" }).focus();
   await page.keyboard.press("Tab");
-  await expect(page.locator(":focus")).toHaveAttribute("aria-label", /^Zoom to file/);
+  await expect(page.locator(":focus")).toHaveAttribute("aria-label", /^Zoom to module/);
   const outline = await page.locator(":focus").evaluate((el) => getComputedStyle(el).outlineStyle);
   expect(outline).not.toBe("none");
 });
