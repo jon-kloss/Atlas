@@ -58,7 +58,7 @@ export function UnusedTool() {
         <strong>{text.provisional}.</strong> {lists?.note ?? ""}
       </p>
       <p className="quiet tool-note" data-testid="unused-left-out">
-        {text.leftOut}
+        {lists?.note ? text.leftOut : text.leftOutAll}
       </p>
       <LinksNote phase={notePhase(links.phase, (frame?.rows.length ?? 0) > 0)} off={text.linksOff} updating={text.linksUpdating} testId="unused-links" />
       {answer.status === "error" ? (

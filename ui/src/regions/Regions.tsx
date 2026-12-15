@@ -41,6 +41,7 @@ export function ToolRail({ children, panel, onEscape }: Slot & { panel?: ReactNo
             // something nearer (a field's own Esc) already took the key.
             if (e.key !== "Escape" || e.defaultPrevented || !onEscape) return;
             e.preventDefault();
+            e.stopPropagation();
             onEscape();
           }}
         >

@@ -24,6 +24,8 @@ type Answer =
   | { status: "ok"; frame: LinksFrame }
   | { status: "error"; message: string };
 
+const CYCLE_PREFIX = text.label(0, false).replace(/ 0 files$/, "");
+
 export function CyclesTool() {
   const links = useLinks();
   const [modules, setModules] = useState(false);
@@ -47,7 +49,10 @@ export function CyclesTool() {
     lit.current = null;
     seen.current = false;
     // Another set is in force (a kept search set, a blast radius): not ours to clear.
-    if (now.current !== null && now.current.label !== mine) return;
+    // A ring of ours not shown back yet may still be arriving: only a set that
+    // is not a cycle's counts as another tool's.
+    const cur = now.current;
+    if (cur !== null && cur.label !== mine && !cur.label.startsWith(CYCLE_PREFIX)) return;
     void api.clearHighlight().catch((e: unknown) => console.warn("atlas: could not clear the highlight", e));
   };
 

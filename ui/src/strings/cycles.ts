@@ -55,6 +55,9 @@ export const unusedTool = {
   linksUpdating: "Connections are being updated after a change on disk: this answer may be out of date.",
   provisional: "Provisional",
   /** What is never listed (QUESTIONS 45): the count cannot be given yet. */
+  /** With no note from the back end the whole list is said here. */
+  leftOutAll:
+    "Left out: constants and statics, files with an exported symbol, files named like an entry point, and test files. Functions passed as values can still look unused.",
   leftOut: "Also left out: constants and statics. Functions passed as values can still look unused.",
   /** Level 3 (decision 0039). */
   summary: (files: string, filesCount: number, symbols: string, symbolsCount: number): string =>
