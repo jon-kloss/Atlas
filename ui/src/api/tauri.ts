@@ -30,7 +30,7 @@ export function createTauriBackend(): ApiBackend {
     getConnections: async (node) => unwrap(await getConnections(node)),
     getEdgeSites: async (src, dst, kind) => unwrap(await getEdgeSites(src, dst, kind)),
     getBlastRadius: async (node, depth, possible) => unwrap(await getBlastRadius(node, depth, possible)),
-    getPathsBetween: async (from, to, max) => unwrap(await getPathsBetween(from, to, max)),
+    getPathsBetween: async (from, to, max, possible) => unwrap(await getPathsBetween(from, to, max, possible)),
     listCycles: async (modules, possible) => unwrap(await listCycles(modules, possible)),
     listUnused: async (possible) => unwrap(await listUnused(possible)),
     listHubs: async (possible) => unwrap(await listHubs(possible)),
@@ -111,6 +111,9 @@ export function createTauriBackend(): ApiBackend {
     },
     async searchTopic(query, limit) {
       return unwrap(await commands.searchTopic(query, limit));
+    },
+    async exportList(table, format) {
+      return unwrap(await commands.exportList(table, format));
     },
     async flyTo(target) {
       unwrap(await commands.flyTo(target));

@@ -735,6 +735,15 @@ fn warm_start_passes_fails_and_is_not_valid_unless_it_was_warm() {
     put(
         &d,
         "m1-mac/open.json",
+        &open_rep("m1-mac", Some(900.0), 0.0, false),
+    );
+    let g = build(&d);
+    assert_eq!(status(&g, "Warm start"), Status::NotValid);
+    let row = g.required.iter().find(|r| r.what == "Warm start").unwrap();
+    assert!(row.detail.contains("links were off"), "{}", row.detail);
+    put(
+        &d,
+        "m1-mac/open.json",
         &open_rep("cloud-linux", Some(10.0), 0.0, true),
     );
     assert_eq!(status(&build(&d), "Warm start"), Status::Missing);

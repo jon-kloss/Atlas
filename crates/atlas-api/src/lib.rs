@@ -67,6 +67,7 @@
 //!    the sequence number and sends it to every subscribed webview.
 //! 3. Regenerate and commit the bindings as above.
 
+pub mod export;
 pub mod file;
 pub mod frame;
 pub mod lens;
@@ -82,7 +83,7 @@ use specta::Type;
 mod state;
 
 pub use file::{DiskChange, Encoding, LineEnding, ReadOnlyReason, SaveOutcome};
-pub use lens::{LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
+pub use lens::{LegendClass, LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
 pub use state::{
     CameraSummary, ChangedFiles, DockedSizes, DropNotice, DropState, GitState, Highlight, History,
     HistoryPhase, IndexError, IndexPhase, IndexStage, IndexState, LensId, Links, LinksPhase,

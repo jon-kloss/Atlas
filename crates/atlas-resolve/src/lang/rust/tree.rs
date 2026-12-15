@@ -1332,6 +1332,53 @@ impl Tree {
         Some(cur)
     }
 
+    /// The crates file `f` is in, each through a chain of modules up to
+    /// the crate's root. Empty when that is not known: a file in no tree,
+    /// or in a detached module (its crate is a guess).
+    fn crates_of(&self, f: FileIdx) -> Vec<usize> {
+        let mut out = Vec::new();
+        for &m in self.file_mods.get(f as usize).into_iter().flatten() {
+            let mut top = m;
+            // Bounded: guards against parent cycles.
+            for _ in 0..self.modules.len() {
+                match self.modules[top as usize].parent {
+                    Some(p) => top = p,
+                    None => break,
+                }
+            }
+            let k = self.modules[m as usize].krate;
+            if self.crate_root.get(k) != Some(&top) {
+                return Vec::new();
+            }
+            if !out.contains(&k) {
+                out.push(k);
+            }
+        }
+        out
+    }
+
+    /// Whether code in file `f` can see the items of file `d` of the same
+    /// unit by name alone (bug #496): when they share a crate, or `d` is in
+    /// the library of the package of one of `f`'s crates and that crate is
+    /// not the library or the build script (binaries, tests, examples and
+    /// benches depend on their package's library). True when either
+    /// file's crates are not known.
+    pub(crate) fn sees(&self, f: FileIdx, d: FileIdx) -> bool {
+        let (fs, ds) = (self.crates_of(f), self.crates_of(d));
+        if fs.is_empty() || ds.is_empty() {
+            return true;
+        }
+        let cs = &self.crates.crates;
+        fs.iter().any(|&a| {
+            ds.iter().any(|&b| {
+                a == b
+                    || (cs[b].kind == CrateKind::Lib
+                        && cs[a].package == cs[b].package
+                        && !matches!(cs[a].kind, CrateKind::Lib | CrateKind::Build))
+            })
+        })
+    }
+
     fn package_of(&self, m: ModId) -> &super::crates::Package {
         let k = self.modules[m as usize].krate;
         &self.crates.packages[self.crates.crates[k].package]
