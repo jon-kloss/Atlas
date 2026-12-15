@@ -31,7 +31,10 @@ fn env() -> Env {
     );
     w("src/a.rs", "pub fn alpha() { crate::b::beta(); }\n");
     w("src/b.rs", "pub fn beta() { crate::c::gamma(); }\n");
-    w("src/c.rs", "pub fn gamma() { crate::b::beta(); }\n");
+    w(
+        "src/c.rs",
+        "pub fn gamma() { crate::b::beta(); }\nfn orphan() { let _f = spare; }\nfn spare() {}\n",
+    );
     w("lone.py", "def _quiet():\n    pass\n");
     let cache = tmp.path().join("cache");
     Env {
@@ -182,7 +185,11 @@ fn unused_is_provisional_and_sorted() {
     assert_eq!(v["files"][0]["path"], "lone.py");
     assert_eq!(v["files"][0]["level"], "unused");
     assert_eq!(v["files"][0]["lines"], 2);
-    assert_eq!(v["symbols"].as_array().unwrap().len(), 0, "not asked for");
+    // Not asked for: no list, which would read as "none" (#481), only counts.
+    assert!(v.get("symbols").is_none(), "{v}");
+    assert_eq!(v["unused_symbols"], 2);
+    // `spare` is only named as a value: possibly unused (bug #395).
+    assert_eq!(v["possibly_unused_symbols"], 1);
     let s = q(&e, "unused", &["--symbols", "--include-possible"]);
     let names: Vec<&str> = s["symbols"]
         .as_array()
@@ -190,9 +197,47 @@ fn unused_is_provisional_and_sorted() {
         .iter()
         .map(|x| x["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["_quiet"]);
+    // Private and uncalled in Python and in Rust; the called and the public
+    // functions are not listed.
+    assert_eq!(names, ["_quiet", "orphan", "spare"]);
     assert_eq!(s["symbols"][0]["line"], 1);
+    assert_eq!(s["symbols"][1]["path"], "src/c.rs");
     assert_eq!(s, q(&e, "unused", &["--symbols", "--include-possible"]));
+}
+
+#[test]
+fn unused_symbol_counts_match_the_list() {
+    let e = env();
+    index(&e, true);
+    for possible in [false, true] {
+        let mut args = vec!["--symbols"];
+        if possible {
+            args.push("--include-possible");
+        }
+        let s = q(&e, "unused", &args);
+        let list = s["symbols"].as_array().unwrap();
+        let of = |l: &str| list.iter().filter(|x| x["level"] == l).count() as u64;
+        assert_eq!(s["unused_symbols"].as_u64(), Some(of("unused")), "{s}");
+        if possible {
+            assert_eq!(
+                s["possibly_unused_symbols"].as_u64(),
+                Some(of("possibly_unused")),
+                "{s}"
+            );
+            assert_eq!(
+                s["unused_symbols"].as_u64().unwrap()
+                    + s["possibly_unused_symbols"].as_u64().unwrap(),
+                list.len() as u64
+            );
+        }
+        // The counts do not depend on the flags.
+        let bare = q(&e, "unused", &[]);
+        assert_eq!(bare["unused_symbols"], s["unused_symbols"]);
+        assert_eq!(
+            bare["possibly_unused_symbols"],
+            s["possibly_unused_symbols"]
+        );
+    }
 }
 
 #[test]

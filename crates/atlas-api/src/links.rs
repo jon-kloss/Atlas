@@ -44,7 +44,7 @@
 //! | connections | the node at the other end | direction, edge kind, confidence, `count` (references) |
 //! | sites | the file the site is in | edge kind, `line` (1-based) |
 //! | blast radius | a dependant file | depth (1 is a direct dependant) |
-//! | paths | one step of a path | `group` (path number), `count` (step, 0 is the start) |
+//! | paths | one step of a path | `group` (path number), `count` (step, 0 is the start), confidence (of the edge from the step before; on step 0, the path's weakest link) |
 //! | cycles | a member | `group` (cycle number), `count` (1-based place on the drawn loop, 0 when off it) |
 //! | unused | a file or symbol | unused level, `count` (a file's lines), `line` (a symbol's first line) |
 //! | hubs | a hub file | `count` (non-test files that depend on it directly) |

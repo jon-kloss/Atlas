@@ -183,6 +183,34 @@ fn fixture_workspace_matches_expected_edges() {
     assert_eq!(got, want, "run with ATLAS_BLESS=1 to rewrite");
 }
 
+/// Bug #496: the unique-name step matches a definition of the same unit
+/// only when the file's crate can see it. An integration test does not see
+/// its package's binary, nor a library its binary; a binary sees its
+/// package's library.
+#[test]
+fn name_matches_stay_inside_what_the_crate_sees() {
+    let l = load(&fixture());
+    let repo = l.repo(false);
+    let got = render(&repo, &resolve_all(&repo, &l.registry(), 1));
+    let edges_from = |src: &str| -> Vec<&str> {
+        got.lines()
+            .filter(|e| {
+                e.split_whitespace()
+                    .nth(2)
+                    .is_some_and(|s| s.starts_with(src))
+            })
+            .collect()
+    };
+    let test = edges_from("app/tests/it.rs#names_of_the_binary");
+    assert!(test.is_empty(), "{test:?}");
+    let lib = edges_from("tools/src/lib.rs#calls_into_the_binary");
+    assert!(lib.is_empty(), "{lib:?}");
+    assert!(
+        got.contains("Calls Likely tools/src/main.rs#main -> tools/src/lib.rs#Tool::run_tool x1"),
+        "{got}"
+    );
+}
+
 #[test]
 fn every_non_root_file_has_a_mod_edge() {
     let l = load(&fixture());

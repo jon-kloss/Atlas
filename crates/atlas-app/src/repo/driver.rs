@@ -24,6 +24,7 @@ use super::nodes::RepoNodes;
 use super::pipeline::Pipeline;
 use super::place::{self, Placed};
 use super::progress::Progress;
+use super::ribbons::{self, RibbonMsg};
 use super::{
     HistoryUpdate, LinksUpdate, LiveChange, LiveStatus, OpenMode, OpenTiming, RepoUpdate, Waker,
     scene_lens,
@@ -71,6 +72,8 @@ pub(super) enum Msg {
     Links(u64, LinkChange),
     /// A measure run of the live index `epoch` ended (#422).
     Measured(u64, atlas_core::Result<Option<MeasureSummary>>),
+    /// The highway grain of the zoom level shown (#454).
+    Grain(Option<atlas_scene::ribbons::Grain>),
     /// How the live index `epoch` reads the git history (#443).
     History(u64, atlas_index::HistoryEvent),
 }
@@ -82,7 +85,7 @@ pub(super) type RunCancel = Arc<Mutex<Arc<AtomicBool>>>;
 /// What the screen shows: the last good index.
 struct Shown {
     graph: Arc<Graph>,
-    input: OwnedSceneInput,
+    input: Arc<OwnedSceneInput>,
     layout: Layout,
     /// The container tree `layout` places.
     tree: ContainerIn,
@@ -186,6 +189,11 @@ struct State {
     measure_failures: u32,
     /// The highlight set asked for and last published (#348).
     highlight: super::highlight::HighlightState,
+    /// The ribbon thread (#454), started with the first index shown;
+    /// `None` before, or when it could not start.
+    ribbons: Option<Sender<RibbonMsg>>,
+    /// The highway grain asked for, passed on when the thread starts.
+    grain: Option<atlas_scene::ribbons::Grain>,
     /// The git history as last published (#443), and when (ms), so counts
     /// that move fast are published a few times a second.
     history: HistoryUpdate,
@@ -240,6 +248,8 @@ impl Driver {
             measuring: false,
             measure_failures: 0,
             highlight: super::highlight::HighlightState::default(),
+            ribbons: None,
+            grain: None,
             history: HistoryUpdate::off(),
             history_ms: f64::NEG_INFINITY,
             history_held: false,
@@ -537,6 +547,10 @@ impl State {
             Msg::LiveOpened(epoch, r) => self.live_opened(epoch, r),
             Msg::Links(epoch, change) => self.links_changed(epoch, &change),
             Msg::Measured(epoch, r) => self.measured(epoch, r),
+            Msg::Grain(g) => {
+                self.grain = g;
+                self.send_ribbons(RibbonMsg::Grain(g));
+            }
             Msg::History(epoch, e) => self.history_event(epoch, &e),
         }
         false
@@ -915,10 +929,11 @@ impl State {
             .count() as u64;
         self.links.edges = graph.out.target.len() as u64;
         let graph = Arc::new(graph);
+        let input = Arc::new(input);
         let nodes = Arc::new(RepoNodes::new(self.d.root.clone(), graph.clone()));
         self.shown = Some(Shown {
-            graph,
-            input,
+            graph: graph.clone(),
+            input: input.clone(),
             layout: placed.layout,
             tree: placed.tree,
             live: None,
@@ -946,7 +961,54 @@ impl State {
         self.emit(RepoUpdate::Ready { nodes, timing });
         let phase = self.links.phase;
         self.publish_links(phase, None);
+        // Highways after the buildings, on their own thread (#454).
+        self.send_ribbons(RibbonMsg::Source { graph, input });
         self.start_live();
+    }
+
+    /// Sends the ribbon thread a message, starting it first if needed. A
+    /// thread that cannot start leaves the map without highways (logged).
+    fn send_ribbons(&mut self, msg: RibbonMsg) {
+        let msg = match &self.ribbons {
+            None => msg,
+            Some(tx) => match tx.send(msg) {
+                Ok(()) => return,
+                Err(std::sync::mpsc::SendError(m)) => {
+                    // It stopped (a panic): started again below.
+                    self.log("the highway thread stopped; starting it again");
+                    self.ribbons = None;
+                    // The map keeps nothing the new thread does not know.
+                    self.emit(RepoUpdate::Ribbons(ribbons::RibbonsShown {
+                        ribbons: Arc::from(Vec::new()),
+                        grain: None,
+                    }));
+                    m
+                }
+            },
+        };
+        // A grain alone waits for the first city.
+        if self.shown.is_none() && matches!(msg, RibbonMsg::Grain(_)) {
+            return;
+        }
+        let tx = match ribbons::spawn(self.d.out.clone(), self.d.wake.clone()) {
+            Ok(tx) => tx,
+            Err(e) => {
+                self.log(&format!("could not start the highway thread: {e}"));
+                return;
+            }
+        };
+        let _ = tx.send(RibbonMsg::Grain(self.grain));
+        // A new thread knows no city: the one on screen first.
+        if !matches!(msg, RibbonMsg::Source { .. })
+            && let Some(s) = &self.shown
+        {
+            let _ = tx.send(RibbonMsg::Source {
+                graph: s.graph.clone(),
+                input: s.input.clone(),
+            });
+        }
+        let _ = tx.send(msg);
+        self.ribbons = Some(tx);
     }
 
     /// Loads the symbols of every file, one group per top-level node (a
@@ -1239,6 +1301,11 @@ impl State {
         if files.is_some() || phase != self.links.phase || wrote {
             self.publish_links(phase, files);
         }
+        // The highways follow the connections (#454).
+        if wrote && let LiveMode::On(li) = &self.live {
+            let graph = li.snapshot();
+            self.send_ribbons(RibbonMsg::Edges(graph));
+        }
     }
 
     // ------------------------------------------------------ history (#443)
@@ -1468,6 +1535,18 @@ impl State {
             || !change.symbols_changed.is_empty()
             || self.last_floors.is_none();
         let nodes = reload.then(|| Arc::new(RepoNodes::new(self.d.root.clone(), graph.clone())));
+        let input = Arc::new(input);
+        // Highways (#454): a new table when plots or nodes changed, the
+        // connections compared otherwise.
+        let msg = if moved_plots || live::is_structural(&change) {
+            RibbonMsg::Source {
+                graph: graph.clone(),
+                input: input.clone(),
+            }
+        } else {
+            RibbonMsg::Edges(graph.clone())
+        };
+        self.send_ribbons(msg);
         if let Some(s) = self.shown.as_mut() {
             s.graph = graph;
             s.input = input;
