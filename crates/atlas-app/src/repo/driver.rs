@@ -1256,6 +1256,12 @@ impl State {
         if let LiveMode::On(li) = &self.live {
             self.links.edges = li.snapshot().out.target.len() as u64;
         }
+        // Read by the session with the connections (#457).
+        let scip = match &self.live {
+            LiveMode::On(li) => li.scip().as_ref().map(super::scip::status_of),
+            _ => None,
+        };
+        super::scip::publish(scip);
         let update = self.links.clone();
         self.emit(RepoUpdate::Links(update));
     }
@@ -1298,7 +1304,14 @@ impl State {
                 .collect();
             (named, more)
         });
-        if files.is_some() || phase != self.links.phase || wrote {
+        // The SCIP import's status moved on (#457), alone or with the rest.
+        let scip_moved = match &self.live {
+            LiveMode::On(li) => {
+                li.scip().as_ref().map(super::scip::status_of) != super::scip::status()
+            }
+            _ => false,
+        };
+        if files.is_some() || phase != self.links.phase || wrote || scip_moved {
             self.publish_links(phase, files);
         }
         // The highways follow the connections (#454).
@@ -1434,6 +1447,11 @@ impl State {
             Ok(_)
                 if self.measure_due.is_none() && self.links.phase != atlas_api::LinksPhase::Off =>
             {
+                // The new values first: the interface fetches the lens
+                // list again when it hears the measures are current.
+                if matches!(r, Ok(Some(_))) {
+                    self.measures_arrived();
+                }
                 if !self.links.measures_current {
                     self.links.measures_current = true;
                     let phase = self.links.phase;
@@ -1450,6 +1468,48 @@ impl State {
                 }
             }
         }
+    }
+
+    /// New measures are in the live index's graph (#444): the lenses that
+    /// read them (Structure's reach, Dependencies, Cycles, Unused) are sent
+    /// again, and their legends. A change still waiting to be shown brings
+    /// them with it instead; when the graph's file indexes moved since the
+    /// city was shown, an empty change is queued, so the next pass builds
+    /// the scene input from the new graph and brings them.
+    fn measures_arrived(&mut self) {
+        if self.pending.is_some() {
+            return;
+        }
+        let LiveMode::On(li) = &self.live else {
+            return;
+        };
+        let graph = li.snapshot();
+        let Some(s) = self.shown.as_mut() else {
+            return;
+        };
+        // The shown input's graph indexes must hold in the new graph.
+        let same = s
+            .input
+            .source
+            .files
+            .iter()
+            .zip(&s.input.graph_ix)
+            .all(|(f, &ix)| graph.ix(f.node) == Some(ix));
+        if !same {
+            self.pending = Some(GraphChange::default());
+            return;
+        }
+        s.graph = Arc::clone(&graph);
+        let lens = scene_lens(self.d.lens);
+        let values = lens
+            .def()
+            .uses_connections
+            .then(|| lens_values(&graph, &s.input, lens));
+        let infos = super::lenses::lens_infos(&graph, &s.input);
+        if let Some(v) = values {
+            self.scene(SceneMsg::Lens(v));
+        }
+        self.emit(RepoUpdate::Lenses(infos));
     }
 
     /// Nothing left to index or show: `Ready` again.

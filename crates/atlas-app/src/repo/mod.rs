@@ -33,6 +33,7 @@ pub mod place;
 pub mod progress;
 pub mod queries;
 pub mod ribbons;
+pub mod scip;
 pub mod search;
 
 #[cfg(test)]
@@ -100,6 +101,9 @@ pub fn scene_lens(lens: LensId) -> atlas_scene::LensId {
     match lens {
         LensId::Structure => atlas_scene::LensId::Structure,
         LensId::Size => atlas_scene::LensId::Size,
+        LensId::Dependencies => atlas_scene::LensId::Dependencies,
+        LensId::Cycles => atlas_scene::LensId::Cycles,
+        LensId::Unused => atlas_scene::LensId::Unused,
     }
 }
 
@@ -433,6 +437,8 @@ impl RepoSession {
     /// whether it ended in time; the index thread ends on its own after
     /// the write batch in progress.
     pub fn shutdown(mut self, limit: Duration) -> bool {
+        // Nothing asked for this repository reaches the next one (#457).
+        scip::repository_closed();
         self.signal_stop();
         let Some(join) = self.join.take() else {
             return true;
