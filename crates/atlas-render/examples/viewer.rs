@@ -202,7 +202,7 @@ impl State {
                     self.shown_lens = Some(self.next_lens);
                     self.next_lens = match self.next_lens {
                         LensId::Size => LensId::Structure,
-                        LensId::Structure => LensId::Size,
+                        _ => LensId::Size,
                     };
                     self.send(SceneMsg::Lens(lens));
                 }
@@ -339,9 +339,7 @@ impl State {
             .collect();
         let colour = match id {
             LensId::Size => LensColour::Height,
-            LensId::Structure => {
-                LensColour::Category(self.source.files.iter().map(|f| f.unit).collect())
-            }
+            _ => LensColour::Category(self.source.files.iter().map(|f| f.unit).collect()),
         };
         LensInput { id, height, colour }
     }

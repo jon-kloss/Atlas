@@ -300,6 +300,12 @@
   border: 1px solid var(--border);
 }
 
+.legend-bar.is-two-hue {
+  /* Few (good) to many (bad) in two hues (SDD 9 "Colour scales"). */
+  background: linear-gradient(to right, var(--ramp2-low), var(--ramp2-high));
+  background: linear-gradient(in srgb-linear to right, var(--ramp2-low), var(--ramp2-high));
+}
+
 .legend-bar-ends {
   display: flex;
   justify-content: space-between;
@@ -375,6 +381,10 @@
 
 .hover-card[hidden] {
   display: none;
+}
+
+.hover-class {
+  font-size: var(--text-xs);
 }
 
 .hover-name {

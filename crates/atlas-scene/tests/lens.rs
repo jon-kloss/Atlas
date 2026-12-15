@@ -7,12 +7,14 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Instant;
 
 use atlas_layout::{SyntheticCity, SyntheticParams, generate};
+use atlas_scene::lens::defs::{CYCLE_CLASSES, UNUSED_CLASSES};
 use atlas_scene::{
     BuildingRecord, ColourSource, DISTRICT_COLOURS, FLAT_HEIGHT, FileIn, GHOST_HEIGHT, LensError,
     LensId, LensPlan, LensSet, LensValues, PLOT_INSET, Reuse, SceneData, SceneInput, Shape,
     TOP_CHUNK, ThemeRamps, build_lens_set, height_for, legend, p99, pack_rgba, rebuild_lens_set,
     synthetic_input, synthetic_unit_count,
 };
+use atlas_scene::{LegendScale, dim_colour, rebuild_lens_set_lit};
 
 /// Every building record of `shape` with its lens values, chunk by chunk.
 fn pairs(data: &SceneData, set: &LensSet, shape: Shape) -> Vec<(BuildingRecord, (f32, u32))> {
@@ -254,7 +256,178 @@ fn structure_with_zero_reach_is_flat_and_coloured_by_unit() {
     }
     let l = legend(LensId::Structure, &input, &lens, ThemeRamps::NIGHT).unwrap();
     assert_eq!(l.height_unit, "files that depend on it");
-    assert!(l.note.is_some());
+    // Reach arrives with the connections (#444): no "flat for now" note.
+    assert!(l.note.is_none());
+}
+
+fn pack(c: [u8; 3]) -> u32 {
+    pack_rgba(c[0], c[1], c[2], 255)
+}
+
+/// Unused classes: every file takes its class's colour, the quiet class
+/// the theme's quiet colour; a class past the list counts as the first; the
+/// legend counts files per class with ghosts left out (#444).
+#[test]
+fn class_lens_colours_and_counts_each_class() {
+    let (city, files) = setup(6000, 21);
+    let input = SceneInput::new(&city, &files, synthetic_unit_count(&city));
+    let data = SceneData::build(&input, 64);
+    let plan = LensPlan::new(&input, &data);
+    let class: Vec<u8> = (0..files.len()).map(|i| (i % 7) as u8).collect();
+    let height: Vec<f32> = class.iter().map(|&k| f32::from(k) * 10.0).collect();
+    let lens = LensValues {
+        height: &height,
+        colour: ColourSource::Classes(&class, &UNUSED_CLASSES),
+    };
+    for ramps in [ThemeRamps::NIGHT, ThemeRamps::BLUEPRINT] {
+        let set = build_lens_set(&input, &plan, &data, &lens, ramps).unwrap();
+        let want = |k: u8| {
+            let k = if usize::from(k) < UNUSED_CLASSES.len() {
+                k
+            } else {
+                0
+            };
+            pack(UNUSED_CLASSES[usize::from(k)].colour.rgb(ramps))
+        };
+        let towers = pairs(&data, &set, Shape::Tower);
+        assert!(!towers.is_empty());
+        for (r, (_, c)) in &towers {
+            assert_eq!(*c, want(class[r.id as usize]), "file {}", r.id);
+        }
+        assert!(towers.iter().any(|(_, (_, c))| *c == pack(ramps.low)));
+        assert!(
+            towers
+                .iter()
+                .any(|(_, (_, c))| *c == pack(UNUSED_CLASSES[2].colour.rgb(ramps)))
+        );
+    }
+    let l = legend(LensId::Unused, &input, &lens, ThemeRamps::NIGHT).unwrap();
+    let LegendScale::Classes(classes) = &l.colour else {
+        panic!("{:?}", l.colour)
+    };
+    let names: Vec<_> = classes.iter().map(|c| c.name).collect();
+    assert_eq!(names, ["In use", "Possibly unused", "Unused"]);
+    let counted = files.iter().filter(|f| f.shape != Shape::Ghost).count();
+    assert_eq!(
+        classes.iter().map(|c| c.files as usize).sum::<usize>(),
+        counted
+    );
+    let mut want = [0u32; 3];
+    for (f, &k) in files.iter().zip(&class) {
+        if f.shape != Shape::Ghost {
+            want[if k < 3 { usize::from(k) } else { 0 }] += 1;
+        }
+    }
+    assert_eq!(classes.iter().map(|c| c.files).collect::<Vec<_>>(), want);
+    assert_eq!(l.note, Some("Provisional until entry points exist (M3)."));
+    assert_eq!(l.height_unit, "lines that could be removed");
+}
+
+/// The two-hue ramp: value 0 takes the good end, the 99th percentile and
+/// above the bad end, and the legend says so in real units (#444).
+#[test]
+fn two_hue_lens_runs_from_the_good_end_to_the_bad_end() {
+    let (city, files) = setup(6000, 22);
+    let input = SceneInput::new(&city, &files, synthetic_unit_count(&city));
+    let data = SceneData::build(&input, 64);
+    let plan = LensPlan::new(&input, &data);
+    let fan_in = lines(files.len(), 4);
+    let fan_out: Vec<f32> = (0..files.len()).map(|i| (i % 50) as f32).collect();
+    let lens = LensValues {
+        height: &fan_in,
+        colour: ColourSource::TwoHue(&fan_out),
+    };
+    let ramps = ThemeRamps::NIGHT;
+    let set = build_lens_set(&input, &plan, &data, &lens, ramps).unwrap();
+    let (_, p_c) = set.percentiles();
+    for (r, (h, c)) in pairs(&data, &set, Shape::Tower) {
+        let v = fan_out[r.id as usize];
+        if v == 0.0 {
+            assert_eq!(c, pack(ramps.two_low));
+        } else if v >= p_c {
+            assert_eq!(c, pack(ramps.two_high));
+        }
+        let want = height_for(fan_in[r.id as usize], set.percentiles().0, Shape::Tower);
+        assert!((h - want).abs() < 1e-3);
+    }
+    let l = legend(LensId::Dependencies, &input, &lens, ramps).unwrap();
+    match l.colour {
+        LegendScale::TwoHue {
+            unit,
+            min,
+            max,
+            low,
+            high,
+            ..
+        } => {
+            assert_eq!(unit, "files it needs");
+            assert_eq!((min, max), (0.0, 49.0));
+            assert_eq!((low, high), (ramps.two_low, ramps.two_high));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(l.height_unit, "files that need it");
+}
+
+/// A highlight set dims the files outside it to their class colour's dimmed
+/// form, keeps the lit ones, and a set of one class scale is never reused
+/// for another scale with the same values (#348 through the table, #444).
+#[test]
+fn classes_dim_outside_a_highlight_and_are_not_reused_across_scales() {
+    let (city, files) = setup(4000, 23);
+    let input = SceneInput::new(&city, &files, synthetic_unit_count(&city));
+    let data = SceneData::build(&input, 64);
+    let plan = LensPlan::new(&input, &data);
+    let class: Vec<u8> = (0..files.len()).map(|i| u8::from(i % 3 == 0)).collect();
+    let height = vec![3.0f32; files.len()];
+    let lit: Vec<bool> = (0..files.len()).map(|i| i % 2 == 0).collect();
+    let ramps = ThemeRamps::NIGHT;
+    let cycles = LensValues {
+        height: &height,
+        colour: ColourSource::Classes(&class, &CYCLE_CLASSES),
+    };
+    let set = rebuild_lens_set_lit(
+        Reuse::default(),
+        &input,
+        &plan,
+        &data,
+        &cycles,
+        Some(&lit),
+        ramps,
+    )
+    .unwrap();
+    for (r, (_, c)) in pairs(&data, &set, Shape::Tower) {
+        let i = r.id as usize;
+        let rgb = CYCLE_CLASSES[usize::from(class[i])].colour.rgb(ramps);
+        let want = if lit[i] {
+            rgb
+        } else {
+            dim_colour(rgb, ramps.ground)
+        };
+        assert_eq!(c, pack(want), "file {i}");
+    }
+    // Same values and percentiles, other classes: built afresh.
+    let plain = build_lens_set(&input, &plan, &data, &cycles, ramps).unwrap();
+    let unused = LensValues {
+        height: &height,
+        colour: ColourSource::Classes(&class, &UNUSED_CLASSES),
+    };
+    let reused = rebuild_lens_set(
+        Reuse {
+            prev: Some(&plain),
+            dirty: &[],
+            percentiles: Some(plain.percentiles()),
+        },
+        &input,
+        &plan,
+        &data,
+        &unused,
+        ramps,
+    )
+    .unwrap();
+    let fresh = build_lens_set(&input, &plan, &data, &unused, ramps).unwrap();
+    assert!(reused == fresh);
+    assert!(reused != plain);
 }
 
 #[test]

@@ -326,6 +326,10 @@ impl LangState for RustState {
         RustPrepared { repo, st: self }.value_receiver(file, r)
     }
 
+    fn sees(&self, _repo: &Repo, file: FileIdx, def: FileIdx) -> bool {
+        self.tree.sees(file, def)
+    }
+
     /// Only Rust files: the crates come from manifests and paths, the
     /// trees, impls, type graph and returns from Rust files.
     fn reads(&self, lang: Lang) -> bool {
@@ -638,6 +642,10 @@ impl Prepared for RustPrepared<'_> {
 
     fn value_receiver(&self, file: &FileInput, r: &Reference) -> bool {
         Self::on_value(file, r)
+    }
+
+    fn sees(&self, file: FileIdx, def: FileIdx) -> bool {
+        self.tree.sees(file, def)
     }
 
     fn resolve_ref(&self, file: &FileInput, r: &Reference, _bindings: &Bindings) -> Resolution {

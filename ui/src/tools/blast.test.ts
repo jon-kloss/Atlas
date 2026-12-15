@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { NodeRef } from "../api/bindings.ts";
 import type { LinkRow } from "../api/frame.ts";
-import { blastLight, rowsByDepth } from "./blast.ts";
+import { blastLight, blastTable, rowsByDepth } from "./blast.ts";
 
 const row = (id: string, depth: number): LinkRow => ({
   id,
@@ -57,4 +57,16 @@ test("rows group by layer in answer order and are cut at the limit", () => {
     ],
   );
   assert.deepEqual(rowsByDepth([]), []);
+});
+
+test("blastTable lists files nearest layer first, then by path", () => {
+  const rows = [row("c", 2), row("b", 1), row("a", 2)].map((r) => ({ ...r, path: `src/${r.id}.rs` }));
+  const t = blastTable(rows);
+  assert.equal(t.name, "blast-radius");
+  assert.deepEqual(t.columns, ["depth", "name", "path"]);
+  assert.deepEqual(t.rows, [
+    [1, "b.rs", "src/b.rs"],
+    [2, "a.rs", "src/a.rs"],
+    [2, "c.rs", "src/c.rs"],
+  ]);
 });

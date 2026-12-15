@@ -357,10 +357,24 @@
 .connections-path {
   flex: 1;
   min-width: 0;
+  display: flex;
   font-family: var(--font-mono);
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The directory gives way first; the file name always stays whole (#506). */
+.connections-dir {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-quiet, var(--text));
+  opacity: 0.8;
+}
+
+.connections-base {
+  flex: 0 0 auto;
 }
 
 .connections-confidence {
