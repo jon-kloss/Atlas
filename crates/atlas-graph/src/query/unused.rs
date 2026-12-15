@@ -26,9 +26,10 @@
 //! implementation members (named `<T as Trait>::m`, also under a module
 //! prefix, `sinks::<T as Trait>::Error`; called through the trait), methods whose enclosing symbol is on either end of an `Inherits` edge
 //! (overrides and implementations are called through the base), and
-//! Rust constants and statics (a stand-in: Atlas extracts no value reads,
-//! and SDD 6.1 has no edge kind for one, so a `const` or `static` read as a
-//! value never gets an inbound edge; a function passed as a value, such as
+//! constants and statics of every language (a stand-in: Atlas extracts no
+//! value reads, and SDD 6.1 has no edge kind for one, so a `const` or
+//! `static` read as a value never gets an inbound edge; Rust first, other
+//! languages by #548, held for Jon in open question 45; a function passed as a value, such as
 //! `.map(f)`, has the same gap and stays a candidate), and
 //! Rust symbols in files under a `benches/` folder (Cargo's benchmark targets:
 //! the runner calls them, registered by `#[bench]` or by name in a macro
@@ -36,6 +37,25 @@
 //! rule). Same-name Rust symbols with one parent in one file (the `cfg`
 //! variants of one item, which the Rust resolver treats as one definition,
 //! the first) count as one: each is as used as the most used of them.
+//!
+//! **Framework methods** (#548 rule D, held for Jon in open question 45).
+//! TypeScript and JavaScript methods named `constructor` or after a React
+//! class component lifecycle method (`render`, `componentDidMount`, ...)
+//! are left out: `new` and React call them by name.
+//!
+//! **Declaration files** (#548 rule E, held for Jon in open question 45).
+//! Symbols of TypeScript declaration files (`*.d.ts`, `*.d.mts`,
+//! `*.d.cts`) are left out: they
+//! describe ambient globals and module shapes that type checking reads,
+//! which gives no edge.
+//!
+//! **Nested symbols** (#548 rule B, held for Jon in open question 45). In
+//! Python, TypeScript and JavaScript, a symbol inside a function or method
+//! (directly or through classes) is listed only when its nearest enclosing
+//! function is, at the lower of the two levels: closures a decorator
+//! returns and classes a factory makes are used by the body that returns or
+//! passes them, which gives no edge. Not Rust, whose resolver links uses of
+//! body-local items.
 //!
 //! **Mentions** (bug #395). A function or method that would be unused is
 //! possibly unused instead when its short name is a mention of any file
@@ -85,6 +105,35 @@ const EXEMPT: NodeFlags = NodeFlags(
         | NodeFlags::NOT_PARSED.0
         | NodeFlags::ENTRY_POINT.0,
 );
+
+/// A TypeScript or JavaScript method the runtime or a framework calls by
+/// its name: `constructor` (run by `new`) and the React class component
+/// lifecycle (#548 rule D, held for Jon in open question 45).
+fn framework_method(lang: i64, subkind: i64, short: &str) -> bool {
+    const NAMES: [&str; 16] = [
+        "constructor",
+        "componentWillMount",
+        "componentWillReceiveProps",
+        "componentWillUpdate",
+        "UNSAFE_componentWillReceiveProps",
+        "UNSAFE_componentWillUpdate",
+        "render",
+        "componentDidMount",
+        "componentDidUpdate",
+        "componentWillUnmount",
+        "shouldComponentUpdate",
+        "getSnapshotBeforeUpdate",
+        "componentDidCatch",
+        "getDerivedStateFromProps",
+        "getDerivedStateFromError",
+        "UNSAFE_componentWillMount",
+    ];
+    subkind == i64::from(SymbolKind::Method.value())
+        && [Lang::TypeScript, Lang::Tsx, Lang::JavaScript]
+            .iter()
+            .any(|l| i64::from(l.value()) == lang)
+        && NAMES.contains(&short)
+}
 
 /// Exempt by its name, in every language: a dunder (`__init__`, also as
 /// the last part of a qualified name, `Cls.__reduce__`), and a Rust trait
@@ -246,7 +295,8 @@ impl Store {
              WHERE n.kind = {symbol} AND n.flags & {exempt} = 0 AND f.flags & {exempt_file} = 0 \
                AND NOT (n.lang = {rust} AND (f.path GLOB 'benches/*' OR f.path GLOB '*/benches/*')) \
                AND n.name NOT IN ('main') \
-               AND NOT (n.lang = {rust} AND n.subkind = {constant})",
+               AND n.subkind != {constant} AND f.path NOT GLOB '*.d.ts' \
+               AND f.path NOT GLOB '*.d.mts' AND f.path NOT GLOB '*.d.cts'",
             symbol = NodeKind::Symbol.value(),
             exempt = (NodeFlags::EXPORTED.bits()
                 | NodeFlags::TEST.bits()
@@ -281,7 +331,8 @@ impl Store {
         let mut out = Vec::new();
         for r in rows {
             let (nid, id, subkind, name, lang, parent) = r.map_err(db_err)?;
-            if exempt_by_name(&name) {
+            let short = name.rsplit(['.', ':']).next().unwrap_or(&name);
+            if exempt_by_name(&name) || framework_method(lang, subkind, short) {
                 continue;
             }
             let at = |v: i64| usize::try_from(v).ok().and_then(|v| mark.get(v).copied());
@@ -306,7 +357,96 @@ impl Store {
             out.push((id, level));
         }
         out.sort_unstable_by_key(|(id, _)| id.as_i64());
-        self.merge_variants(out)
+        let out = self.merge_variants(out)?;
+        self.follow_enclosing(out)
+    }
+
+    /// A Python, TypeScript or JavaScript symbol nested in a function or
+    /// method (a closure returned by a decorator, a class made by a factory,
+    /// a method of that class) follows its nearest enclosing function
+    /// (#548 rule B, held for Jon in open question 45): it stays in
+    /// `unused` only when the enclosing function does, at the lower of the
+    /// two levels. Its use by the enclosing body (returned, passed, called)
+    /// gives no edge.
+    fn follow_enclosing(
+        &self,
+        unused: Vec<(NodeId, UnusedLevel)>,
+    ) -> Result<Vec<(NodeId, UnusedLevel)>> {
+        let sql = format!(
+            "SELECT n.hash, n.lang, p.hash, p.subkind FROM node n JOIN node p ON p.id = n.parent \
+             WHERE n.kind = {symbol} AND p.kind = {symbol}",
+            symbol = NodeKind::Symbol.value(),
+        );
+        let callable = [SymbolKind::Function, SymbolKind::Method].map(|k| i64::from(k.value()));
+        let langs = [Lang::Python, Lang::TypeScript, Lang::Tsx, Lang::JavaScript]
+            .map(|l| i64::from(l.value()));
+        let mut st = self.conn.prepare(&sql).map_err(db_err)?;
+        // Per symbol: its language, its parent symbol and whether that parent
+        // is a function or method.
+        let parent: HashMap<NodeId, (i64, NodeId, bool)> = st
+            .query_map([], |r| {
+                Ok((
+                    NodeId::from_i64(r.get(0)?),
+                    (
+                        r.get::<_, i64>(1)?,
+                        NodeId::from_i64(r.get(2)?),
+                        callable.contains(&r.get::<_, i64>(3)?),
+                    ),
+                ))
+            })
+            .map_err(db_err)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(db_err)?;
+        // The nearest enclosing function or method, through classes too
+        // (`make.K.run` follows `make`). Python, TypeScript and JavaScript
+        // only: Rust resolves uses of items local to a body (#390), so there
+        // the rule would hide only dead code.
+        let mut enclosing: HashMap<NodeId, NodeId> = HashMap::new();
+        for (&id, &(lang, _, _)) in &parent {
+            if !langs.contains(&lang) {
+                continue;
+            }
+            let mut at = id;
+            for _ in 0..64 {
+                let Some(&(_, p, is_callable)) = parent.get(&at) else {
+                    break;
+                };
+                if is_callable {
+                    enclosing.insert(id, p);
+                    break;
+                }
+                at = p;
+            }
+        }
+        let own: HashMap<NodeId, UnusedLevel> = unused.iter().copied().collect();
+        // The level after the rule, outermost enclosing function first.
+        fn settle(
+            id: NodeId,
+            own: &HashMap<NodeId, UnusedLevel>,
+            enclosing: &HashMap<NodeId, NodeId>,
+            memo: &mut HashMap<NodeId, Option<UnusedLevel>>,
+            depth: u32,
+        ) -> Option<UnusedLevel> {
+            if let Some(&l) = memo.get(&id) {
+                return l;
+            }
+            let mine = own.get(&id).copied();
+            let l = match (mine, enclosing.get(&id)) {
+                (None, _) => None,
+                (Some(l), None) => Some(l),
+                (Some(_), Some(_)) if depth > 64 => None,
+                (Some(l), Some(&p)) => {
+                    settle(p, own, enclosing, memo, depth + 1).map(|pl| pl.min(l))
+                }
+            };
+            memo.insert(id, l);
+            l
+        }
+        let mut memo = HashMap::new();
+        Ok(unused
+            .iter()
+            .filter_map(|&(id, _)| settle(id, &own, &enclosing, &mut memo, 0).map(|l| (id, l)))
+            .collect())
     }
 
     /// Same-name Rust symbols with one parent in one file are one item (its
@@ -511,7 +651,8 @@ mod tests {
              WHERE n.kind = {symbol} AND n.flags & {exempt} = 0 AND f.flags & {exempt_file} = 0 \
                AND NOT (n.lang = {rust} AND (f.path GLOB 'benches/*' OR f.path GLOB '*/benches/*')) \
                AND n.name NOT IN ('main') \
-               AND NOT (n.lang = {rust} AND n.subkind = {constant}) \
+               AND n.subkind != {constant} AND f.path NOT GLOB '*.d.ts' \
+               AND f.path NOT GLOB '*.d.mts' AND f.path NOT GLOB '*.d.cts' \
                AND NOT (n.subkind = {method} AND EXISTS ( \
                     SELECT 1 FROM edge i WHERE i.kind = {inherits} \
                       AND (i.src = n.parent OR i.dst = n.parent))) \
@@ -552,7 +693,8 @@ mod tests {
             let mut out = Vec::new();
             for r in rows {
                 let (id, subkind, name, lang, best) = r.map_err(db_err)?;
-                if exempt_by_name(&name) {
+                let short = name.rsplit(['.', ':']).next().unwrap_or(&name);
+                if exempt_by_name(&name) || framework_method(lang, subkind, short) {
                     continue;
                 }
                 let mut level = if best == 0 {
@@ -570,7 +712,8 @@ mod tests {
                 out.push((id, level));
             }
             out.sort_unstable_by_key(|(id, _)| id.as_i64());
-            self.merge_variants(out)
+            let out = self.merge_variants(out)?;
+            self.follow_enclosing(out)
         }
     }
 
@@ -661,8 +804,8 @@ mod tests {
         s52.file = Some(NodeId(4));
         s52.lang = Lang::Rust;
         nodes.push(s52);
-        // A Rust constant or static is left out (no value reads are
-        // extracted); a constant of another language is not.
+        // A constant or static is left out (no value reads are extracted),
+        // in Rust and, since #548, in every language.
         let k = SymbolKind::Constant.value() as u16;
         let mut s60 = row(60, Symbol, k, "LIMIT", none);
         s60.lang = Lang::Rust;
@@ -704,7 +847,7 @@ mod tests {
         );
         s81.lang = Lang::Rust;
         nodes.push(s81);
-        let mut s82 = row(82, Symbol, k, "__D", none);
+        let mut s82 = row(82, Symbol, f, "__D", none);
         s82.lang = Lang::Python;
         nodes.push(s82);
         // An item local to a trait implementation method is exempt with it
@@ -758,7 +901,6 @@ mod tests {
             (48, UnusedLevel::Unused),
             (51, UnusedLevel::Unused),
             (52, UnusedLevel::Unused),
-            (61, UnusedLevel::Unused),
             (70, UnusedLevel::PossiblyUnused),
             (71, UnusedLevel::PossiblyUnused),
             (72, UnusedLevel::PossiblyUnused),
@@ -767,6 +909,153 @@ mod tests {
             (75, UnusedLevel::Unused),
             (76, UnusedLevel::Unused),
             (82, UnusedLevel::Unused),
+        ];
+        want.sort_by_key(|(i, _)| NodeId(*i).as_i64());
+        assert_eq!(got, want);
+        assert_eq!(
+            store.unused_symbols_reference().unwrap(),
+            store.unused_symbols().unwrap()
+        );
+    }
+
+    /// #548 rule D: `constructor` and React lifecycle methods in TypeScript
+    /// and JavaScript are left out; other methods, a function with such a
+    /// name and a Python method with such a name are not.
+    #[test]
+    fn framework_methods_are_left_out() {
+        let f = SymbolKind::Function.value() as u16;
+        let m = SymbolKind::Method.value() as u16;
+        let none = NodeFlags::EMPTY;
+        let mut store = Store::in_memory().unwrap();
+        let mut nodes = vec![row(1, File, 0, "a.tsx", none)];
+        for (id, sub, name, lang) in [
+            (10, m, "App.componentDidUpdate", Lang::Tsx),
+            (11, m, "Err.constructor", Lang::TypeScript),
+            (12, m, "View.render", Lang::JavaScript),
+            (13, m, "App.onClick", Lang::Tsx),
+            (16, m, "Old.componentWillReceiveProps", Lang::JavaScript),
+            (14, f, "render", Lang::TypeScript),
+            (15, m, "Node.render", Lang::Python),
+        ] {
+            let mut r = row(id, Symbol, sub, name, none);
+            r.lang = lang;
+            nodes.push(r);
+        }
+        store.write(|w| w.upsert_nodes(&nodes)).unwrap();
+        let got: Vec<u64> = store
+            .unused_symbols()
+            .unwrap()
+            .into_iter()
+            .map(|(i, _)| i.0)
+            .collect();
+        assert_eq!(got, [13, 14, 15]);
+        assert_eq!(
+            store.unused_symbols_reference().unwrap(),
+            store.unused_symbols().unwrap()
+        );
+    }
+
+    /// #548 rule E: symbols of a `.d.ts` file are left out.
+    #[test]
+    fn declaration_files_are_left_out() {
+        let none = NodeFlags::EMPTY;
+        let i = SymbolKind::Interface.value() as u16;
+        let mut store = Store::in_memory().unwrap();
+        let mut d = row(1, File, 0, "g.d.ts", none);
+        d.path = RepoPath::try_from("src/global.d.ts").unwrap();
+        let mut dm = row(3, File, 0, "m.d.mts", none);
+        dm.path = RepoPath::try_from("src/m.d.mts").unwrap();
+        let mut s12 = row(12, Symbol, i, "Mod", none);
+        s12.lang = Lang::TypeScript;
+        s12.file = Some(NodeId(3));
+        let mut t = row(2, File, 0, "a.ts", none);
+        t.path = RepoPath::try_from("src/a.ts").unwrap();
+        let mut s10 = row(10, Symbol, i, "Window", none);
+        s10.lang = Lang::TypeScript;
+        let mut s11 = row(11, Symbol, i, "Props", none);
+        s11.lang = Lang::TypeScript;
+        s11.file = Some(NodeId(2));
+        store
+            .write(|w| w.upsert_nodes(&[d, t, dm, s10, s11, s12]))
+            .unwrap();
+        let got: Vec<u64> = store
+            .unused_symbols()
+            .unwrap()
+            .into_iter()
+            .map(|(i, _)| i.0)
+            .collect();
+        assert_eq!(got, [11]);
+        assert_eq!(
+            store.unused_symbols_reference().unwrap(),
+            store.unused_symbols().unwrap()
+        );
+    }
+
+    /// #548 rule B: a symbol nested in a function follows it.
+    #[test]
+    fn nested_symbols_follow_their_enclosing_function() {
+        let f = SymbolKind::Function.value() as u16;
+        let m = SymbolKind::Method.value() as u16;
+        let c = SymbolKind::Class.value() as u16;
+        let none = NodeFlags::EMPTY;
+        let mut store = Store::in_memory().unwrap();
+        let mut nodes = vec![row(1, File, 0, "f.py", none)];
+        // (id, parent, kind, name, flags): 10 called, its inner 11 is not
+        // listed; 12 unused, 13 in it and 14 in 13 are; 15 only Possible
+        // callers, its inner 16 becomes possibly unused; 17 exported, its
+        // inner 18 is not listed; 19 a class, its uncalled method 20 is.
+        for (id, parent, sub, name, fl) in [
+            (10, None, f, "used", none),
+            (11, Some(10), f, "used.inner", none),
+            (12, None, f, "dead", none),
+            (13, Some(12), f, "dead.inner", none),
+            (14, Some(13), c, "dead.inner.K", none),
+            (15, None, f, "maybe", none),
+            (16, Some(15), f, "maybe.inner", none),
+            (17, None, f, "public", NodeFlags::EXPORTED),
+            (18, Some(17), f, "public.inner", none),
+            (19, None, c, "C", NodeFlags::EXPORTED),
+            (20, Some(19), m, "C.run", none),
+            (21, Some(10), c, "used.K", none),
+            (22, Some(21), m, "used.K.run", none),
+        ] {
+            let mut r = row(id, Symbol, sub, name, fl);
+            r.parent = parent.map(NodeId);
+            r.lang = Lang::Python;
+            nodes.push(r);
+        }
+        // Rust: a dead item local to a used function stays listed (23 in
+        // 24); its uses in the body get edges (#390).
+        let mut s24 = row(24, Symbol, f, "rs_used", none);
+        s24.lang = Lang::Rust;
+        let mut s23 = row(23, Symbol, f, "rs_used::dead", none);
+        s23.lang = Lang::Rust;
+        s23.parent = Some(NodeId(24));
+        nodes.extend([s24, s23]);
+        store.write(|w| w.upsert_nodes(&nodes)).unwrap();
+        store
+            .write(|w| {
+                w.upsert_edges(&[
+                    edge(1, 10, Calls, Likely),
+                    edge(1, 15, Calls, Possible),
+                    edge(1, 24, Calls, Likely),
+                ])
+            })
+            .unwrap();
+        let got: Vec<(u64, UnusedLevel)> = store
+            .unused_symbols()
+            .unwrap()
+            .into_iter()
+            .map(|(i, l)| (i.0, l))
+            .collect();
+        let mut want = vec![
+            (12, UnusedLevel::Unused),
+            (13, UnusedLevel::Unused),
+            (14, UnusedLevel::Unused),
+            (15, UnusedLevel::PossiblyUnused),
+            (16, UnusedLevel::PossiblyUnused),
+            (20, UnusedLevel::Unused),
+            (23, UnusedLevel::Unused),
         ];
         want.sort_by_key(|(i, _)| NodeId(*i).as_i64());
         assert_eq!(got, want);
