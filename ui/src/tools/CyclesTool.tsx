@@ -8,7 +8,7 @@
 // Possible toggle changes, and when the chosen ring is gone after the
 // connections change.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { LinksFrame } from "../api/frame";
 import { useLinks } from "../state/selectors";
@@ -63,7 +63,7 @@ export function CyclesTool() {
   }, [modules, possible, links.generation]);
 
   const frame = answer.status === "error" ? null : answer.frame;
-  const cycles = frame ? cyclesOf(frame) : [];
+  const cycles = useMemo(() => (frame ? cyclesOf(frame) : []), [frame]);
   const current = cycles.find((c) => c.key === chosen) ?? null;
 
   // A chosen ring that is gone (the connections changed) puts the map back.
@@ -85,6 +85,7 @@ export function CyclesTool() {
     setChosen(c.key);
     setAllMembers(false);
     const light = cycleLight(c);
+    // Set before the call resolves, so a release in between still clears it.
     lit.current = true;
     void api
       .setHighlight(text.label(c.size, modules), light.nodes, light.tiers)
@@ -121,7 +122,12 @@ export function CyclesTool() {
           ))}
         </div>
         <label className="possible-toggle">
-          <input type="checkbox" checked={possible} onChange={(e) => setPossible(e.currentTarget.checked)} />
+          <input type="checkbox" checked={possible} onChange={(e) => {
+              setPossible(e.currentTarget.checked);
+              setChosen(null);
+              setAllMembers(false);
+              release();
+            }} />
           <span>{text.possible}</span>
         </label>
         <p className="quiet tool-note">{text.possibleHint}</p>
@@ -174,7 +180,7 @@ export function CyclesTool() {
 
 function CycleSummary({ cycles, modules }: { cycles: Cycle[]; modules: boolean }) {
   if (cycles.length === 0) return <p className="tool-empty" data-testid="cycles-summary">{text.none(modules)}</p>;
-  const largest = Math.max(...cycles.map((c) => c.size));
+  const largest = cycles.reduce((m, c) => Math.max(m, c.size), 0);
   return (
     <p className="blast-summary" aria-live="polite" aria-atomic="true" data-testid="cycles-summary">
       {text.summary(number.format(cycles.length), cycles.length, number.format(largest), modules)}.

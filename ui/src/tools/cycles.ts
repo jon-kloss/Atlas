@@ -53,7 +53,8 @@ export function cycleLight(cycle: Cycle): { nodes: NodeId[]; tiers: number[] } {
 
 /** The member to fly to: the first on the loop. */
 export function cycleStart(cycle: Cycle): NodeId | null {
-  return cycle.members[0]?.id ?? null;
+  const first = cycle.members[0];
+  return first && first.count > 0 ? first.id : null;
 }
 
 export interface UnusedLists {

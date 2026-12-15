@@ -61,6 +61,7 @@ export const unusedTool = {
   summary: (files: string, filesCount: number, symbols: string, symbolsCount: number): string =>
     `${files} unused ${filesCount === 1 ? "file" : "files"} and ${symbols} unused ${symbolsCount === 1 ? "symbol" : "symbols"}`,
   none: "Nothing is listed as unused. That does not prove every file is used: see what is left out.",
+  onlyPossibly: "Nothing is sure to be unused. Some things are possibly unused, below.",
   filesTitle: (n: string): string => `Unused files (${n})`,
   symbolsTitle: (n: string): string => `Unused symbols (${n})`,
   possiblyTitle: (n: string): string => `Possibly unused (${n})`,

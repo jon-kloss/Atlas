@@ -71,7 +71,9 @@ export function UnusedTool() {
         <div aria-busy={answer.status === "loading"} data-testid="unused-answer">
           <p className="blast-summary" aria-live="polite" aria-atomic="true" data-testid="unused-summary">
             {lists.counts.files + lists.counts.symbols === 0
-              ? text.none
+              ? lists.counts.possibly > 0
+                ? text.onlyPossibly
+                : text.none
               : `${text.summary(number.format(lists.counts.files), lists.counts.files, number.format(lists.counts.symbols), lists.counts.symbols)}.`}
           </p>
           <UnusedGroup title={text.filesTitle(number.format(lists.counts.files))} rows={lists.files} id="unused-files" />

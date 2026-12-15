@@ -145,7 +145,7 @@ test("unused: the possibly unused group apart, the note, what is left out; a row
   await waitFor(() => expect(within(panel).getByTestId("unused-possibly")).toBeTruthy());
   expect(within(panel).getByTestId("unused-provisional").textContent).toMatch(/^Provisional\. Found by static analysis/);
   expect(within(panel).getByTestId("unused-left-out").textContent).toMatch(/constants and statics/);
-  expect(within(panel).getByTestId("unused-summary").textContent).toBe("Nothing is listed as unused. That does not prove every file is used: see what is left out.");
+  expect(within(panel).getByTestId("unused-summary").textContent).toBe("Nothing is sure to be unused. Some things are possibly unused, below.");
   const group = within(panel).getByRole("list", { name: "Possibly unused (1)" });
   fireEvent.click(within(group).getByRole("button", { name: `Select ${bold.path}` }));
   expect(select).toHaveBeenCalledWith(bold.id);
