@@ -1273,6 +1273,11 @@ export type RepoInfo = {
 	/**  The checked-out branch; `None` for a detached head or no Git. */
 	branch?: string | null,
 	/**
+	 *  The short commit id (seven hex digits) when `HEAD` is detached, where
+	 *  the branch would go; `None` on a branch or with no Git (#587).
+	 */
+	detachedAt?: string | null,
+	/**
 	 *  How the page names where the repository is, as the user opened it.
 	 *  Never written to logs or reports (it can hold the user's home).
 	 */
