@@ -2,11 +2,14 @@
 //! the rows and bytes per table, and the cost of a windowed read.
 //!
 //! cargo run --release -p atlas-index --example history -- <folder>
-//!     [--threads N] [--blame] [--again]
+//!     [--threads N] [--blame] [--again] [--resume N]
 //!
 //! The index goes to a temporary folder that is removed afterwards.
 //! `--again` runs the history a second time on the same store (the
-//! up-to-date path). Prints counts and sizes only, never author data.
+//! up-to-date path). `--resume N` then moves the stored head back N
+//! first-parent commits, drops their stored diffs and runs once more: the
+//! work of N new commits arriving, without touching the folder (story
+//! #613). Prints counts and sizes only, never author data.
 //! Measurements are for reports only, never a gate number.
 
 use std::path::Path;
@@ -23,6 +26,7 @@ fn main() -> ExitCode {
     let mut threads = 0usize;
     let mut blame = false;
     let mut again = false;
+    let mut resume: Option<usize> = None;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--threads" => match args.next().and_then(|v| v.parse().ok()) {
@@ -31,6 +35,10 @@ fn main() -> ExitCode {
             },
             "--blame" => blame = true,
             "--again" => again = true,
+            "--resume" => match args.next().and_then(|v| v.parse().ok()) {
+                Some(n) if n > 0 => resume = Some(n),
+                _ => return usage(),
+            },
             s if !s.starts_with("--") && folder.is_none() => folder = Some(s.to_string()),
             _ => return usage(),
         }
@@ -71,7 +79,15 @@ fn main() -> ExitCode {
     );
     let base_bytes: u64 = table_total(&store);
 
-    for round in 0..(1 + u32::from(again)) {
+    let rounds = 1 + u32::from(again) + u32::from(resume.is_some());
+    for round in 0..rounds {
+        if round == rounds - 1
+            && let Some(n) = resume
+            && !rewind(root, &mut store, n)
+        {
+            println!("resume: fewer than {} first-parent commits", n + 1);
+            break;
+        }
         let t = Instant::now();
         let h = index_history(
             root,
@@ -97,8 +113,15 @@ fn main() -> ExitCode {
             h.blame_ms / 1e3
         );
         println!(
-            "  commits {}, rows {}, authors {}, pairs {}, blamed files {}, complete {}",
-            h.commits, h.rows, h.authors, h.pairs, h.blamed_files, h.complete
+            "  commits {} (diffed {}, reused {}), rows {}, authors {}, pairs {}, blamed files {}, complete {}",
+            h.commits,
+            h.commits - h.reused,
+            h.reused,
+            h.rows,
+            h.authors,
+            h.pairs,
+            h.blamed_files,
+            h.complete
         );
     }
     let conn = store.raw_connection();
@@ -119,6 +142,7 @@ fn main() -> ExitCode {
         ("history", &["history", "history_file"][..]),
         ("author", &["author"]),
         ("blame", &["blame", "sqlite_autoindex_blame_1"]),
+        ("history_diff", &["history_diff"]),
     ] {
         let b = of(names);
         let rows = count(table);
@@ -153,6 +177,27 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Set the stored head back `n` first-parent commits and drop the stored
+/// diffs of the `n` commits after it. False when the chain is too short.
+fn rewind(root: &Path, store: &mut Store, n: usize) -> bool {
+    let repo = atlas_git::open(root).unwrap().unwrap();
+    let head = repo.info().unwrap().head.unwrap();
+    let chain = atlas_git::first_parent_chain(&repo, head, n + 1).unwrap();
+    if chain.len() < n + 1 {
+        return false;
+    }
+    let old: String = chain[n].iter().map(|b| format!("{b:02x}")).collect();
+    store
+        .write(|w| w.set_meta(atlas_graph::schema::meta_key::HISTORY_HEAD, &old))
+        .unwrap();
+    let conn = store.raw_connection();
+    for id in &chain[..n] {
+        conn.execute("DELETE FROM history_diff WHERE id = ?1", [&id[..]])
+            .unwrap();
+    }
+    true
+}
+
 fn table_total(store: &Store) -> u64 {
     store.table_bytes().unwrap().iter().map(|(_, b)| b).sum()
 }
@@ -169,7 +214,7 @@ fn newest(store: &Store) -> i64 {
 }
 
 fn usage() -> ExitCode {
-    eprintln!("usage: history <folder> [--threads N] [--blame] [--again]");
+    eprintln!("usage: history <folder> [--threads N] [--blame] [--again] [--resume N]");
     ExitCode::from(2)
 }
 

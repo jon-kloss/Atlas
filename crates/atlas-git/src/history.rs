@@ -21,6 +21,11 @@
 //!
 //! Submodules are walked from the commit `HEAD` records, as the first-commit
 //! walk does, with the submodule's path in front of their files.
+//!
+//! [`walk_history_cached`] takes the diffs of earlier walks by commit id
+//! (story #613): a commit found there is not diffed again. Everything else
+//! (times, authors after the current `.mailmap`, renames followed from the
+//! current `HEAD`) is done as in a full walk, so the result is the same.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -151,6 +156,35 @@ pub fn walk_history(
     progress: &dyn Fn(u64),
     cancel: &AtomicBool,
 ) -> Result<History> {
+    walk_history_cached(repo, opts, &DiffCache::new(), progress, cancel).map(|w| w.history)
+}
+
+/// Diffs of earlier walks: commit id to an encoded diff, as
+/// [`CachedWalk::new_diffs`] gives them. The encoding is private to this
+/// crate and carries the walk limits and the opened folder, so an entry made
+/// under other settings is not used.
+pub type DiffCache = HashMap<[u8; 20], Vec<u8>>;
+
+/// What [`walk_history_cached`] returns.
+#[derive(Clone, Debug)]
+pub struct CachedWalk {
+    /// The same as [`walk_history`] gives.
+    pub history: History,
+    /// Diffs of the commits this walk computed, to keep for the next one.
+    /// Commits whose renames or blobs could not all be read are left out.
+    pub new_diffs: Vec<([u8; 20], Vec<u8>)>,
+    /// Non-merge commits whose diff came from the cache.
+    pub reused: u64,
+}
+
+/// [`walk_history`], reusing the diffs in `cache` (story #613).
+pub fn walk_history_cached(
+    repo: &GitRepo,
+    opts: &HistoryOptions,
+    cache: &DiffCache,
+    progress: &dyn Fn(u64),
+    cancel: &AtomicBool,
+) -> Result<CachedWalk> {
     let mut ctx = Ctx {
         opts,
         threads: clamp_threads(opts.threads),
@@ -159,6 +193,9 @@ pub fn walk_history(
         walked: 0,
         visited: Vec::new(),
         authors: Authors::default(),
+        cache,
+        new_diffs: Vec::new(),
+        reused: 0,
         out: History {
             commits: Vec::new(),
             authors: Vec::new(),
@@ -172,8 +209,14 @@ pub fn walk_history(
     };
     let head = walk_repo(repo, None, None, &mut ctx, 0)?;
     let Ctx {
-        authors, mut out, ..
+        authors,
+        mut out,
+        mut new_diffs,
+        reused,
+        ..
     } = ctx;
+    new_diffs.sort_unstable_by_key(|a| a.0);
+    new_diffs.dedup_by(|a, b| a.0 == b.0);
     out.head = head;
     // Authors sorted, indices remapped.
     let mut order: Vec<u32> = (0..authors.list.len() as u32).collect();
@@ -192,7 +235,11 @@ pub fn walk_history(
         .collect();
     out.commits
         .sort_by(|a, b| b.time.cmp(&a.time).then_with(|| a.id.cmp(&b.id)));
-    Ok(out)
+    Ok(CachedWalk {
+        history: out,
+        new_diffs,
+        reused,
+    })
 }
 
 #[derive(Default)]
@@ -222,6 +269,9 @@ struct Ctx<'a> {
     visited: Vec<std::path::PathBuf>,
     authors: Authors,
     out: History,
+    cache: &'a DiffCache,
+    new_diffs: Vec<([u8; 20], Vec<u8>)>,
+    reused: u64,
 }
 
 /// The `.mailmap` stored at the top of `tree`, if any.
@@ -283,6 +333,11 @@ struct CommitOut {
     blobs_skipped: u64,
     /// False when renames or blobs could not be read.
     readable: bool,
+    /// True when the changes came from the diff cache.
+    cached: bool,
+    /// The changes encoded for the diff cache, when they were computed here
+    /// and are worth keeping.
+    encoded: Option<Vec<u8>>,
 }
 
 /// Walk `repo` from `start`, or its `HEAD`; `sub` is the submodule path put
@@ -297,6 +352,7 @@ fn walk_repo(
     let threads = ctx.threads;
     let cancel = ctx.cancel;
     let opts = ctx.opts;
+    let cache = ctx.cache;
     let git_dir = repo.inner.git_dir();
     ctx.visited.push(
         git_dir
@@ -389,7 +445,24 @@ fn walk_repo(
                         // A panic in one commit must not leave the walk
                         // waiting for its result.
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            commit_stats(repo, &r, id, parent, merge, mailmap, opts, &mut buffers)
+                            let known = if merge {
+                                None
+                            } else {
+                                cache
+                                    .get(id.as_bytes())
+                                    .and_then(|e| decode_diff(e, repo, opts))
+                            };
+                            commit_stats(
+                                repo,
+                                &r,
+                                id,
+                                parent,
+                                merge,
+                                mailmap,
+                                opts,
+                                known,
+                                &mut buffers,
+                            )
                         }))
                         .unwrap_or_else(|_| {
                             buffers = Buffers::default();
@@ -441,7 +514,15 @@ fn walk_repo(
                     slot.ok_or_else(|| AtlasError::Git("a history result went missing".into()))?;
                 ctx.walked += 1;
                 match result {
-                    Ok(out) => apply(repo, sub, out, &mut map, &head_paths, ctx)?,
+                    Ok(mut out) => {
+                        if out.cached {
+                            ctx.reused += 1;
+                        }
+                        if let Some(e) = out.encoded.take() {
+                            ctx.new_diffs.push((oid_bytes(&out.id)?, e));
+                        }
+                        apply(repo, sub, out, &mut map, &head_paths, ctx)?
+                    }
                     Err(AtlasError::Git(m)) if m == CANCELLED => return Err(cancelled()),
                     // One unreadable commit (a malformed signature, a
                     // missing tree) is left out; the history is then
@@ -694,6 +775,7 @@ fn commit_stats(
     merge: bool,
     mailmap: Option<&gix::mailmap::Snapshot>,
     opts: &HistoryOptions,
+    known: Option<Known>,
     buffers: &mut Buffers,
 ) -> Result<CommitOut> {
     let commit = repo
@@ -713,8 +795,16 @@ fn commit_stats(
         lines_counted: true,
         blobs_skipped: 0,
         readable: true,
+        cached: false,
+        encoded: None,
     };
     if merge {
+        return Ok(out);
+    }
+    if let Some(k) = known {
+        out.changes = k.changes;
+        out.lines_counted = k.lines_counted;
+        out.cached = true;
         return Ok(out);
     }
     let tree = commit
@@ -821,5 +911,153 @@ fn commit_stats(
             removed,
         });
     }
+    // A commit read in part (a partial clone, or a blob over the limit or
+    // unreadable) is diffed again next time rather than kept as it is.
+    if out.readable && out.blobs_skipped == 0 {
+        out.encoded = Some(encode_diff(&out, scope, opts));
+    }
     Ok(out)
+}
+
+/// A commit's changes taken from the diff cache.
+struct Known {
+    changes: Vec<Raw>,
+    lines_counted: bool,
+}
+
+/// Version of the diff cache encoding.
+const DIFF_VERSION: u8 = 1;
+
+fn put_varint(out: &mut Vec<u8>, mut v: u64) {
+    loop {
+        let b = (v & 0x7f) as u8;
+        v >>= 7;
+        if v == 0 {
+            out.push(b);
+            return;
+        }
+        out.push(b | 0x80);
+    }
+}
+
+fn put_bytes(out: &mut Vec<u8>, b: &[u8]) {
+    put_varint(out, b.len() as u64);
+    out.extend_from_slice(b);
+}
+
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn byte(&mut self) -> Option<u8> {
+        let (&b, rest) = self.0.split_first()?;
+        self.0 = rest;
+        Some(b)
+    }
+
+    fn varint(&mut self) -> Option<u64> {
+        let mut v = 0u64;
+        for shift in (0..64).step_by(7) {
+            let b = self.byte()?;
+            v |= u64::from(b & 0x7f) << shift;
+            if b & 0x80 == 0 {
+                return Some(v);
+            }
+        }
+        None
+    }
+
+    fn u32(&mut self) -> Option<u32> {
+        u32::try_from(self.varint()?).ok()
+    }
+
+    fn bytes(&mut self) -> Option<&'a [u8]> {
+        let n = usize::try_from(self.varint()?).ok()?;
+        if n > self.0.len() {
+            return None;
+        }
+        let (b, rest) = self.0.split_at(n);
+        self.0 = rest;
+        Some(b)
+    }
+}
+
+/// The settings a diff depends on: the encoding version, the walk limits
+/// and the opened folder (only changes under it are kept and counted).
+fn diff_header(out: &mut Vec<u8>, scope: &GitRepo, opts: &HistoryOptions) {
+    out.push(DIFF_VERSION);
+    put_varint(out, opts.max_files_per_commit as u64);
+    put_varint(out, opts.max_blob_bytes);
+    put_bytes(out, scope.prefix.as_bytes());
+}
+
+fn encode_diff(c: &CommitOut, scope: &GitRepo, opts: &HistoryOptions) -> Vec<u8> {
+    let mut out = Vec::with_capacity(16 + c.changes.len() * 48);
+    diff_header(&mut out, scope, opts);
+    out.push(u8::from(c.lines_counted));
+    put_varint(&mut out, c.changes.len() as u64);
+    for r in &c.changes {
+        match &r.kind {
+            Kind::Added(p) => {
+                out.push(0);
+                put_bytes(&mut out, p);
+            }
+            Kind::Deleted(p) => {
+                out.push(1);
+                put_bytes(&mut out, p);
+            }
+            Kind::Modified(p) => {
+                out.push(2);
+                put_bytes(&mut out, p);
+            }
+            Kind::Renamed(from, to) => {
+                out.push(3);
+                put_bytes(&mut out, from);
+                put_bytes(&mut out, to);
+            }
+        }
+        put_varint(&mut out, u64::from(r.added));
+        put_varint(&mut out, u64::from(r.removed));
+    }
+    out
+}
+
+/// An entry back to changes; `None` (diff again) for one made under other
+/// settings or that does not decode.
+fn decode_diff(entry: &[u8], scope: &GitRepo, opts: &HistoryOptions) -> Option<Known> {
+    let mut header = Vec::new();
+    diff_header(&mut header, scope, opts);
+    let rest = entry.strip_prefix(header.as_slice())?;
+    let mut r = Reader(rest);
+    let lines_counted = match r.byte()? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let n = usize::try_from(r.varint()?).ok()?;
+    let mut changes = Vec::with_capacity(n.min(4096));
+    for _ in 0..n {
+        let tag = r.byte()?;
+        let path = BString::from(r.bytes()?);
+        let kind = match tag {
+            0 => Kind::Added(path),
+            1 => Kind::Deleted(path),
+            2 => Kind::Modified(path),
+            3 => Kind::Renamed(path, BString::from(r.bytes()?)),
+            _ => return None,
+        };
+        let added = r.u32()?;
+        let removed = r.u32()?;
+        changes.push(Raw {
+            kind,
+            added,
+            removed,
+        });
+    }
+    if !r.0.is_empty() {
+        return None;
+    }
+    Some(Known {
+        changes,
+        lines_counted,
+    })
 }

@@ -248,3 +248,96 @@ fn row_from(r: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryRow> {
         removed: r.get(4)?,
     })
 }
+
+/// The walk's diff cache (story #613): one opaque diff per commit id, kept
+/// so a later history run diffs only commits it has not seen. Created on
+/// first write, so stores made before it need no new schema version; it can
+/// be dropped at any time and is rebuilt by the next full walk.
+const HISTORY_DIFF_DDL: &str = "CREATE TABLE IF NOT EXISTS history_diff \
+     (id BLOB PRIMARY KEY, payload BLOB NOT NULL) WITHOUT ROWID";
+
+impl WriteTx<'_> {
+    /// Keep exactly the diffs of `keep` that are stored, then insert or
+    /// replace `new` (commit id, payload).
+    pub fn update_history_diffs(
+        &mut self,
+        keep: &std::collections::HashSet<[u8; 20]>,
+        new: &[([u8; 20], Vec<u8>)],
+    ) -> Result<()> {
+        self.tx.execute(HISTORY_DIFF_DDL, []).map_err(db_err)?;
+        let stored: Vec<Vec<u8>> = {
+            let mut st = self
+                .tx
+                .prepare("SELECT id FROM history_diff")
+                .map_err(db_err)?;
+            let rows = st.query_map([], |r| r.get(0)).map_err(db_err)?;
+            rows.collect::<std::result::Result<_, _>>()
+                .map_err(db_err)?
+        };
+        {
+            let mut del = self
+                .tx
+                .prepare_cached("DELETE FROM history_diff WHERE id = ?1")
+                .map_err(db_err)?;
+            for id in stored {
+                let live = <[u8; 20]>::try_from(id.as_slice()).is_ok_and(|k| keep.contains(&k));
+                if !live {
+                    del.execute([&id]).map_err(db_err)?;
+                }
+            }
+        }
+        let mut st = self
+            .tx
+            .prepare_cached("INSERT OR REPLACE INTO history_diff (id, payload) VALUES (?1,?2)")
+            .map_err(db_err)?;
+        for (id, payload) in new {
+            st.execute(params![&id[..], payload]).map_err(db_err)?;
+        }
+        Ok(())
+    }
+
+    /// Delete every stored diff.
+    pub fn clear_history_diffs(&mut self) -> Result<()> {
+        self.tx.execute(HISTORY_DIFF_DDL, []).map_err(db_err)?;
+        self.tx
+            .execute("DELETE FROM history_diff", [])
+            .map_err(db_err)?;
+        Ok(())
+    }
+}
+
+impl Store {
+    /// The stored diffs by commit id; empty when there are none (or the
+    /// store predates the table).
+    pub fn history_diffs(&self) -> Result<std::collections::HashMap<[u8; 20], Vec<u8>>> {
+        let mut out = std::collections::HashMap::new();
+        let exists: bool = self
+            .conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM sqlite_master \
+                 WHERE type = 'table' AND name = 'history_diff')",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(db_err)?;
+        if !exists {
+            return Ok(out);
+        }
+        let mut st = self
+            .conn
+            .prepare("SELECT id, payload FROM history_diff")
+            .map_err(db_err)?;
+        let rows = st
+            .query_map([], |r| {
+                Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
+            })
+            .map_err(db_err)?;
+        for row in rows {
+            let (id, payload) = row.map_err(db_err)?;
+            if let Ok(id) = <[u8; 20]>::try_from(id.as_slice()) {
+                out.insert(id, payload);
+            }
+        }
+        Ok(out)
+    }
+}

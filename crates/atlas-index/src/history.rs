@@ -26,13 +26,19 @@
 //! - `meta`: `history_state` (`none` or `walked`), `history_head`,
 //!   `history_complete`, `history_oldest_time`, `blame_complete`.
 //!
-//! A run on a moved `HEAD` walks the whole history again (the walk is the
-//! cost, and the stored pair counts are not kept, so changes-with is
-//! recomputed from the walk anyway); what it saves is blame: when the stored
-//! head is an ancestor of the new one, only files whose commit count or
-//! newest commit changed, or that have no blame yet, are blamed again. Any
-//! other move (a rebase, an unrelated branch) clears authors and blame and
-//! starts over.
+//! - `history_diff`: the walk's diff of each non-merge commit, by commit id
+//!   (story #613), so the next run diffs only commits it has not seen.
+//!
+//! A run on a moved `HEAD` walks the commit graph again but diffs only the
+//! commits missing from `history_diff` (the diffs are the cost); renames,
+//! authors after the current `.mailmap`, rows, metrics and changes-with are
+//! then worked out from every commit as a full walk does, so the stored
+//! result is the same as one full run. Diffs of commits no longer reachable
+//! are dropped. Blame is saved too: when the stored head is an ancestor of
+//! the new one, only files whose commit count or newest commit changed, or
+//! that have no blame yet, are blamed again. Any other move (a rebase, an
+//! unrelated branch) clears authors and blame and starts over; rewritten
+//! commits have new ids, so they are diffed again.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -114,6 +120,9 @@ pub struct HistorySummary {
     pub run: HistoryRun,
     /// Non-merge commits read; 0 when nothing was walked.
     pub commits: u64,
+    /// Of `commits`, those whose diff came from `history_diff` rather than
+    /// being diffed again.
+    pub reused: u64,
     /// `history` rows stored.
     pub rows: u64,
     /// `author` rows stored.
@@ -219,6 +228,7 @@ fn run(
             w.clear_authors()?;
             w.clear_blame()?;
             w.delete_edges_of_kind(EdgeKind::ChangesWith)?;
+            w.clear_history_diffs()?;
             delete_all_history_metrics(w, &stale)?;
             clear_blame_metrics(w, &stale)?;
             w.set_meta(meta_key::HISTORY_STATE, "none")?;
@@ -294,9 +304,15 @@ fn run(
         threads: opts.threads.max(1),
         ..Default::default()
     };
-    let walked = atlas_git::walk_history(
+    let known = store.history_diffs()?;
+    let atlas_git::CachedWalk {
+        history: walked,
+        new_diffs,
+        reused,
+    } = atlas_git::walk_history_cached(
         &repo,
         &walk_opts,
+        &known,
         &|n| events(HistoryEvent::Progress { commits: n }),
         cancel,
     )
@@ -304,8 +320,11 @@ fn run(
         AtlasError::Git(m) if m == atlas_git::CANCELLED => cancelled(),
         e => e,
     })?;
+    let reachable: HashSet<[u8; 20]> = walked.commits.iter().map(|c| c.id).collect();
+    drop(known);
     sum.walk_ms = ms(started);
     sum.commits = walked.commits.len() as u64;
+    sum.reused = reused;
     sum.complete = walked.complete;
     sum.oldest_time = if walked.oldest_time == i64::MAX {
         0
@@ -434,6 +453,7 @@ fn run(
             .collect();
         sum.pairs = edges.len() as u64;
         w.upsert_edges(&edges)?;
+        w.update_history_diffs(&reachable, &new_diffs)?;
 
         if !ancestor || !blame_on {
             // Blame of another history, or of files this run changed with

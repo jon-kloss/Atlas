@@ -26,8 +26,8 @@ pub use first_commit::{
     first_commit_times_threads,
 };
 pub use history::{
-    Author, CommitInfo, DEFAULT_MAX_BLOB_BYTES, DEFAULT_MAX_FILES_PER_COMMIT, FileStat, History,
-    HistoryOptions, walk_history,
+    Author, CachedWalk, CommitInfo, DEFAULT_MAX_BLOB_BYTES, DEFAULT_MAX_FILES_PER_COMMIT,
+    DiffCache, FileStat, History, HistoryOptions, walk_history, walk_history_cached,
 };
 pub use info::RepoInfo;
 pub use open::{GitRepo, Opened, open, open_detailed};
