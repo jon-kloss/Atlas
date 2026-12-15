@@ -67,3 +67,61 @@ test("Escape leaves the tour, and the briefing offers to return to the same stop
   await page.getByRole("button", { name: "Return to the tour (stop 2 of 6)" }).click();
   await expect(card).toContainText("Stop 2 of 6");
 });
+
+// Bug #578: after "What depends on this" the way back stays reachable.
+async function dependsOnThis(page: Page) {
+  await page.getByRole("button", { name: /Show me around/ }).click();
+  const card = page.getByTestId("tour-card");
+  for (let i = 0; i < 3; i++) await card.getByRole("button", { name: "Next" }).click();
+  await expect(card).toContainText("Stop 4 of 6");
+  await card.getByRole("button", { name: "What depends on this" }).click();
+  const back = page.getByRole("button", { name: "Return to the tour (stop 4 of 6)" });
+  await expect(back).toBeVisible();
+  await expect(back).toBeFocused();
+  return { card, back };
+}
+
+test("overlay: Return to the tour stays reachable over the selected file", async ({ page, open }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open("briefing");
+  const { card, back } = await dependsOnThis(page);
+  await back.click();
+  await expect(card).toContainText("Stop 4 of 6");
+  expect(await call(page, "return (await api.getSnapshot()).selection;")).toBeNull();
+});
+
+test("docked: Return to the tour stays reachable over the selected file", async ({ page, open }) => {
+  await page.addInitScript(() => {
+    (window as unknown as { __ATLAS_SHELL__: unknown }).__ATLAS_SHELL__ = {
+      layout: "docked",
+      region: "inspector",
+      reason: "forced",
+      detail: "--layout docked",
+      notice: false,
+    };
+  });
+  await page.setViewportSize({ width: 400, height: 800 });
+  await open("briefing");
+  const { card, back } = await dependsOnThis(page);
+  await back.click();
+  await expect(card).toContainText("Stop 4 of 6");
+});
+
+for (const [w, h] of [[1280, 800], [1024, 700], [1920, 1080]] as const) {
+  test(`the legend keeps its last line in view while a tour stop is lit, ${w}x${h}`, async ({ page, open }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await open("briefing");
+    await page.getByRole("button", { name: /Show me around/ }).click();
+    await page.getByTestId("tour-card").getByRole("button", { name: "Next" }).click();
+    await expect(legend(page).getByTestId("legend-highlight")).toContainText("Tour: The front door.");
+    const shapes = legend(page).locator("details.shape-key > summary");
+    const card = await legend(page).boundingBox();
+    const last = await shapes.boundingBox();
+    expect(card).not.toBeNull();
+    expect(last).not.toBeNull();
+    // The disclosure sits inside the card, whole, with the card inside the window.
+    expect(last!.y + last!.height).toBeLessThanOrEqual(card!.y + card!.height + 0.5);
+    expect(card!.y + card!.height).toBeLessThanOrEqual(h);
+    expect(last!.y + last!.height).toBeLessThanOrEqual(h);
+  });
+}
