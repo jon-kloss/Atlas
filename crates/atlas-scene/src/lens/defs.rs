@@ -399,7 +399,9 @@ pub static DEFS: [LensDef; 8] = [
         },
         height: exported,
         uses_connections: false,
-        note: Some("What counts as exported depends on the language."),
+        note: Some(
+            "Counts exported symbols, members included; what counts as exported depends on the language.",
+        ),
     },
 ];
 

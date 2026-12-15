@@ -403,6 +403,19 @@ pub const SCENES: &[Scene] = &[
         min_cover: 0.3,
     },
     Scene {
+        name: "night-public-api-district",
+        title: "Demo city, district, Night, Public API lens (synthetic exports)",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: Some(LensId::PublicApi),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
         name: "million-whole",
         title: "1,000,000 buildings in regions, whole, Night, labels: region blocks",
         city: City::Million,
@@ -1220,7 +1233,7 @@ mod tests {
 
     #[test]
     fn names_are_unique_and_file_safe() {
-        assert!(!SCENES.is_empty() && SCENES.len() <= 36, "36 at most");
+        assert!(!SCENES.is_empty() && SCENES.len() <= 44, "44 at most");
         for (i, s) in SCENES.iter().enumerate() {
             assert!(
                 s.name
@@ -1254,10 +1267,6 @@ mod tests {
             assert!(SCENES.iter().any(|s| s.view == v), "{v:?}");
         }
         for l in LensId::ALL {
-            // Public API has no image: the scene cap is full (#559).
-            if l == LensId::PublicApi {
-                continue;
-            }
             assert!(SCENES.iter().any(|s| s.lens == Some(l)), "{l:?}");
         }
         for c in [City::Demo, City::Small, City::Million] {

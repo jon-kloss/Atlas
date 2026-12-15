@@ -5,7 +5,7 @@ name = "fixture-repo"
 commit = ""
 atlas_version = "0.0.0"
 dump_format = "atlas-graph-dump 2"
-extract_format = 14
+extract_format = 15
 digest = "blake3:0c1bb87693ac71be5b6ff4f922366c3ac66e84b12cdb8c9efbb5d25558bee8ad"
 dump_lines = 83
 dump_bytes = 10068
@@ -53,9 +53,9 @@ Trait = 1
 SyntaxErrors = 1
 
 [extractor_fingerprints]
-C = "42c64b3933976979"
-Rust = "abcef146c08dddc5"
-Python = "95ff6db7c4bf0cb4"
-TypeScript = "110aba2ce56b3208"
-Tsx = "110aba2ce56b3208"
-JavaScript = "0fe4eeea85478fa4"
+C = "b1207dbcd550eeaf"
+Rust = "4346cfa9de750bde"
+Python = "d4c83d14a652bef5"
+TypeScript = "0fabf503b3a18dd2"
+Tsx = "0fabf503b3a18dd2"
+JavaScript = "25350a48fb85e107"

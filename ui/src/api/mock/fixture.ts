@@ -169,7 +169,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       name: "Public API",
       colourMeans: "Colour shows whether a file exports symbols others can use.",
       heightMeans: "Height shows how many symbols a file exports.",
-      note: "What counts as exported depends on the language.",
+      note: "Counts exported symbols, members included; what counts as exported depends on the language.",
       usesConnections: false,
       scale: units
         ? {
