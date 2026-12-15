@@ -16,7 +16,21 @@ pub const NO_OWNER: u32 = u32::MAX;
 
 const KIND_FILE: u8 = 1;
 const KIND_SYMBOL: u8 = 2;
+const KIND_BITS: u8 = 3;
 const DEAD: u8 = 0x80;
+/// Bits 2-6 of the kind byte: [`letter_code`] of the first byte of the
+/// full text (path or qualified name).
+const LEAD_SHIFT: u32 = 2;
+const LEAD_BITS: u8 = 0x1f << LEAD_SHIFT;
+
+/// 1-26 for an ASCII letter (either case), 0 for any other byte or none.
+#[inline]
+pub(crate) fn letter_code(b: Option<u8>) -> u8 {
+    match b.map(|b| b.to_ascii_lowercase()) {
+        Some(c @ b'a'..=b'z') => c - b'a' + 1,
+        _ => 0,
+    }
+}
 
 /// The presence bit of one byte: `a`-`z` (either case) are bits 0-25,
 /// `0`-`9` bits 26-35, `_` bit 36, anything else bit 37.
@@ -153,6 +167,22 @@ impl NameRow {
     pub fn id(&self) -> NodeId {
         self.id
     }
+
+    pub fn kind(&self) -> NameKind {
+        self.kind
+    }
+
+    /// A symbol's file.
+    pub fn owner_file(&self) -> Option<NodeId> {
+        self.file
+    }
+
+    /// The same row with another rank (a symbol whose file is indexed
+    /// takes the file's rank whatever this is).
+    pub fn with_rank(mut self, rank: f32) -> NameRow {
+        self.rank = rank;
+        self
+    }
 }
 
 /// Every file and symbol name, for fuzzy search ([`super::search_names`]).
@@ -160,11 +190,15 @@ impl NameRow {
 /// Columns are parallel vectors over entries; the texts sit in one byte
 /// buffer. Per entry: id (8 bytes), text offset (4), short-name start (2),
 /// owning file (4), kind (1), presence mask (8), first byte (1), word-start
-/// bits (4), rank (4), plus its text.
+/// bits of the short name (4) and of the whole text (4), rank (4), plus its
+/// text.
 /// The mask holds the presence bits of the short name (bits 0-37) and the
-/// letters of the whole text (bits 38-63).
+/// letters of the whole text (bits 38-63). The kind byte also holds the
+/// first letter of the whole text, so a path or qualified query skips the
+/// prefix test of a text that cannot start with it.
 ///
-/// Entry indexes are valid until the next [`NameIndex::apply`].
+/// Entry indexes are valid until the next change ([`NameIndex::apply`],
+/// [`NameIndex::apply_plan`], [`NameIndex::compact`]).
 #[derive(Clone, Debug, Default)]
 pub struct NameIndex {
     pub(crate) ids: Vec<NodeId>,
@@ -179,11 +213,43 @@ pub struct NameIndex {
     pub(crate) first: Vec<u8>,
     /// [`starts`] of the short name.
     pub(crate) starts: Vec<u32>,
+    /// [`starts`] of the full text (path or qualified name).
+    pub(crate) full_starts: Vec<u32>,
     pub(crate) rank: Vec<f32>,
     dead: usize,
     /// Symbols whose file is not indexed yet: (entry, file id). Linked
     /// when the file arrives in a later [`NameIndex::apply`].
     orphans: Vec<(u32, NodeId)>,
+    /// Changes on every change through `&mut self`: a plan made at an
+    /// older generation is made again ([`NameIndex::apply_plan`]).
+    generation: u64,
+}
+
+/// A change worked out by [`NameIndex::plan_apply`] under a shared borrow
+/// (the scans), carried out by [`NameIndex::apply_plan`] (flip dead bits,
+/// push rows), so a caller behind a lock holds the write lock only for the
+/// second part.
+#[derive(Clone, Debug)]
+pub struct ApplyPlan {
+    generation: u64,
+    /// Entries of the index the plan was made on.
+    base: usize,
+    removed: Vec<NodeId>,
+    /// Live entries to mark removed, ascending.
+    kill: Vec<u32>,
+    /// The rows to push, one per id (the last given), files first.
+    rows: Vec<NameRow>,
+    /// (entry, owning file's entry) for symbols linked by this change.
+    owners: Vec<(u32, u32)>,
+    /// The orphan list after the change, ascending by entry.
+    orphans: Vec<(u32, NodeId)>,
+}
+
+/// New ranks from [`NameIndex::plan_file_ranks`].
+#[derive(Clone, Debug)]
+pub struct RankPlan {
+    generation: u64,
+    rank: Vec<f32>,
 }
 
 /// A 4096-bit filter of 64-bit keys: `may_hold` is false only for a key
@@ -263,6 +329,7 @@ impl NameIndex {
         self.mask.reserve(entries);
         self.first.reserve(entries);
         self.starts.reserve(entries);
+        self.full_starts.reserve(entries);
         self.rank.reserve(entries);
         self.text.reserve(bytes);
     }
@@ -277,6 +344,7 @@ impl NameIndex {
         self.mask.shrink_to_fit();
         self.first.shrink_to_fit();
         self.starts.shrink_to_fit();
+        self.full_starts.shrink_to_fit();
         self.rank.shrink_to_fit();
     }
 
@@ -306,6 +374,7 @@ impl NameIndex {
             + self.mask.capacity() * 8
             + self.first.capacity()
             + self.starts.capacity() * 4
+            + self.full_starts.capacity() * 4
             + self.rank.capacity() * 4
             + self.orphans.capacity() * 16
     }
@@ -319,7 +388,18 @@ impl NameIndex {
     }
 
     pub(crate) fn is_file(&self, e: usize) -> bool {
-        self.kind[e] & !DEAD == KIND_FILE
+        self.kind[e] & KIND_BITS == KIND_FILE
+    }
+
+    /// Whether the full text may start with `lead` (folded): false only
+    /// when it certainly does not.
+    #[inline]
+    pub(crate) fn may_lead_with(&self, e: usize, lead: u8) -> bool {
+        let code = (self.kind[e] & LEAD_BITS) >> LEAD_SHIFT;
+        match letter_code(Some(lead)) {
+            0 => code == 0,
+            c => code == c,
+        }
     }
 
     /// File or symbol.
@@ -364,6 +444,7 @@ impl NameIndex {
     /// file's (open question Q22: reach is per file). A symbol whose file
     /// is not indexed keeps its rank.
     pub fn set_file_ranks(&mut self, mut rank: impl FnMut(NodeId) -> f32) {
+        self.generation += 1;
         for e in 0..self.len() {
             if self.is_file(e) {
                 self.rank[e] = clean_rank(rank(self.ids[e]));
@@ -376,15 +457,49 @@ impl NameIndex {
         }
     }
 
+    /// The ranks [`NameIndex::set_file_ranks`] would set, worked out under
+    /// a shared borrow; [`NameIndex::apply_file_ranks`] swaps them in.
+    pub fn plan_file_ranks(&self, mut rank: impl FnMut(NodeId) -> f32) -> RankPlan {
+        let mut out = self.rank.clone();
+        for e in 0..self.len() {
+            if self.is_file(e) {
+                out[e] = clean_rank(rank(self.ids[e]));
+            }
+        }
+        for e in 0..self.len() {
+            if let Some(o) = self.owner(e) {
+                out[e] = out[o];
+            }
+        }
+        RankPlan {
+            generation: self.generation,
+            rank: out,
+        }
+    }
+
+    /// Swap in the ranks of a [`RankPlan`]. A plan made before another
+    /// change is given back unused.
+    pub fn apply_file_ranks(&mut self, mut plan: RankPlan) -> std::result::Result<(), RankPlan> {
+        if plan.generation != self.generation || plan.rank.len() != self.rank.len() {
+            return Err(plan);
+        }
+        std::mem::swap(&mut self.rank, &mut plan.rank);
+        self.generation += 1;
+        Ok(())
+    }
+
     fn push(&mut self, r: NameRow, pending: &mut Vec<(u32, NodeId)>) {
         let e = self.ids.len() as u32;
         let short = &r.text[r.short..];
         let mask = presence(short) | ((presence(&r.text) & LETTERS) << FULL_SHIFT);
         self.ids.push(r.id);
-        self.kind.push(match r.kind {
-            NameKind::File => KIND_FILE,
-            NameKind::Symbol => KIND_SYMBOL,
-        });
+        let lead = letter_code(r.text.first().copied()) << LEAD_SHIFT;
+        self.kind.push(
+            lead | match r.kind {
+                NameKind::File => KIND_FILE,
+                NameKind::Symbol => KIND_SYMBOL,
+            },
+        );
         self.text.extend_from_slice(&r.text);
         self.start.push(self.text.len() as u32);
         self.short.push(r.short as u16);
@@ -393,6 +508,7 @@ impl NameIndex {
         self.first
             .push(short.first().map_or(0, u8::to_ascii_lowercase));
         self.starts.push(starts(short));
+        self.full_starts.push(starts(&r.text));
         self.rank.push(clean_rank(r.rank));
         if let Some(f) = r.file {
             pending.push((e, f));
@@ -441,10 +557,24 @@ impl NameIndex {
     /// id is already indexed replaces it. Removed entries are compacted
     /// away once they are a quarter of the index. The result searches the
     /// same as a [`NameIndex::build`] of the rows that are left.
+    ///
+    /// The same as [`NameIndex::plan_apply`], [`NameIndex::apply_plan`],
+    /// then [`NameIndex::compact`] when [`NameIndex::needs_compact`].
     pub fn apply(&mut self, removed: &[NodeId], added: impl IntoIterator<Item = NameRow>) {
-        if self.start.is_empty() {
-            self.start.push(0);
+        let plan = self.plan_apply(removed, added);
+        self.apply_plan(plan);
+        if self.needs_compact() {
+            self.compact();
         }
+    }
+
+    /// The scans of [`NameIndex::apply`], without changing the index: which
+    /// entries go, and where each new symbol's file is.
+    pub fn plan_apply(
+        &self,
+        removed: &[NodeId],
+        added: impl IntoIterator<Item = NameRow>,
+    ) -> ApplyPlan {
         let added: Vec<NameRow> = added.into_iter().collect();
         let mut gone: HashSet<NodeId> = removed.iter().copied().collect();
         // The last row of an id wins.
@@ -453,6 +583,7 @@ impl NameIndex {
             gone.insert(r.id);
             last.insert(r.id, i);
         }
+        let mut kill = Vec::new();
         if !gone.is_empty() && !self.ids.is_empty() {
             // A bit test rules out almost every entry before the set is
             // asked: the scans then cost little more than reading a column.
@@ -466,11 +597,12 @@ impl NameIndex {
                     if self.is_file(e) {
                         dead_files.insert(e as u32);
                     }
-                    self.kill(e);
+                    kill.push(e as u32);
                 }
             }
             if !dead_files.is_empty() {
                 let file_bits = Prefilter::of(dead_files.iter().map(|&o| u64::from(o)));
+                let first = kill.len();
                 for e in 0..self.len() {
                     let o = self.owner[e];
                     if o != NO_OWNER
@@ -478,12 +610,15 @@ impl NameIndex {
                         && self.is_live(e)
                         && dead_files.contains(&o)
                     {
-                        self.kill(e);
+                        kill.push(e as u32);
                     }
+                }
+                if kill.len() > first {
+                    kill.sort_unstable();
+                    kill.dedup();
                 }
             }
         }
-        let mut pending = Vec::new();
         // Files first, so a symbol finds a file added in the same batch.
         let (files, symbols): (Vec<_>, Vec<_>) = added
             .into_iter()
@@ -491,17 +626,101 @@ impl NameIndex {
             .filter(|(i, r)| last[&r.id] == *i)
             .map(|(_, r)| r)
             .partition(|r| r.kind == NameKind::File);
-        self.reserve(
-            files.len() + symbols.len(),
-            files.iter().chain(&symbols).map(|r| r.text.len()).sum(),
+        let rows: Vec<NameRow> = files.into_iter().chain(symbols).collect();
+        let base = self.len();
+        let killed = |e: u32| kill.binary_search(&e).is_ok();
+        let mut pending: Vec<(u32, NodeId)> = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| r.file.map(|f| ((base + i) as u32, f)))
+            .collect();
+        pending.extend(
+            self.orphans
+                .iter()
+                .filter(|(e, _)| self.is_live(*e as usize) && !killed(*e))
+                .copied(),
         );
-        for r in files.into_iter().chain(symbols) {
+        let mut owners = Vec::new();
+        let mut orphans = Vec::new();
+        if !pending.is_empty() {
+            let want: HashSet<NodeId> = pending.iter().map(|(_, f)| *f).collect();
+            let want_bits = Prefilter::of(want.iter().map(|id| id.0));
+            let mut found: HashMap<NodeId, u32> = HashMap::with_capacity(want.len());
+            for e in 0..self.len() {
+                if want_bits.may_hold(self.ids[e].0)
+                    && self.is_live(e)
+                    && self.is_file(e)
+                    && want.contains(&self.ids[e])
+                    && !killed(e as u32)
+                {
+                    found.insert(self.ids[e], e as u32);
+                }
+            }
+            // A later entry of an id wins, as in a build.
+            for (i, r) in rows.iter().enumerate() {
+                if r.kind == NameKind::File && want.contains(&r.id) {
+                    found.insert(r.id, (base + i) as u32);
+                }
+            }
+            for (e, f) in pending {
+                match found.get(&f) {
+                    Some(&o) => owners.push((e, o)),
+                    None => orphans.push((e, f)),
+                }
+            }
+            orphans.sort_unstable_by_key(|(e, _)| *e);
+        }
+        ApplyPlan {
+            generation: self.generation,
+            base,
+            removed: removed.to_vec(),
+            kill,
+            rows,
+            owners,
+            orphans,
+        }
+    }
+
+    /// Carry out a plan of [`NameIndex::plan_apply`]: mark entries removed
+    /// and push rows, with no scan of the index. A plan made before another
+    /// change is made again first. Does not compact: see
+    /// [`NameIndex::needs_compact`].
+    pub fn apply_plan(&mut self, plan: ApplyPlan) {
+        let plan = if plan.generation == self.generation && plan.base == self.len() {
+            plan
+        } else {
+            self.plan_apply(&plan.removed, plan.rows)
+        };
+        self.generation += 1;
+        if self.start.is_empty() {
+            self.start.push(0);
+        }
+        for &e in &plan.kill {
+            self.kill(e as usize);
+        }
+        self.reserve(
+            plan.rows.len(),
+            plan.rows.iter().map(|r| r.text.len()).sum(),
+        );
+        let mut pending = Vec::new();
+        for r in plan.rows {
             self.push(r, &mut pending);
         }
-        self.resolve_owners(pending);
-        if self.dead * 4 > self.len() {
-            self.compact();
+        for (e, o) in plan.owners {
+            self.owner[e as usize] = o;
+            self.rank[e as usize] = self.rank[o as usize];
         }
+        self.orphans = plan.orphans;
+    }
+
+    /// A count that changes whenever the index changes.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Removed entries are a quarter of the index or more.
+    pub fn needs_compact(&self) -> bool {
+        self.dead * 4 > self.len()
     }
 
     /// Drop removed entries.
@@ -509,6 +728,14 @@ impl NameIndex {
         if self.dead == 0 {
             return;
         }
+        let generation = self.generation;
+        *self = self.compacted();
+        self.generation = generation + 1;
+    }
+
+    /// A copy without the removed entries, made under a shared borrow; it
+    /// searches the same. Its generation is one past this index's.
+    pub fn compacted(&self) -> NameIndex {
         let mut map = vec![NO_OWNER; self.len()];
         let mut out = NameIndex::default();
         out.reserve(self.live(), self.text.len());
@@ -527,6 +754,7 @@ impl NameIndex {
             out.mask.push(self.mask[e]);
             out.first.push(self.first[e]);
             out.starts.push(self.starts[e]);
+            out.full_starts.push(self.full_starts[e]);
             out.rank.push(self.rank[e]);
         }
         out.orphans = self
@@ -541,7 +769,8 @@ impl NameIndex {
             }
         }
         out.shrink_to_fit();
-        *self = out;
+        out.generation = self.generation + 1;
+        out
     }
 }
 

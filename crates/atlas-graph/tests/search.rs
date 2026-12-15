@@ -3,8 +3,8 @@
 
 use atlas_core::{Lang, NodeFlags, NodeId, NodeKind, RepoPath, Subkind};
 use atlas_graph::search::{
-    Field, NameHit, NameIndex, NameRow, Query, SearchOpts, Tier, TopHits, finish, search_names,
-    search_range,
+    Field, NameHit, NameIndex, NameKind, NameRow, Query, SearchOpts, Tier, TopHits, finish,
+    matcher, search_names, search_range,
 };
 use atlas_graph::{NodeRow, Store};
 
@@ -265,6 +265,178 @@ fn a_symbol_added_before_its_file_is_linked_later() {
     }
 }
 
+/// Every entry as search sees it, in entry order: id, kind, texts, owner's
+/// id, rank. Two indexes with the same entries in the same order search the
+/// same.
+/// id, is a file, full text, short name, owner's id, rank bits.
+type Entry = (u64, bool, Vec<u8>, Vec<u8>, Option<u64>, u32);
+
+/// One change: ids removed, rows added.
+type Change = (Vec<NodeId>, Vec<NameRow>);
+
+fn entries(ix: &NameIndex) -> Vec<Entry> {
+    (0..ix.len())
+        .filter(|&e| search_alive(ix, e))
+        .map(|e| {
+            (
+                ix.id(e).0,
+                ix.kind(e) == NameKind::File,
+                ix.full_text(e).to_vec(),
+                ix.short_name(e).to_vec(),
+                ix.owner(e).map(|o| ix.id(o).0),
+                ix.rank(e).to_bits(),
+            )
+        })
+        .collect()
+}
+
+/// Live as search sees it: an empty query over everything lists live
+/// entries only.
+fn search_alive(ix: &NameIndex, e: usize) -> bool {
+    let q = Query::new("", all());
+    let mut top = TopHits::new(1);
+    search_range(ix, &q, e..e + 1, &mut top);
+    !top.is_empty()
+}
+
+/// A seeded run of changes: files changed with new symbols, removed,
+/// added, symbols before their files, repeated ids in one batch.
+fn seeded_changes(seed: u64, steps: usize) -> (Vec<NameRow>, Vec<Change>) {
+    let mut r = Rng(seed);
+    let start: Vec<NameRow> = (1..=40u64)
+        .flat_map(|f| {
+            let mut v = vec![file(f << 8, &format!("d{}/f{f}.rs", f % 5), (f % 7) as f32)];
+            for s in 0..f % 4 {
+                v.push(sym((f << 8) + 1 + s, f << 8, &format!("T{f}::item_{s}")));
+            }
+            v
+        })
+        .collect();
+    let mut changes = Vec::new();
+    for step in 0..steps {
+        let f = 1 + r.below(60);
+        let fid = f << 8;
+        let mut removed = Vec::new();
+        let mut added = Vec::new();
+        match r.below(6) {
+            // A changed file comes back with its symbols.
+            0 | 1 => {
+                added.push(file(fid, &format!("d{}/f{f}.rs", f % 5), r.below(9) as f32));
+                for s in 0..r.below(5) {
+                    added.push(sym(fid + 1 + s, fid, &format!("T{f}::v{step}_{s}")));
+                }
+            }
+            2 => removed.push(NodeId(fid)),
+            // A symbol whose file is not there yet, or another file's.
+            3 => added.push(sym(
+                fid + 100,
+                (1 + r.below(70)) << 8,
+                &format!("orphan_{step}"),
+            )),
+            // The same id twice in one batch: the last wins.
+            4 => {
+                added.push(sym(fid + 50, fid, "first_name"));
+                added.push(file(fid, &format!("x/f{f}.rs"), 1.0));
+                added.push(sym(fid + 50, fid, &format!("second_{step}")));
+            }
+            _ => {
+                removed.push(NodeId(fid + 1));
+                removed.push(NodeId(((1 + r.below(60)) << 8) + 2));
+            }
+        }
+        changes.push((removed, added));
+    }
+    (start, changes)
+}
+
+#[test]
+fn a_plan_applies_like_apply_and_searches_like_a_fresh_build() {
+    let queries = [
+        "", "f1", "item", "T3::", "d2/", "orphan", "second", "v1", "rs",
+    ];
+    for seed in 0..20u64 {
+        let (start, changes) = seeded_changes(seed, 60);
+        let mut whole = NameIndex::build(start.clone());
+        let mut split = NameIndex::build(start.clone());
+        // What is left, for a fresh build: the latest row of each id.
+        let mut left: Vec<NameRow> = start;
+        for (removed, added) in changes {
+            whole.apply(&removed, added.clone());
+            let plan = split.plan_apply(&removed, added.clone());
+            split.apply_plan(plan);
+            if split.needs_compact() {
+                let c = split.compacted();
+                split = c;
+            }
+            assert_eq!(entries(&whole), entries(&split), "seed {seed}");
+            // The rows left: drop removed ids, files' symbols and replaced
+            // ids, then add the batch (last row of an id wins).
+            let mut gone: Vec<NodeId> = removed.clone();
+            gone.extend(added.iter().map(NameRow::id));
+            let dead_files: Vec<NodeId> = left
+                .iter()
+                .filter(|r| r.kind() == NameKind::File && gone.contains(&r.id()))
+                .map(NameRow::id)
+                .collect();
+            left.retain(|r| {
+                !gone.contains(&r.id())
+                    && !(r.kind() == NameKind::Symbol
+                        && r.owner_file().is_some_and(|f| dead_files.contains(&f)))
+            });
+            let mut batch: Vec<NameRow> = Vec::new();
+            for r in added {
+                batch.retain(|b| b.id() != r.id());
+                batch.push(r);
+            }
+            left.extend(batch);
+        }
+        let fresh = NameIndex::build(left);
+        assert_eq!(whole.live(), fresh.live(), "seed {seed}");
+        for q in queries {
+            let a = search_names(&split, q, 200, all());
+            let b = search_names(&fresh, q, 200, all());
+            assert_eq!(key(&a), key(&b), "seed {seed} query {q:?}");
+            let ranks = |h: &[NameHit]| h.iter().map(|h| h.rank.to_bits()).collect::<Vec<_>>();
+            assert_eq!(ranks(&a), ranks(&b), "seed {seed} query {q:?}");
+        }
+    }
+}
+
+#[test]
+fn a_stale_plan_is_made_again() {
+    let mut ix = NameIndex::build(fixture_rows());
+    let mut same = ix.clone();
+    let plan = ix.plan_apply(&[NodeId(3)], [sym(40, 2, "Shape::late")]);
+    // Another change lands between the plan and its use.
+    ix.apply(&[NodeId(1)], [file(1, "src/main2.rs", 2.0)]);
+    same.apply(&[NodeId(1)], [file(1, "src/main2.rs", 2.0)]);
+    let g = ix.generation();
+    ix.apply_plan(plan);
+    assert!(ix.generation() > g);
+    same.apply(&[NodeId(3)], [sym(40, 2, "Shape::late")]);
+    for q in QUERIES.iter().chain(&["late", "main2"]) {
+        assert_eq!(
+            key(&search_names(&ix, q, 50, all())),
+            key(&search_names(&same, q, 50, all())),
+            "query {q:?}"
+        );
+    }
+}
+
+#[test]
+fn planned_ranks_equal_set_file_ranks_and_a_stale_plan_is_refused() {
+    let rank = |id: NodeId| (id.0 % 5) as f32 * 1.5;
+    let mut a = NameIndex::build(fixture_rows());
+    let mut b = a.clone();
+    a.set_file_ranks(rank);
+    let plan = b.plan_file_ranks(rank);
+    assert!(b.apply_file_ranks(plan).is_ok());
+    assert_eq!(entries(&a), entries(&b));
+    let stale = b.plan_file_ranks(|_| 7.0);
+    b.apply(&[], [file(9, "z.rs", 0.0)]);
+    assert!(b.apply_file_ranks(stale).is_err());
+}
+
 #[test]
 fn reversed_and_out_of_range_ranges_are_empty() {
     let ix = NameIndex::build(fixture_rows());
@@ -435,6 +607,98 @@ fn chunked_scan_equals_one_pass_and_repeats() {
     }
 }
 
+/// The best `limit` hits by scoring every entry with
+/// [`matcher::match_name`] and sorting by the documented order: what the
+/// pruned scan must return.
+fn brute_force(ix: &NameIndex, q: &str, limit: usize) -> Vec<(u64, Tier, i32, Field)> {
+    let raw = q.trim().as_bytes();
+    let folded = raw.to_ascii_lowercase();
+    let path = raw.contains(&b'/');
+    let qualified = !path && (raw.windows(2).any(|w| w == b"::") || raw.contains(&b'.'));
+    let mut scored: Vec<(Tier, f32, i32, Vec<u8>, u64, Field)> = Vec::new();
+    // Live entries only: the empty query lists every live entry.
+    let live: std::collections::HashSet<u32> = search_names(ix, "", ix.len(), all())
+        .iter()
+        .map(|h| h.entry)
+        .collect();
+    for e in 0..ix.len() {
+        let file = ix.kind(e) == NameKind::File;
+        if !live.contains(&(e as u32)) {
+            continue;
+        }
+        let has_qualifier = ix.short_name(e).len() < ix.full_text(e).len();
+        let (text, field) = match (path, qualified, file) {
+            (true, _, false) => continue,
+            (true, _, true) => (ix.full_text(e), Field::Path),
+            (false, true, false) if !has_qualifier => continue,
+            (false, true, false) => (ix.full_text(e), Field::Qualified),
+            _ => (ix.short_name(e), Field::Name),
+        };
+        let Some(m) = matcher::match_name(raw, &folded, text) else {
+            continue;
+        };
+        if raw.len() <= 2 && m.tier == Tier::Other {
+            continue;
+        }
+        scored.push((
+            m.tier,
+            ix.rank(e),
+            m.score,
+            text.to_vec(),
+            ix.id(e).0,
+            field,
+        ));
+    }
+    scored.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then(b.1.total_cmp(&a.1))
+            .then(b.2.cmp(&a.2))
+            .then(a.3.cmp(&b.3))
+            .then(a.4.cmp(&b.4))
+    });
+    scored
+        .into_iter()
+        .take(limit)
+        .map(|(t, _, s, _, id, f)| (id, t, s, f))
+        .collect()
+}
+
+#[test]
+fn the_pruned_scan_equals_scoring_every_entry() {
+    let mut r = Rng(5);
+    for ranks in [true, false] {
+        let mut ix = NameIndex::build(synthetic(2000, 6, 11));
+        if !ranks {
+            ix.set_file_ranks(|_| 0.0);
+        }
+        // Some removed entries, so dead ones are skipped too.
+        let gone: Vec<NodeId> = (0..ix.len()).step_by(97).map(|e| ix.id(e)).collect();
+        ix.apply(&gone, []);
+        let mut queries: Vec<String> = ["a.", "x::", "::", "/", "a/b", "<", "rs", "t.r"]
+            .iter()
+            .map(|q| q.to_string())
+            .collect();
+        for _ in 0..40 {
+            queries.push(pick_shaped(&ix, &mut r, false));
+            queries.push(pick_shaped(&ix, &mut r, true));
+            let len = 1 + r.below(6) as usize;
+            let scattered = r.below(2) == 0;
+            queries.push(pick_query(&ix, &mut r, len, scattered));
+        }
+        for q in &queries {
+            let mut want = brute_force(&ix, q, 20);
+            for limit in [20, 1] {
+                want.truncate(limit);
+                let got: Vec<_> = search_names(&ix, q, limit, all())
+                    .iter()
+                    .map(|h| (h.node.0, h.tier, h.score as i32, h.field))
+                    .collect();
+                assert_eq!(got, want, "query {q:?} limit {limit}");
+            }
+        }
+    }
+}
+
 // ---- timing --------------------------------------------------------------
 
 struct Rng(u64);
@@ -558,6 +822,29 @@ fn pick_query(ix: &NameIndex, r: &mut Rng, len: usize, scattered: bool) -> Strin
     }
 }
 
+const QUALIFIED: usize = 1000;
+const PATH: usize = 1001;
+
+/// A qualified query (`own::na` from a symbol `Owner::name_thing`) or a
+/// path query (`dir/fi` from a path `dir/.../file.rs`), lower case.
+fn pick_shaped(ix: &NameIndex, r: &mut Rng, path: bool) -> String {
+    loop {
+        let e = r.below(ix.len() as u64) as usize;
+        if (ix.kind(e) == NameKind::File) != path {
+            continue;
+        }
+        let text = String::from_utf8_lossy(ix.full_text(e)).to_ascii_lowercase();
+        let sep = if path { "/" } else { "::" };
+        let (Some(head), Some(last)) = (text.split(sep).next(), text.rsplit(sep).next()) else {
+            continue;
+        };
+        if !text.contains(sep) || head.len() < 3 || last.len() < 2 {
+            continue;
+        }
+        return format!("{}{sep}{}", &head[..3], &last[..2]);
+    }
+}
+
 fn ms(d: std::time::Duration) -> f64 {
     d.as_secs_f64() * 1e3
 }
@@ -601,12 +888,17 @@ fn timing_at_one_million_files() {
         println!("{ranks}:");
         let ix = &ix;
         let mut r = Rng(99);
-        for len in [1usize, 2, 3, 5, 8] {
+        let shaped: &[usize] = if scattered { &[] } else { &[QUALIFIED, PATH] };
+        for &len in [1usize, 2, 3, 5, 8].iter().chain(shaped) {
             let mut single = Vec::new();
             let mut multi = Vec::new();
             let mut found = 0usize;
             for _ in 0..21 {
-                let q = pick_query(ix, &mut r, len, scattered);
+                let q = match len {
+                    QUALIFIED => pick_shaped(ix, &mut r, false),
+                    PATH => pick_shaped(ix, &mut r, true),
+                    _ => pick_query(ix, &mut r, len, scattered),
+                };
                 let t = Instant::now();
                 let hits = search_names(ix, &q, 50, SearchOpts::default());
                 single.push(ms(t.elapsed()));
@@ -642,8 +934,13 @@ fn timing_at_one_million_files() {
             for v in [&mut single, &mut multi] {
                 v.sort_by(f64::total_cmp);
             }
+            let what = match len {
+                QUALIFIED => "qualified (own::na)".to_string(),
+                PATH => "path (dir/fi)".to_string(),
+                _ => format!("query length {len}"),
+            };
             println!(
-                "query length {len}: single thread median {:.1} ms, worst {:.1} ms; {threads} threads median {:.1} ms, worst {:.1} ms; {:.1} hits per query",
+                "{what}: single thread median {:.1} ms, worst {:.1} ms; {threads} threads median {:.1} ms, worst {:.1} ms; {:.1} hits per query",
                 single[single.len() / 2],
                 single[single.len() - 1],
                 multi[multi.len() / 2],
