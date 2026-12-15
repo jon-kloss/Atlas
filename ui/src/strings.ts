@@ -598,7 +598,7 @@ export const tools = {
   loading: "Following the connections…",
   failed: "The blast radius could not be found.",
   noRepository: "Open a repository to use the tools.",
-  linksOff: "Connections are not found yet. The tools answer once they are.",
+  linksOff: "Connections are not found yet. The tools will answer once the connections are found.",
   linksUpdating: "Connections are being updated after a change on disk: this answer may be out of date.",
   /** Level 3 (decision 0039): "38 files in 3 districts depend on this". */
   summary: (files: string, filesCount: number, districts: string, districtsCount: number): string =>

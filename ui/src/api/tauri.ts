@@ -196,5 +196,8 @@ export function createTauriBackend(): ApiBackend {
     async confirmClose(discard) {
       unwrap(await commands.confirmClose(discard));
     },
+    async showCode(node, line) {
+      unwrap(await commands.showCode(node, line));
+    },
   };
 }

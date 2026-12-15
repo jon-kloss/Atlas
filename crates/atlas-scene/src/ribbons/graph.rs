@@ -1,10 +1,19 @@
 //! A [`RibbonTable`] from the in-memory graph, and patched from an
 //! [`EdgeDelta`] (desktop only, like [`crate::from_graph`]).
 
+use atlas_core::EdgeKind;
 use atlas_graph::{EdgeDelta, Graph, Ix};
 
 use super::{RibbonEdge, RibbonError, RibbonTable};
 use crate::from_graph::OwnedSceneInput;
+
+/// Whether a highway bundles edges of `kind`. Highways are dependency
+/// connections; changes-with arcs are a separate History-lens mark (SDD
+/// 6.1), so they never count, and history landing does not move a highway.
+/// Tests edges still count, as the SDD does not say otherwise.
+fn is_highway_kind(kind: EdgeKind) -> bool {
+    kind != EdgeKind::ChangesWith
+}
 
 /// The file-grain edges out of `file` whose both ends are buildings of
 /// `input`. Edges to anything without a building (a file with no plot, a
@@ -17,6 +26,9 @@ pub fn edges_of(graph: &Graph, input: &OwnedSceneInput, file: Ix) -> Vec<RibbonE
     let out = &graph.out;
     out.row(file)
         .filter_map(|i| {
+            if !is_highway_kind(out.kind[i]) {
+                return None;
+            }
             let dst = input.building_of(out.target[i])?;
             Some(RibbonEdge {
                 src,
@@ -71,6 +83,9 @@ pub fn apply_delta(
         };
         old.extend(edges_of(before, input, ix));
         new.extend(list.iter().filter_map(|e| {
+            if !is_highway_kind(e.kind) {
+                return None;
+            }
             let dst = input.building_of(before.ix(e.dst)?)?;
             Some(RibbonEdge {
                 src: b,
