@@ -96,7 +96,8 @@ pub enum Tool {
         /// Also list symbols (without it, only their counts are given)
         #[arg(long)]
         symbols: bool,
-        /// Also list possibly unused code (only Possible edges point at it)
+        /// Also list possibly unused code (only Possible edges point at it):
+        /// files, and symbols too with `--symbols`
         #[arg(long)]
         include_possible: bool,
         #[command(flatten)]

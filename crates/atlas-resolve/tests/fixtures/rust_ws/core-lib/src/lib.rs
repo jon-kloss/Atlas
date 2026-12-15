@@ -29,3 +29,11 @@ pub fn probe() {
     cycle_a::in_b();
     hidden::found();
 }
+
+// Bug #548: `flags` re-exports `parse` from its own child module of the same
+// name.
+pub mod flags;
+
+pub fn run_flags() {
+    flags::parse();
+}

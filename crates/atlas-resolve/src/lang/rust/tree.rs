@@ -1408,10 +1408,6 @@ impl Tree {
         name: &str,
         stack: &mut Vec<(ModId, String)>,
     ) -> Vec<Def> {
-        if stack.len() >= MAX_DEPTH || stack.iter().any(|(x, n)| *x == m && n == name) {
-            return Vec::new();
-        }
-        stack.push((m, name.to_owned()));
         let md = &self.modules[m as usize];
         let mut out = Vec::new();
         if let (Some(f), Some(items)) = (md.file, md.items.get(name)) {
@@ -1420,6 +1416,14 @@ impl Tree {
         if let Some(&c) = md.children.get(name) {
             out.push(Def::Mod(c));
         }
+        // Re-entered for the same name (a `use` leaf whose path passes
+        // through it, `mod parse; use crate::here::parse::parse;`, bug
+        // #548): the items and child modules answer without recursion; only
+        // the `use` leaves and globs could loop.
+        if stack.len() >= MAX_DEPTH || stack.iter().any(|(x, n)| *x == m && n == name) {
+            return dedup(out);
+        }
+        stack.push((m, name.to_owned()));
         for u in md
             .uses
             .iter()

@@ -699,3 +699,27 @@ fn local_trait_shadows_and_paths() {
         None
     );
 }
+
+/// Bug #548: `flags::parse()` where `flags` has `mod parse;` and re-exports
+/// `parse::parse`: the `use` leaf passes through the name being looked up.
+#[test]
+fn reexport_through_a_child_module_of_the_same_name() {
+    let l = load(&fixture());
+    let repo = l.repo(false);
+    let out = resolve_all(&repo, &l.registry(), 1);
+    let e = |to: &str| {
+        edge(
+            &repo,
+            &out,
+            "core-lib/src/lib.rs#run_flags",
+            to,
+            EdgeKind::Calls,
+        )
+    };
+    assert_eq!(
+        e("core-lib/src/flags/parse.rs#parse"),
+        Some(Confidence::Resolved)
+    );
+    assert_eq!(e("core-lib/src/flags/config.rs#parse"), None);
+    assert_eq!(e("core-lib/src/flags/parse.rs#Parser::parse"), None);
+}

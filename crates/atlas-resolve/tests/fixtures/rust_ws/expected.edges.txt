@@ -88,8 +88,10 @@ Calls Resolved core-lib/src/chains.rs#long_chain -> core-lib/src/chains.rs#Build
 Calls Resolved core-lib/src/chains.rs#long_chain -> core-lib/src/chains.rs#Walk::run x1
 Calls Resolved core-lib/src/chains.rs#untyped_elsewhere -> core-lib/src/chains.rs#make x1
 Calls Resolved core-lib/src/cycle_b.rs#in_b -> core-lib/src/cycle_a.rs#in_a x1
+Calls Resolved core-lib/src/flags/config.rs#args -> core-lib/src/flags/config.rs#parse x1
 Calls Resolved core-lib/src/lib.rs#probe -> core-lib/src/cycle_b.rs#in_b x1
 Calls Resolved core-lib/src/lib.rs#probe -> core-lib/src/hidden.rs#found x1
+Calls Resolved core-lib/src/lib.rs#run_flags -> core-lib/src/flags/parse.rs#parse x1
 Calls Resolved core-lib/src/lib.rs#version -> core-lib/src/util.rs#helper x1
 Calls Resolved core-lib/src/local_items.rs#Op::start -> core-lib/src/local_items.rs#Op x1
 Calls Resolved core-lib/src/local_items.rs#local_trait -> core-lib/src/local_items.rs#local_trait::Probe::probe x1
@@ -140,9 +142,12 @@ Imports Resolved app/tests/it.rs -> core-lib/src/shapes/mod.rs x1
 Imports Resolved core-lib/src/chains.rs -> core-lib/src/shapes/mod.rs x1
 Imports Resolved core-lib/src/cycle_a.rs -> core-lib/src/cycle_b.rs x1
 Imports Resolved core-lib/src/cycle_b.rs -> core-lib/src/cycle_a.rs x1
+Imports Resolved core-lib/src/flags/mod.rs -> core-lib/src/flags/config.rs x1
+Imports Resolved core-lib/src/flags/mod.rs -> core-lib/src/flags/parse.rs x2
 Imports Resolved core-lib/src/lib.rs -> core-lib/src/chains.rs x1
 Imports Resolved core-lib/src/lib.rs -> core-lib/src/cycle_a.rs x1
 Imports Resolved core-lib/src/lib.rs -> core-lib/src/cycle_b.rs x1
+Imports Resolved core-lib/src/lib.rs -> core-lib/src/flags/mod.rs x1
 Imports Resolved core-lib/src/lib.rs -> core-lib/src/local_items.rs x1
 Imports Resolved core-lib/src/lib.rs -> core-lib/src/made.rs x1
 Imports Resolved core-lib/src/lib.rs -> core-lib/src/made_outside.rs x1
@@ -187,6 +192,8 @@ UsesType Resolved core-lib/src/chains.rs#chain_on_outside -> core-lib/src/chains
 UsesType Resolved core-lib/src/chains.rs#chain_through_trait -> core-lib/src/chains.rs#Builder x1
 UsesType Resolved core-lib/src/chains.rs#chain_through_try -> core-lib/src/chains.rs#Builder x1
 UsesType Resolved core-lib/src/chains.rs#make -> core-lib/src/chains.rs#Walk x1
+UsesType Resolved core-lib/src/flags/parse.rs -> core-lib/src/flags/parse.rs#Parser x1
+UsesType Resolved core-lib/src/flags/parse.rs#parse -> core-lib/src/flags/parse.rs#Parsed x1
 UsesType Resolved core-lib/src/local_items.rs -> core-lib/src/local_items.rs#Op x1
 UsesType Resolved core-lib/src/local_items.rs#local_alias -> core-lib/src/local_items.rs#local_alias::RenameOp x1
 UsesType Resolved core-lib/src/local_items.rs#local_alias::RenameOp -> core-lib/src/local_items.rs#Op x1
@@ -221,7 +228,7 @@ UsesType Resolved core-lib/src/shapes/mod.rs -> core-lib/src/shapes/mod.rs#Shape
 UsesType Resolved core-lib/src/shapes/mod.rs#Shape -> core-lib/src/shapes/circle.rs#Circle x1
 UsesType Resolved tools/src/lib.rs -> tools/src/lib.rs#Tool x1
 
-refs rust call: seen=110 resolved=85 likely=8 possible=4 unresolved=9 capped=0 outside=4 self=0
-refs rust typeuse: seen=68 resolved=53 likely=0 possible=0 unresolved=4 capped=0 outside=11 self=0
+refs rust call: seen=112 resolved=87 likely=8 possible=4 unresolved=9 capped=0 outside=4 self=0
+refs rust typeuse: seen=70 resolved=55 likely=0 possible=0 unresolved=4 capped=0 outside=11 self=0
 refs rust inherit: seen=7 resolved=6 likely=1 possible=0 unresolved=0 capped=0 outside=0 self=0
-imports rust: seen=43 edges=37 outside=2 unresolved=2
+imports rust: seen=48 edges=40 outside=2 unresolved=2

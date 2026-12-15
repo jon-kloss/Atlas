@@ -21,9 +21,10 @@
 //! `Likely` or better, possibly unused when only `Possible` ones do. A call
 //! from a sibling in the same file counts; a self edge does not. Exempt:
 //! exported and test symbols, entry points, symbols in test, generated or
-//! vendored files, symbols named `main`, dunder names (`__init__`), Rust trait
-//! implementation methods (named `<T as Trait>::m`, called through the
-//! trait), methods whose enclosing symbol is on either end of an `Inherits` edge
+//! vendored files, symbols named `main`, dunder names (`__init__`, also
+//! as the last part of a qualified name, `Cls.__reduce__`), Rust trait
+//! implementation members (named `<T as Trait>::m`, also under a module
+//! prefix, `sinks::<T as Trait>::Error`; called through the trait), methods whose enclosing symbol is on either end of an `Inherits` edge
 //! (overrides and implementations are called through the base), and
 //! Rust constants and statics (a stand-in: Atlas extracts no value reads,
 //! and SDD 6.1 has no edge kind for one, so a `const` or `static` read as a
@@ -228,7 +229,7 @@ impl Store {
              JOIN node f ON f.id = n.file \
              WHERE n.kind = {symbol} AND n.flags & {exempt} = 0 AND f.flags & {exempt_file} = 0 \
                AND NOT (n.lang = {rust} AND (f.path GLOB 'benches/*' OR f.path GLOB '*/benches/*')) \
-               AND n.name NOT IN ('main') AND n.name NOT LIKE '<% as %>::%' \
+               AND n.name NOT IN ('main') AND n.name NOT LIKE '%<% as %>::%' \
                AND NOT (n.lang = {rust} AND n.subkind = {constant}) \
                AND NOT (n.name LIKE '%\\_\\_' ESCAPE '\\' AND n.name LIKE '\\_\\_%' ESCAPE '\\')",
             symbol = NodeKind::Symbol.value(),
@@ -265,6 +266,12 @@ impl Store {
         let mut out = Vec::new();
         for r in rows {
             let (nid, id, subkind, name, lang, parent) = r.map_err(db_err)?;
+            // A qualified dunder (`Cls.__reduce__`): the SQL test sees only
+            // whole names (bug #548).
+            let short = name.rsplit(['.', ':']).next().unwrap_or(&name);
+            if short.len() > 4 && short.starts_with("__") && short.ends_with("__") {
+                continue;
+            }
             let at = |v: i64| usize::try_from(v).ok().and_then(|v| mark.get(v).copied());
             let m = at(nid).unwrap_or(0);
             if m & 2 != 0
@@ -491,7 +498,7 @@ mod tests {
              LEFT JOIN edge e ON e.dst = n.id AND e.src != n.id AND e.kind IN ({kinds}) \
              WHERE n.kind = {symbol} AND n.flags & {exempt} = 0 AND f.flags & {exempt_file} = 0 \
                AND NOT (n.lang = {rust} AND (f.path GLOB 'benches/*' OR f.path GLOB '*/benches/*')) \
-               AND n.name NOT IN ('main') AND n.name NOT LIKE '<% as %>::%' \
+               AND n.name NOT IN ('main') AND n.name NOT LIKE '%<% as %>::%' \
                AND NOT (n.lang = {rust} AND n.subkind = {constant}) \
                AND NOT (n.name LIKE '%\\_\\_' ESCAPE '\\' AND n.name LIKE '\\_\\_%' ESCAPE '\\') \
                AND NOT (n.subkind = {method} AND EXISTS ( \
@@ -534,6 +541,10 @@ mod tests {
             let mut out = Vec::new();
             for r in rows {
                 let (id, subkind, name, lang, best) = r.map_err(db_err)?;
+                let short = name.rsplit(['.', ':']).next().unwrap_or(&name);
+                if short.len() > 4 && short.starts_with("__") && short.ends_with("__") {
+                    continue;
+                }
                 let mut level = if best == 0 {
                     UnusedLevel::Unused
                 } else {
@@ -668,6 +679,24 @@ mod tests {
         // Only Rust fills mentions: a function of another language with a
         // mentioned name stays unused (76).
         nodes.push(row(76, Symbol, f, "from_parse", none));
+        // Bug #548: a qualified dunder (80) and a trait implementation member
+        // under a module prefix (81) are exempt; a name that only starts
+        // with two underscores (82) is not.
+        let mut s80 = row(80, Symbol, m, "Cls.__reduce__", none);
+        s80.lang = Lang::Python;
+        nodes.push(s80);
+        let mut s81 = row(
+            81,
+            Symbol,
+            SymbolKind::Type.value() as u16,
+            "sinks::<K as Base>::Error",
+            none,
+        );
+        s81.lang = Lang::Rust;
+        nodes.push(s81);
+        let mut s82 = row(82, Symbol, k, "__D", none);
+        s82.lang = Lang::Python;
+        nodes.push(s82);
         store.write(|w| w.upsert_nodes(&nodes)).unwrap();
         store
             .write(|w| {
@@ -722,6 +751,7 @@ mod tests {
             (74, UnusedLevel::Unused),
             (75, UnusedLevel::Unused),
             (76, UnusedLevel::Unused),
+            (82, UnusedLevel::Unused),
         ];
         want.sort_by_key(|(i, _)| NodeId(*i).as_i64());
         assert_eq!(got, want);
