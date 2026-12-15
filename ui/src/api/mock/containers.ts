@@ -107,14 +107,14 @@ export function mockContainerOverview(all: readonly NodeRef[], node: NodeRef): O
 }
 
 /** The facts about the whole mock repository. */
-export function mockRepoOverview(all: readonly NodeRef[], name: string): Overview {
+export function mockRepoOverview(all: readonly NodeRef[], name: string, units?: number): Overview {
   const files = filesOf(all, SMALL_REGION);
   return {
     kind: "repo",
     name,
     files: files.length,
     lines: String(sum(files)),
-    units: all.filter((n) => n.kind === "unit").length,
+    units: units ?? all.filter((n) => n.kind === "unit").length,
     languages: languages(files),
     kinds: files.length > 0 ? [{ kind: "source", files: files.length }] : [],
   };

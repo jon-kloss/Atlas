@@ -5,7 +5,7 @@ import { expect, test } from "./fixtures";
 
 test("ready says when connections are updating, and the state mirrors them", async ({ page, open }) => {
   await open("links");
-  await expect(page.getByTestId("status-text")).toHaveText("Ready: 120 files, updating connections");
+  await expect(page.getByTestId("status-text")).toHaveText("Ready: 3 files, updating connections");
   const links = await page.evaluate(`(async () => {
     await import("/e2eApi.js");
     const s = await window.__atlasApi.getSnapshot();

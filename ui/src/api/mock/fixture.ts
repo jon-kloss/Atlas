@@ -398,6 +398,9 @@ export const scenarios: Record<string, Scenario> = {
     },
     script: [],
     nodes: [],
+    // No files, so no districts in the minimap, the legend or the Overview.
+    units: 0,
+    lensUnits: { names: [], minLines: 0, maxLines: 0 },
     recent: RECENT,
   },
   // A jump in `seq`, to see the gap report.

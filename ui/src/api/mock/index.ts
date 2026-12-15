@@ -220,7 +220,7 @@ export function createMockBackend(
       if (repo == null) {
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
       }
-      return structuredClone(mockRepoOverview(scenario.nodes, repo.name));
+      return structuredClone(mockRepoOverview(scenario.nodes, repo.name, scenario.units ?? 3));
     },
     async listRankedFiles(container, lens) {
       if (current().repo == null) {
@@ -344,7 +344,10 @@ export function createMockBackend(
     },
     async listLenses() {
       // Values only while a ready index is open, as in Rust.
-      const ready = current().repo != null && current().index.phase === "ready";
+      // The last good city stays on the map while it updates or fails, so
+      // the legend keeps its values (#489).
+      const phase = current().index.phase;
+      const ready = current().repo != null && (phase === "ready" || phase === "updating" || phase === "error");
       return structuredClone(mockLenses(ready ? (scenario.lensUnits ?? SMALL_UNITS) : null, current().links.phase !== "off"));
     },
     async setMode(mode) {

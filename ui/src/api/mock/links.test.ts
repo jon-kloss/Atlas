@@ -77,3 +77,13 @@ test("the structure note about later connections goes once connections exist (#4
   assert.match(mockLenses(SMALL_UNITS, false)[0].note ?? "", /arrive later/);
   assert.equal(mockLenses(SMALL_UNITS, true)[0].note, null);
 });
+
+test("the mock agrees with itself on districts and legend values (#489)", async () => {
+  const empty = createMockBackend("emptyrepo", (run) => run());
+  const o = await empty.getRepoOverview();
+  assert.equal(o.kind === "repo" ? o.units : -1, 0);
+  for (const name of ["updating", "error"]) {
+    const b = createMockBackend(name, (run) => run());
+    assert.notEqual((await b.listLenses())[0].scale.kind, "none", name);
+  }
+});
