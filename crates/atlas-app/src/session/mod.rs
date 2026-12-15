@@ -632,6 +632,7 @@ impl Session {
                 return Ok(true);
             }
             SessionCommand::SetLens(lens) => self.state.set_lens(lens),
+            SessionCommand::SetTimeWindow(w) => self.state.set_time_window(w),
             SessionCommand::SetMode(mode) => self.state.set_mode(mode),
             SessionCommand::SetTheme(theme) => self.state.set_theme(theme),
             SessionCommand::SetMapInsets(insets) => {

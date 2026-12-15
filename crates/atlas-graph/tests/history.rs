@@ -103,6 +103,23 @@ fn blame_replace() {
 }
 
 #[test]
+fn blame_owners_take_the_most_lines() {
+    let mut s = store();
+    s.write(|w| {
+        w.replace_blame(A, &[(1, 10), (2, 15), (3, 15)])?;
+        w.replace_blame(B, &[(4, 1)])?;
+        w.replace_blame(C, &[(2, 3), (1, 3)])
+    })
+    .unwrap();
+    let mut owners = s.blame_owners().unwrap();
+    owners.sort();
+    // A tie goes to the lower author id.
+    assert_eq!(owners, vec![(A, 2, 15), (B, 4, 1), (C, 1, 3)]);
+    s.write(|w| w.clear_blame()).unwrap();
+    assert!(s.blame_owners().unwrap().is_empty());
+}
+
+#[test]
 fn churn_window() {
     let mut s = store();
     s.write(|w| {

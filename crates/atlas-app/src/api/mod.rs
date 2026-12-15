@@ -46,6 +46,7 @@ pub const API_COMMANDS: &[&str] = &[
     "select",
     "clear_selection",
     "set_lens",
+    "set_time_window",
     "list_lenses",
     "set_mode",
     "set_theme",
@@ -90,6 +91,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             select::<R>,
             clear_selection::<R>,
             set_lens::<R>,
+            set_time_window::<R>,
             lenses::list_lenses::<R>,
             set_mode::<R>,
             set_theme::<R>,
@@ -207,6 +209,9 @@ impl Backend for AppBackend {
     }
     fn set_lens(&self, lens: LensId) -> Result<(), ApiError> {
         self.session.call(SessionCommand::SetLens(lens))
+    }
+    fn set_time_window(&self, window: atlas_api::TimeWindow) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::SetTimeWindow(window))
     }
     fn set_mode(&self, mode: MapMode) -> Result<(), ApiError> {
         self.session.call(SessionCommand::SetMode(mode))
@@ -392,6 +397,15 @@ pub async fn preview_node<R: Runtime>(
 #[tauri::command]
 pub async fn set_lens<R: Runtime>(app: AppHandle<R>, lens: LensId) -> Result<(), ApiError> {
     on_backend(&app, move |b| b.set_lens(lens)).await
+}
+
+/// Sets the time window of the windowed Git lenses (#558).
+#[tauri::command]
+pub async fn set_time_window<R: Runtime>(
+    app: AppHandle<R>,
+    window: atlas_api::TimeWindow,
+) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.set_time_window(window)).await
 }
 
 /// Switches between the 3D map and the flat 2D plan.

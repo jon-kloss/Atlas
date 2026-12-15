@@ -344,6 +344,9 @@ export function createMockBackend(
     async setLens(lens) {
       await change("lens", lens, { type: "lensChanged", lens });
     },
+    async setTimeWindow(window) {
+      await change("timeWindow", window, { type: "timeWindowChanged", timeWindow: window });
+    },
     async listLenses() {
       // Values only while a ready index is open, as in Rust.
       const ready = current().repo != null && current().index.phase === "ready";

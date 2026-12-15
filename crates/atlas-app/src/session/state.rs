@@ -5,6 +5,7 @@
 use atlas_api::{
     ApiEvent, CameraSummary, ChangedFiles, DockedSizes, DropState, History, IndexState, LensId,
     Links, LiveUpdates, Location, MapInsets, MapMode, NodeId, NodeRef, RepoInfo, Snapshot, Theme,
+    TimeWindow,
 };
 
 /// The session state, owned by the main thread. Its fields are the
@@ -67,6 +68,7 @@ impl SessionState {
         set_camera, camera: CameraSummary, CameraChanged
     );
     setter!(set_lens, lens: LensId, LensChanged);
+    setter!(set_time_window, time_window: TimeWindow, TimeWindowChanged);
     setter!(set_mode, mode: MapMode, ModeChanged);
     setter!(set_theme, theme: Theme, ThemeChanged);
     setter!(set_low_power, low_power: bool, LowPowerChanged);

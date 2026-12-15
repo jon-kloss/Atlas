@@ -377,6 +377,32 @@ pub const SCENES: &[Scene] = &[
         min_cover: 0.3,
     },
     Scene {
+        name: "night-churn-district",
+        title: "Demo city, district, Night, Churn lens (synthetic commits)",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: Some(LensId::Churn),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
+        name: "blueprint-owners-district",
+        title: "Demo city, district, Blueprint, Owners lens (synthetic owners, no names)",
+        city: City::Demo,
+        theme: ThemeId::Blueprint,
+        lens: Some(LensId::Owners),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
         name: "million-whole",
         title: "1,000,000 buildings in regions, whole, Night, labels: region blocks",
         city: City::Million,
@@ -873,6 +899,42 @@ fn lens_input(source: &SceneSource, id: LensId) -> LensInput {
                 ),
             )
         }
+        // Git lenses (#558): synthetic commits, ages, owners by module and
+        // shares; no real history and no names.
+        LensId::Churn => (
+            height,
+            LensColour::Sequential(
+                b.iter()
+                    .enumerate()
+                    .map(|(i, _)| ((i * 7) % 19) as f32)
+                    .collect(),
+            ),
+        ),
+        LensId::Age => (
+            height,
+            LensColour::Sequential(
+                b.iter()
+                    .enumerate()
+                    .map(|(i, _)| ((i * 11) % 400) as f32)
+                    .collect(),
+            ),
+        ),
+        LensId::Owners => (
+            b.iter().map(|b| 1.0 + (b.module % 6) as f32).collect(),
+            LensColour::Classes(
+                b.iter().map(|b| (b.module % 10) as u8).collect(),
+                &atlas_scene::lens::git::OWNER_CLASSES,
+            ),
+        ),
+        LensId::KnowledgeRisk => (
+            height,
+            LensColour::TwoHue(
+                b.iter()
+                    .enumerate()
+                    .map(|(i, _)| (30 + (i * 13) % 71) as f32)
+                    .collect(),
+            ),
+        ),
     };
     LensInput { id, height, colour }
 }

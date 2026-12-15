@@ -199,6 +199,37 @@ impl Store {
         rows.map(|r| r.map_err(db_err)).collect()
     }
 
+    /// Per blamed file, the author with the most lines and those lines, as
+    /// `(file, author id, lines)`; a tie goes to the lower author id. Ordered
+    /// by file row. One pass over the blame table (story #558: the Owners
+    /// lens), where [`Store::blame_of`] per file would query once a file.
+    pub fn blame_owners(&self) -> Result<Vec<(NodeId, u32, u32)>> {
+        let mut st = self
+            .conn
+            .prepare_cached(
+                "SELECT n.hash, b.author, b.lines FROM blame b JOIN node n ON n.id = b.file \
+                 ORDER BY b.file, b.lines DESC, b.author",
+            )
+            .map_err(db_err)?;
+        let rows = st
+            .query_map([], |r| {
+                Ok((
+                    NodeId::from_i64(r.get(0)?),
+                    r.get::<_, u32>(1)?,
+                    r.get::<_, u32>(2)?,
+                ))
+            })
+            .map_err(db_err)?;
+        let mut out: Vec<(NodeId, u32, u32)> = Vec::new();
+        for row in rows {
+            let row = row.map_err(db_err)?;
+            if out.last().is_none_or(|l| l.0 != row.0) {
+                out.push(row);
+            }
+        }
+        Ok(out)
+    }
+
     /// The files that have blame rows, in signed id order.
     pub fn blamed_files(&self) -> Result<Vec<NodeId>> {
         let mut st = self

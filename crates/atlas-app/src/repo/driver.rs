@@ -15,7 +15,7 @@ use atlas_index::measure::MeasureSummary;
 use atlas_index::{GraphChange, IndexEvent, IndexSummary, LinkChange, StopTimes, is_cancelled};
 use atlas_layout::model::{ContainerIn, Layout};
 use atlas_layout::{BatchReport, LiveLayout};
-use atlas_scene::from_graph::{OwnedSceneInput, lens_values, load_symbols, scene_input};
+use atlas_scene::from_graph::{OwnedSceneInput, lens_values_with, load_symbols, scene_input};
 use atlas_scene::worker::{SceneMsg, SceneWorker, WorkerConfig};
 use atlas_scene::{FloorTable, SceneStage};
 
@@ -25,6 +25,7 @@ use super::pipeline::Pipeline;
 use super::place::{self, Placed};
 use super::progress::Progress;
 use super::ribbons::{self, RibbonMsg};
+use super::windows::{GitCell, GitData};
 use super::{
     HistoryUpdate, LinksUpdate, LiveChange, LiveStatus, OpenMode, OpenTiming, RepoUpdate, Waker,
     scene_lens,
@@ -56,6 +57,10 @@ pub const SLOW_CLOSE: Duration = Duration::from_millis(100);
 pub(super) enum Msg {
     Rebuild,
     Lens(atlas_api::LensId),
+    /// The time window of the Git lenses (#558).
+    Window(atlas_api::TimeWindow),
+    /// The Git values read as request number `seq` (#558).
+    Git(u64, atlas_core::Result<GitData>),
     Theme(atlas_api::Theme),
     /// Light a set of nodes, or nothing (#348).
     Highlight(Option<crate::session::HighlightAsk>),
@@ -202,6 +207,13 @@ struct State {
     history_held: bool,
     /// Feeds the search service (#424).
     search: super::search::SearchFeed,
+    /// The time window of the Git lenses (#558).
+    window: atlas_api::TimeWindow,
+    /// The Git values last read, also shared with the interface's queries.
+    git: Option<Arc<GitData>>,
+    git_cell: GitCell,
+    /// Numbers Git reads; an older answer is dropped.
+    git_seq: u64,
 }
 
 impl Driver {
@@ -255,6 +267,10 @@ impl Driver {
             history_held: false,
             // Search (#424): not ready until an index is shown.
             search: super::search::shared().attach(),
+            window: atlas_api::TimeWindow::default(),
+            git: None,
+            git_cell: GitCell::default(),
+            git_seq: 0,
             d: self,
         };
         // Dropping `s` closes the search feed, also on a panic.
@@ -536,6 +552,8 @@ impl State {
             Msg::Stop => return true,
             Msg::Rebuild => self.rebuild(),
             Msg::Lens(l) => self.set_lens(l),
+            Msg::Window(w) => self.set_window(w),
+            Msg::Git(seq, r) => self.git_read(seq, r),
             Msg::Theme(t) => self.set_theme(t),
             Msg::Highlight(ask) => {
                 self.highlight.ask = ask;
@@ -725,7 +743,8 @@ impl State {
         }
         self.d.lens = lens;
         if let Some(s) = &self.shown {
-            let values = lens_values(&s.graph, &s.input, scene_lens(lens));
+            let values =
+                lens_values_with(&s.graph, &s.input, scene_lens(lens), git_values(&self.git));
             self.scene(SceneMsg::Lens(values));
         }
     }
@@ -739,7 +758,12 @@ impl State {
         self.d.theme = theme;
         self.scene.set_ramps(super::theme_ramps(theme));
         if let Some(s) = &self.shown {
-            let values = lens_values(&s.graph, &s.input, scene_lens(self.d.lens));
+            let values = lens_values_with(
+                &s.graph,
+                &s.input,
+                scene_lens(self.d.lens),
+                git_values(&self.git),
+            );
             self.scene(SceneMsg::Lens(values));
         }
     }
@@ -882,7 +906,12 @@ impl State {
             self.log(&format!("could not save the layout lock: {e}"));
         }
         let input = scene_input(&graph, &placed.layout);
-        let lens = lens_values(&graph, &input, scene_lens(self.d.lens));
+        let lens = lens_values_with(
+            &graph,
+            &input,
+            scene_lens(self.d.lens),
+            git_values(&self.git),
+        );
         self.input_version += 1;
         match self.scene.stage() {
             None => self.scene(SceneMsg::Build {
@@ -910,8 +939,10 @@ impl State {
             files,
             world: nav_world(&input.source.city, &placed.layout, &placed.names),
         });
-        self.emit(RepoUpdate::Lenses(super::lenses::lens_infos(
-            &graph, &input,
+        self.emit(RepoUpdate::Lenses(super::lenses::lens_infos_with(
+            &graph,
+            &input,
+            self.git.as_deref(),
         )));
         let first_plots =
             first_plots.unwrap_or_else(|| self.d.opened.elapsed().as_secs_f64() * 1e3);
@@ -930,7 +961,9 @@ impl State {
         self.links.edges = graph.out.target.len() as u64;
         let graph = Arc::new(graph);
         let input = Arc::new(input);
-        let nodes = Arc::new(RepoNodes::new(self.d.root.clone(), graph.clone()));
+        let nodes = Arc::new(
+            RepoNodes::new(self.d.root.clone(), graph.clone()).with_git(self.git_cell.clone()),
+        );
         self.shown = Some(Shown {
             graph: graph.clone(),
             input: input.clone(),
@@ -963,6 +996,8 @@ impl State {
         self.publish_links(phase, None);
         // Highways after the buildings, on their own thread (#454).
         self.send_ribbons(RibbonMsg::Source { graph, input });
+        // The Git lenses' values, from the history the store holds (#558).
+        self.request_git();
         self.start_live();
     }
 
@@ -1369,12 +1404,72 @@ impl State {
             }
         }
         let now = self.now_ms();
+        let data_changed = h.data_changed;
         self.history = h;
+        if data_changed {
+            // New commit counts, times or blame: read the Git lenses'
+            // values again (#558).
+            self.request_git();
+        }
         if urgent || now - self.history_ms >= HISTORY_GAP_MS {
             self.publish_history();
         } else {
             // Published by `flush` when the gap has passed.
             self.history_held = true;
+        }
+    }
+
+    // ------------------------------------------------------ Git lenses (#558)
+
+    fn set_window(&mut self, window: atlas_api::TimeWindow) {
+        if window == self.window {
+            return;
+        }
+        self.window = window;
+        self.request_git();
+    }
+
+    /// Reads the Git lenses' values for the window on a worker thread, from
+    /// the index as it is now. A newer request makes this one's answer
+    /// stale.
+    fn request_git(&mut self) {
+        if self.shown.is_none() || self.stopping() {
+            return;
+        }
+        self.git_seq += 1;
+        let seq = self.git_seq;
+        let path = atlas_graph::location::index_path(&self.repo_dir);
+        let window = super::scene_window(self.window);
+        let tx = self.d.tx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("atlas-git-lens".into())
+            .spawn(move || {
+                let r = Store::open_read_only(&path)
+                    .and_then(|s| super::windows::read(&s, super::windows::now(), window));
+                let _ = tx.send(Msg::Git(seq, r));
+            });
+        if let Err(e) = spawned {
+            self.log(&format!("could not start reading the git lens values: {e}"));
+        }
+    }
+
+    fn git_read(&mut self, seq: u64, r: atlas_core::Result<GitData>) {
+        if seq != self.git_seq {
+            return;
+        }
+        match r {
+            Ok(data) => {
+                let data = Arc::new(data);
+                super::windows::set(&self.git_cell, Some(data.clone()));
+                self.git = Some(data);
+                // History metrics in the graph moved with them (the history
+                // run refreshes the live index's graph first).
+                self.values_arrived(|l| l.history() != atlas_scene::lens::LensHistory::None);
+            }
+            // Counts only in the log: never a name.
+            Err(e) => {
+                self.log(&format!("could not read the git lens values: {e}"));
+            }
         }
     }
 
@@ -1464,13 +1559,22 @@ impl State {
     /// city was shown, an empty change is queued, so the next pass builds
     /// the scene input from the new graph and brings them.
     fn measures_arrived(&mut self) {
+        self.values_arrived(|l| l.def().uses_connections);
+    }
+
+    /// New values for the lenses `resend` names are in the live index's
+    /// graph or in the Git values: the shown lens is sent again when it is
+    /// one of them, and every legend.
+    fn values_arrived(&mut self, resend: fn(atlas_scene::LensId) -> bool) {
         if self.pending.is_some() {
             return;
         }
-        let LiveMode::On(li) = &self.live else {
-            return;
+        // The live index's graph, or the one shown while there is none.
+        let graph = match (&self.live, &self.shown) {
+            (LiveMode::On(li), _) => li.snapshot(),
+            (_, Some(s)) => Arc::clone(&s.graph),
+            (_, None) => return,
         };
-        let graph = li.snapshot();
         let Some(s) = self.shown.as_mut() else {
             return;
         };
@@ -1488,11 +1592,9 @@ impl State {
         }
         s.graph = Arc::clone(&graph);
         let lens = scene_lens(self.d.lens);
-        let values = lens
-            .def()
-            .uses_connections
-            .then(|| lens_values(&graph, &s.input, lens));
-        let infos = super::lenses::lens_infos(&graph, &s.input);
+        let git = git_values(&self.git);
+        let values = resend(lens).then(|| lens_values_with(&graph, &s.input, lens, git));
+        let infos = super::lenses::lens_infos_with(&graph, &s.input, self.git.as_deref());
         if let Some(v) = values {
             self.scene(SceneMsg::Lens(v));
         }
@@ -1527,7 +1629,12 @@ impl State {
         };
         let (layout, report, moved_plots) = self.relayout(&graph, &change);
         let input = scene_input(&graph, &layout);
-        let lens = lens_values(&graph, &input, scene_lens(self.d.lens));
+        let lens = lens_values_with(
+            &graph,
+            &input,
+            scene_lens(self.d.lens),
+            git_values(&self.git),
+        );
         let mut changed: Vec<u32> = change
             .added
             .iter()
@@ -1567,8 +1674,10 @@ impl State {
                 world,
             });
         }
-        self.emit(RepoUpdate::Lenses(super::lenses::lens_infos(
-            &graph, &input,
+        self.emit(RepoUpdate::Lenses(super::lenses::lens_infos_with(
+            &graph,
+            &input,
+            self.git.as_deref(),
         )));
         let parse_problems = input
             .graph_ix
@@ -1581,7 +1690,11 @@ impl State {
         let reload = live::is_structural(&change)
             || !change.symbols_changed.is_empty()
             || self.last_floors.is_none();
-        let nodes = reload.then(|| Arc::new(RepoNodes::new(self.d.root.clone(), graph.clone())));
+        let nodes = reload.then(|| {
+            Arc::new(
+                RepoNodes::new(self.d.root.clone(), graph.clone()).with_git(self.git_cell.clone()),
+            )
+        });
         let input = Arc::new(input);
         // Highways (#454): a new table when plots or nodes changed, the
         // connections compared otherwise.
@@ -1773,7 +1886,9 @@ impl State {
             self.last_floors = Some(m.clone());
             self.scene(m);
         }
-        let nodes = Arc::new(RepoNodes::new(self.d.root.clone(), Arc::new(graph)));
+        let nodes = Arc::new(
+            RepoNodes::new(self.d.root.clone(), Arc::new(graph)).with_git(self.git_cell.clone()),
+        );
         self.emit(RepoUpdate::Nodes(nodes));
     }
 
@@ -1823,6 +1938,11 @@ impl State {
         });
         written.ok().map(|()| display(&path))
     }
+}
+
+/// The Git values in `git`, for the lens table.
+fn git_values(git: &Option<Arc<GitData>>) -> Option<&atlas_scene::lens::GitValues> {
+    git.as_deref().map(|g| &g.values)
 }
 
 fn ms(since: Instant) -> f64 {

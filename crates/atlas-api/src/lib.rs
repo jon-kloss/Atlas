@@ -83,12 +83,12 @@ use specta::Type;
 mod state;
 
 pub use file::{DiskChange, Encoding, LineEnding, ReadOnlyReason, SaveOutcome};
-pub use lens::{LegendClass, LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
+pub use lens::{LegendClass, LegendEntry, LensHistory, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
 pub use state::{
     CameraSummary, ChangedFiles, DockedSizes, DropNotice, DropState, GitState, Highlight, History,
     HistoryPhase, IndexError, IndexPhase, IndexStage, IndexState, LensId, Links, LinksPhase,
     LiveUpdates, Location, MAX_HIGHLIGHT_LABEL, MAX_HIGHLIGHT_NODES, MAX_UNSAVED, MapInsets,
-    MapMode, RepoInfo, Snapshot, Theme, ZoomLevel,
+    MapMode, RepoInfo, Snapshot, Theme, TimeWindow, ZoomLevel,
 };
 
 /// A node id (SDD 5.1) as 16 lowercase hex digits.
@@ -300,6 +300,10 @@ pub enum ApiEvent {
     LensChanged {
         lens: LensId,
     },
+    /// The time window of the Git lenses changed (#558).
+    TimeWindowChanged {
+        time_window: TimeWindow,
+    },
     ModeChanged {
         mode: MapMode,
     },
@@ -402,6 +406,8 @@ pub trait Backend: Send + Sync {
     /// have, `noRepository` when none is open.
     fn preview_node(&self, node: Option<NodeId>, restore: bool) -> Result<(), ApiError>;
     fn set_lens(&self, lens: LensId) -> Result<(), ApiError>;
+    /// Sets the time window of the windowed Git lenses (#558, SDD 9).
+    fn set_time_window(&self, window: TimeWindow) -> Result<(), ApiError>;
     fn set_mode(&self, mode: MapMode) -> Result<(), ApiError>;
     fn set_theme(&self, theme: Theme) -> Result<(), ApiError>;
     /// Tells the map how much of the window the panels cover (#127), in

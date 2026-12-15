@@ -60,6 +60,24 @@ pub enum LensScale {
     None,
 }
 
+/// How a lens uses the Git history (#558): what the legend says while
+/// there is none, and whether the time window applies.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum LensHistory {
+    /// The lens does not read the history.
+    #[default]
+    None,
+    /// Commit times or counts over all time (Age).
+    Commits,
+    /// Commits inside the time window (Churn): the legend shows the
+    /// window control.
+    Window,
+    /// Blamed lines over all time (Owners, Knowledge risk): values arrive
+    /// once blame is read, and the time window does not apply.
+    Blame,
+}
+
 /// A lens as the legend and the lens panel describe it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -76,6 +94,8 @@ pub struct LensInfo {
     /// they are not found, stale while `Snapshot.links.measuresCurrent` is
     /// false.
     pub uses_connections: bool,
+    /// How the values come from the Git history (#558).
+    pub history: LensHistory,
     pub scale: LensScale,
 }
 
@@ -93,6 +113,7 @@ mod tests {
             height_means: "h".into(),
             note: None,
             uses_connections: false,
+            history: LensHistory::None,
             scale: LensScale::Sequential {
                 min: 1.0,
                 max: 900.0,
@@ -103,7 +124,7 @@ mod tests {
         assert_eq!(
             v,
             json!({"id": "size", "name": "Size", "colourMeans": "c", "heightMeans": "h",
-                   "note": null, "usesConnections": false,
+                   "note": null, "usesConnections": false, "history": "none",
                    "scale": {"kind": "sequential", "min": 1.0, "max": 900.0, "unit": "lines"}})
         );
         assert_eq!(serde_json::from_value::<LensInfo>(v).unwrap(), info);
@@ -155,6 +176,22 @@ mod tests {
         assert_eq!(
             serde_json::to_value(LensId::Dependencies).unwrap(),
             json!("dependencies")
+        );
+        assert_eq!(
+            serde_json::to_value(LensId::KnowledgeRisk).unwrap(),
+            json!("knowledgeRisk")
+        );
+        assert_eq!(
+            serde_json::to_value(LensHistory::Window).unwrap(),
+            json!("window")
+        );
+        assert_eq!(
+            serde_json::to_value(crate::TimeWindow::Days365).unwrap(),
+            json!("days365")
+        );
+        assert_eq!(
+            serde_json::to_value(crate::TimeWindow::default()).unwrap(),
+            json!("days90")
         );
     }
 }

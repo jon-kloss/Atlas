@@ -245,6 +245,16 @@ pub fn ranked_files(
     id: atlas_core::NodeId,
     lens: LensId,
 ) -> Result<(Vec<Ranked>, u32), ApiError> {
+    ranked_files_with(g, id, lens, None)
+}
+
+/// [`ranked_files`] with the Git values of the open repository (#558).
+pub fn ranked_files_with(
+    g: &Graph,
+    id: atlas_core::NodeId,
+    lens: LensId,
+    git: Option<&atlas_scene::lens::GitValues>,
+) -> Result<(Vec<Ranked>, u32), ApiError> {
     let root = g
         .ix(id)
         .filter(|ix| ix & SYMBOL_BIT == 0 && is_container(g.kind(*ix)))
@@ -255,8 +265,12 @@ pub fn ranked_files(
         for &c in g.children(n) {
             match g.kind(c) {
                 NodeKind::File => {
-                    let v =
-                        atlas_scene::from_graph::file_value(g, c, crate::repo::scene_lens(lens));
+                    let v = atlas_scene::from_graph::file_value_with(
+                        g,
+                        c,
+                        crate::repo::scene_lens(lens),
+                        git,
+                    );
                     files.push((v, c));
                 }
                 k if is_container(k) => stack.push(c),

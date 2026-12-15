@@ -77,6 +77,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       heightMeans: "Height shows how many files depend on a file, directly or through others.",
       note: null,
       usesConnections: true,
+      history: "none",
       scale: units
         ? { kind: "categorical", entries: units.names.map((name) => ({ name })), more: 0 }
         : { kind: "none" },
@@ -88,6 +89,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       heightMeans: "Height shows lines of code.",
       note: null,
       usesConnections: false,
+      history: "none",
       scale: units
         ? { kind: "sequential", min: units.minLines, max: units.maxLines, unit: "lines" }
         : { kind: "none" },
@@ -99,6 +101,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       heightMeans: "Height shows how many files need a file.",
       note: null,
       usesConnections: true,
+      history: "none",
       scale: units ? { kind: "twoHue", min: 0, max: 14, unit: "files it needs" } : { kind: "none" },
     },
     {
@@ -108,6 +111,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       heightMeans: "Height shows how many files are in its cycle.",
       note: null,
       usesConnections: true,
+      history: "none",
       scale: units
         ? {
             kind: "classes",
@@ -125,6 +129,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       heightMeans: "Height shows the lines that could be removed.",
       note: "Provisional until entry points exist (M3).",
       usesConnections: true,
+      history: "none",
       scale: units
         ? {
             kind: "classes",
@@ -135,6 +140,71 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
             ],
           }
         : { kind: "none" },
+    },
+    ...mockGitLenses(units != null),
+  ];
+}
+
+/**
+ * The Git lenses (#558) as Rust words them. Owners names invented authors
+ * only (personal data: docs/plan/m2-interface.md); the counts are made up.
+ */
+export function mockGitLenses(values: boolean): LensInfo[] {
+  const blameNote = "Uses every line as it is now; the time window does not apply.";
+  return [
+    {
+      id: "churn",
+      name: "Churn",
+      colourMeans: "Colour shows how many commits changed a file in the time window.",
+      heightMeans: "Height shows the lines added and removed in the time window.",
+      note: null,
+      usesConnections: false,
+      history: "window",
+      scale: values ? { kind: "sequential", min: 0, max: 23, unit: "commits" } : { kind: "none" },
+    },
+    {
+      id: "age",
+      name: "Age",
+      colourMeans: "Colour shows the days since a file last changed.",
+      heightMeans: "Height shows the days since a file was added.",
+      note: null,
+      usesConnections: false,
+      history: "commits",
+      scale: values
+        ? { kind: "sequential", min: 2, max: 1460, unit: "days since the last change" }
+        : { kind: "none" },
+    },
+    {
+      id: "owners",
+      name: "Owners",
+      colourMeans: "Colour shows the person with the most lines in a file, by blame.",
+      heightMeans: "Height shows how many people have changed a file.",
+      note: blameNote,
+      usesConnections: false,
+      history: "blame",
+      scale: values
+        ? {
+            kind: "classes",
+            classes: [
+              { name: "Author A", colour: "#E69F00", files: 61 },
+              { name: "Author B", colour: "#56B4E9", files: 37 },
+              { name: "Author C", colour: "#009E73", files: 15 },
+              { name: "Others", colour: null, files: 5 },
+              { name: "Not blamed", colour: "#5A6270", files: 2 },
+            ],
+          }
+        : { kind: "none" },
+    },
+    {
+      id: "knowledgeRisk",
+      name: "Knowledge risk",
+      colourMeans:
+        "Colour shows the share of a file's lines written by one person, from shared to one person.",
+      heightMeans: "Height shows the lines at risk if that person leaves.",
+      note: blameNote,
+      usesConnections: false,
+      history: "blame",
+      scale: values ? { kind: "twoHue", min: 22, max: 100, unit: "% of lines by one person" } : { kind: "none" },
     },
   ];
 }

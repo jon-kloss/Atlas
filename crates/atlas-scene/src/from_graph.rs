@@ -25,7 +25,7 @@ use atlas_layout::{City, Layout};
 
 use crate::floors::{FloorTable, SymbolIn, TableDiff};
 use crate::input::{BuildingFlags, FileIn, Shape};
-use crate::lens::{ColourDef, FileMetrics, Hues, LensId};
+use crate::lens::{ColourDef, FileMetrics, GitValue, GitValues, Hues, LensId};
 use crate::worker::{LensColour, LensInput, SceneSource};
 
 /// Lines over which a file is "very large" (SDD 21).
@@ -180,16 +180,25 @@ pub fn scene_input(graph: &Graph, layout: &Layout) -> OwnedSceneInput {
 /// Per-file lens values of `lens`, one entry per building of `input`,
 /// read with the value functions of its row in [`crate::lens::DEFS`]. A
 /// metric the graph does not hold reads as 0 (so Structure is flat until the
-/// connections are measured).
+/// connections are measured), and so does every Git value
+/// ([`lens_values_with`] reads them).
 #[must_use]
 pub fn lens_values(graph: &Graph, input: &OwnedSceneInput, lens: LensId) -> LensInput {
+    lens_values_with(graph, input, lens, None)
+}
+
+/// [`lens_values`] with the Git values of the open repository (#558).
+#[must_use]
+pub fn lens_values_with(
+    graph: &Graph,
+    input: &OwnedSceneInput,
+    lens: LensId,
+    git: Option<&GitValues>,
+) -> LensInput {
     let def = lens.def();
+    let file = |ix: Ix| GraphFile::with_git(graph, ix, git);
     let each = |f: crate::lens::defs::ValueFn| -> Arc<[f32]> {
-        input
-            .graph_ix
-            .iter()
-            .map(|&ix| f(&GraphFile(graph, ix)))
-            .collect()
+        input.graph_ix.iter().map(|&ix| f(&file(ix))).collect()
     };
     let height = each(def.height);
     let colour = match def.colour {
@@ -208,11 +217,7 @@ pub fn lens_values(graph: &Graph, input: &OwnedSceneInput, lens: LensId) -> Lens
             ..
         } => LensColour::TwoHue(each(value)),
         ColourDef::Classes { classes, class } => LensColour::Classes(
-            input
-                .graph_ix
-                .iter()
-                .map(|&ix| class(&GraphFile(graph, ix)))
-                .collect(),
+            input.graph_ix.iter().map(|&ix| class(&file(ix))).collect(),
             classes,
         ),
     };
@@ -227,25 +232,49 @@ pub fn lens_values(graph: &Graph, input: &OwnedSceneInput, lens: LensId) -> Lens
 /// list ranks by.
 #[must_use]
 pub fn file_value(graph: &Graph, ix: Ix, lens: LensId) -> f32 {
-    (lens.def().height)(&GraphFile(graph, ix))
+    file_value_with(graph, ix, lens, None)
+}
+
+/// [`file_value`] with the Git values of the open repository (#558).
+#[must_use]
+pub fn file_value_with(graph: &Graph, ix: Ix, lens: LensId, git: Option<&GitValues>) -> f32 {
+    (lens.def().height)(&GraphFile::with_git(graph, ix, git))
 }
 
 /// The class index of the file at `ix` under a class lens; `None` for a
 /// lens that does not colour by class.
 #[must_use]
 pub fn file_class(graph: &Graph, ix: Ix, lens: LensId) -> Option<u8> {
+    file_class_with(graph, ix, lens, None)
+}
+
+/// [`file_class`] with the Git values of the open repository (#558).
+#[must_use]
+pub fn file_class_with(graph: &Graph, ix: Ix, lens: LensId, git: Option<&GitValues>) -> Option<u8> {
     match lens.def().colour {
-        ColourDef::Classes { class, .. } => Some(class(&GraphFile(graph, ix))),
+        ColourDef::Classes { class, .. } => Some(class(&GraphFile::with_git(graph, ix, git))),
         _ => None,
     }
 }
 
-/// One file of the graph, read by the lens table.
-pub struct GraphFile<'a>(pub &'a Graph, pub Ix);
+/// One file of the graph, read by the lens table, with the Git values
+/// when there are any.
+pub struct GraphFile<'a>(pub &'a Graph, pub Ix, pub Option<&'a GitValues>);
+
+impl<'a> GraphFile<'a> {
+    #[must_use]
+    pub fn with_git(graph: &'a Graph, ix: Ix, git: Option<&'a GitValues>) -> Self {
+        GraphFile(graph, ix, git)
+    }
+}
 
 impl FileMetrics for GraphFile<'_> {
     fn metric(&self, key: MetricKey) -> Option<f64> {
         self.0.metric(key, self.1)
+    }
+
+    fn git(&self, value: GitValue) -> Option<f64> {
+        self.2?.value(self.0.id(self.1), self, value)
     }
 }
 

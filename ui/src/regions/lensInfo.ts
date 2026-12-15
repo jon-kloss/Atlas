@@ -1,12 +1,21 @@
 // The lens descriptions (`list_lenses`, #135) for the panel and the legend.
 // Fetched when the page starts and again when the index changes phase or the
-// layout changes (the ranges and the units follow the files), and when new
-// measures of the connections land (#444), so the legend never describes a
-// city that is gone.
+// layout changes (the ranges and the units follow the files), when new
+// measures of the connections land (#444), and when new git history lands
+// or the time window changes (#558), so the legend never describes a city
+// that is gone.
 
 import { useEffect, useState } from "react";
 import { api, type LensInfo } from "../api/client";
-import { useChangedFiles, useIndex, useLayoutGeneration, useLinks, useRepo } from "../state/selectors";
+import {
+  useChangedFiles,
+  useHistory,
+  useIndex,
+  useLayoutGeneration,
+  useLinks,
+  useRepo,
+  useTimeWindow,
+} from "../state/selectors";
 
 export interface LensInfos {
   lenses: LensInfo[];
@@ -25,6 +34,11 @@ export function useLensInfos(): LensInfos {
   const links = useLinks();
   const measured = links.measuresCurrent;
   const linksPhase = links.phase;
+  // Git lenses (#558): new history or blame, and the window.
+  const history = useHistory();
+  const historyGeneration = history.generation;
+  const historyPhase = history.phase;
+  const timeWindow = useTimeWindow();
   const [state, setState] = useState<LensInfos>({ lenses: [], failed: false, loaded: false });
   useEffect(() => {
     let live = true;
@@ -40,6 +54,6 @@ export function useLensInfos(): LensInfos {
     return () => {
       live = false;
     };
-  }, [phase, generation, repoName, changed, measured, linksPhase]);
+  }, [phase, generation, repoName, changed, measured, linksPhase, historyGeneration, historyPhase, timeWindow]);
   return state;
 }

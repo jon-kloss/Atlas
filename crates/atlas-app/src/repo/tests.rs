@@ -587,6 +587,7 @@ fn the_frame_budget_spreads_large_scenes() {
         rx,
         held: None,
         lens: LensId::Structure,
+        time_window: atlas_api::TimeWindow::default(),
         theme: atlas_api::Theme::Night,
         grain: None,
         dead: false,
@@ -1223,9 +1224,25 @@ fn a_ready_index_publishes_every_lens_with_real_scales() {
             LensId::Size,
             LensId::Dependencies,
             LensId::Cycles,
-            LensId::Unused
+            LensId::Unused,
+            LensId::Churn,
+            LensId::Age,
+            LensId::Owners,
+            LensId::KnowledgeRisk,
         ]
     );
+    // No history: the Owners legend names no author, every file is "Not
+    // blamed".
+    let LensScale::Classes { classes } = &l[7].scale else {
+        panic!("{:?}", l[7].scale);
+    };
+    assert_eq!(
+        classes.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+        ["Others", "Not blamed"]
+    );
+    assert!(classes[1].files > 0 && classes[0].files == 0);
+    assert_eq!(l[5].history, atlas_api::LensHistory::Window);
+    assert_eq!(l[0].history, atlas_api::LensHistory::None);
     assert!(
         matches!(&l[0].scale, LensScale::Categorical { entries, .. } if !entries.is_empty()),
         "{:?}",
@@ -1719,6 +1736,7 @@ fn the_grain_is_sent_once_per_change() {
         rx: out_rx,
         held: None,
         lens: LensId::Structure,
+        time_window: atlas_api::TimeWindow::default(),
         theme: atlas_api::Theme::Night,
         grain: None,
         dead: false,
