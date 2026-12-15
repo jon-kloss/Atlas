@@ -163,6 +163,13 @@ test("the legend gives the range of the height beside what height means (#564)",
   expect(screen.getByTestId("legend-range").textContent).toBe("0 to 14 files it depends on");
 });
 
+test("Size gives no second range: its height is its colour (#564)", () => {
+  const [, size] = mockLenses({ names: [], minLines: 1, maxLines: 9 });
+  render(<LegendView lens={size} active="size" links={LINKS_READY} />);
+  expect(screen.queryByTestId("legend-height-range")).toBeNull();
+  expect(screen.getByTestId("legend-range").textContent).toBe("1 to 9 lines");
+});
+
 test("the wording says which way a dependency points (#564)", () => {
   const [, , dependencies] = mockLenses({ names: [], minLines: 1, maxLines: 9 });
   render(<LegendView lens={dependencies} active="dependencies" links={LINKS_READY} />);

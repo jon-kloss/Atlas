@@ -366,7 +366,7 @@ fn two_hue_lens_runs_from_the_good_end_to_the_bad_end() {
         }
         other => panic!("{other:?}"),
     }
-    assert_eq!(l.height_unit, "files that need it");
+    assert_eq!(l.height_unit, "files that depend on it");
 }
 
 /// A highlight set dims the files outside it to their class colour's dimmed

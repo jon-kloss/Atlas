@@ -149,6 +149,13 @@ function clearHighlight() {
   });
 }
 
+/** Size's height is its colour measure: the colour range already says it. */
+function sameAsColour(lens: LensInfo): boolean {
+  const h = lens.heightRange;
+  const s = lens.scale;
+  return h != null && s.kind === "sequential" && s.min === h.min && s.max === h.max && s.unit === h.unit;
+}
+
 /** The legend of `lens` (null while the descriptions load). Pure: the tests draw it directly. */
 export function LegendView({
   lens,
@@ -179,7 +186,7 @@ export function LegendView({
           <p className="legend-means">{lens.colourMeans}</p>
           <p className="legend-means">
             {lens.heightMeans}
-            {lens.heightRange != null && measured && (
+            {lens.heightRange != null && measured && !sameAsColour(lens) && (
               <>
                 {" "}
                 <span className="quiet" data-testid="legend-height-range">
