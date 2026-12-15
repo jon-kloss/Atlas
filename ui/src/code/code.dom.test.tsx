@@ -1,7 +1,7 @@
 // The Code tab under a frozen Object.prototype (test/setup-dom.ts), with real
 // CodeMirror views in happy-dom (which has no layout: positions and scrolling
 // are checked through state, not pixels).
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -257,4 +257,34 @@ test("two overlapping requests for one file open and watch it once", async () =>
   await Promise.all([session.show(ref(1)), session.show(ref(1))]);
   expect(opens).toBe(1);
   expect(session.getSnapshot().tabs.length).toBe(1);
+});
+
+const many = (id: string) => `// ${id}\n${Array.from({ length: 50 }, (_, i) => `line ${i + 2}`).join("\n")}\n`;
+
+test("a jump marks its line, puts the cursor there, says the line, and ends with the cursor (#601)", async () => {
+  // happy-dom has no layout: give the editor a height so the scroll is applied once, as in a browser.
+  const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(300);
+  onTestFinished(() => height.mockRestore());
+  const { session } = fake(many);
+  mount(session);
+  await act(async () => session.show(ref(1), 20));
+  const marked = () => document.querySelectorAll(".cm-jump-line");
+  await waitFor(() => expect(marked().length).toBe(1));
+  expect(marked()[0].textContent).toBe("line 20");
+  expect(document.querySelector(".cm-jump-gutter")?.textContent).toBe("20");
+  const view = EditorView.findFromDOM(document.querySelector(".cm-editor") as HTMLElement)!;
+  expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(20);
+  expect(screen.getByTestId("code-note").textContent).toBe("Line 20.");
+  // Another request moves the mark.
+  await act(async () => session.show(ref(1), 3));
+  await waitFor(() => expect(marked()[0]?.textContent).toBe("line 3"));
+  expect(marked().length).toBe(1);
+  expect(screen.getByTestId("code-note").textContent).toBe("Line 3.");
+  // A cursor move ends the mark and its note.
+  act(() => view.dispatch({ selection: { anchor: 40 }, userEvent: "select" }));
+  await waitFor(() => expect(marked().length).toBe(0));
+  expect(screen.getByTestId("code-note").textContent).toBe("");
+  // A line past the end marks the last line.
+  await act(async () => session.show(ref(1), 9999));
+  await waitFor(() => expect(marked().length).toBe(1));
 });

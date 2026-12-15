@@ -41,6 +41,11 @@ export function createTauriBackend(): ApiBackend {
     async setFirstOpen(seen) {
       unwrap(await commands.setFirstOpen(seen));
     },
+    // Feature introductions (#368).
+    getIntrosSeen: async () => unwrap(await commands.getIntrosSeen()),
+    async markIntrosSeen(ids) {
+      unwrap(await commands.markIntrosSeen(ids));
+    },
     async getSnapshot() {
       return unwrap(await commands.getSnapshot());
     },

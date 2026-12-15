@@ -11,8 +11,9 @@
 //!   sentence of a README in its folder, else its shape);
 //! - the repository's own big-picture documents;
 //! - boundary sentences true by construction from file-level edges;
-//! - the six stops of the "Show me around" tour, each naming its camera
-//!   target as nodes and the features it hands the user to.
+//! - the stops of the "Show me around" tour, at most six, each naming its
+//!   camera target as nodes and the features it hands the user to; a stop
+//!   with nothing to show is left out, and with none there is no tour.
 //!
 //! Text from the repository's own files (README paragraphs, manifest
 //! descriptions) is a [`Quote`] with its path, never a sentence of Atlas's.
@@ -36,10 +37,10 @@ pub mod text;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-use atlas_core::{NodeFlags, NodeKind, RepoPath, Result};
+use atlas_core::{AtlasError, NodeFlags, NodeKind, RepoPath, Result};
 use atlas_graph::query::EdgeFilter;
 use atlas_graph::query::overview::{self, EntryKey, Overview};
-use atlas_graph::schema::meta_key;
+use atlas_graph::schema::{SCHEMA_VERSION, meta_key};
 use atlas_graph::{Graph, HistoryRow, Ix, Load, Store};
 use serde::Serialize;
 
@@ -302,6 +303,7 @@ pub struct Briefing {
     pub purposes: Vec<Purpose>,
     pub big_picture: Vec<DocLink>,
     pub boundaries: Vec<Boundary>,
+    /// The tour stops in order; only those with something to show.
     pub tour: Vec<Stop>,
 }
 
@@ -366,6 +368,57 @@ pub fn read_text(path: &Path) -> Option<String> {
         return None;
     }
     String::from_utf8(std::fs::read(path).ok()?).ok()
+}
+
+/// `Ok` when `path` is a folder to index; otherwise an
+/// [`AtlasError::Invalid`] that says why, for a one-line message (#579).
+pub fn check_folder(path: &Path) -> Result<()> {
+    match std::fs::metadata(path) {
+        Ok(m) if m.is_dir() => Ok(()),
+        Ok(_) => Err(AtlasError::Invalid(format!(
+            "{}: not a folder",
+            path.display()
+        ))),
+        Err(e) => Err(AtlasError::Invalid(format!("{}: {e}", path.display()))),
+    }
+}
+
+/// Open a stored index for the briefing, read-only. A missing path, a
+/// path that is not a regular file, a file that is not a graph store and a
+/// store of another schema version are each an [`AtlasError::Invalid`]
+/// that says why (#579); a store that cannot be read for another reason
+/// (locked, no permission) is that error, not bad input.
+pub fn open_store(path: &Path) -> Result<Store> {
+    let bad = |why: String| AtlasError::Invalid(format!("{}: {why}", path.display()));
+    match std::fs::metadata(path) {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => return Err(bad("not a file".into())),
+        Err(e) => return Err(bad(e.to_string())),
+    }
+    // A file that is not SQLite, or SQLite with no meta table, is not an
+    // index; any other error (locked, unreadable) passes through as is.
+    let mut head = [0u8; 16];
+    let read = std::fs::File::open(path)
+        .and_then(|mut f| std::io::Read::read(&mut f, &mut head))
+        .map_err(|e| AtlasError::io_at(path, &e))?;
+    if head[..read] != b"SQLite format 3\0"[..read] {
+        return Err(bad("not an Atlas index".into()));
+    }
+    let store = Store::open_read_only(path)?;
+    let version = match store.meta(meta_key::SCHEMA_VERSION) {
+        Ok(v) => v,
+        Err(e) if e.to_string().contains("no such table") => {
+            return Err(bad("not an Atlas index".into()));
+        }
+        Err(e) => return Err(e),
+    };
+    if version.as_deref() != Some(SCHEMA_VERSION.to_string().as_str()) {
+        return Err(bad(format!(
+            "an index of schema version {}, expected {SCHEMA_VERSION}",
+            version.as_deref().unwrap_or("none")
+        )));
+    }
+    Ok(store)
 }
 
 /// The briefing of a stored index. Reads the structure and edges, the
@@ -1380,6 +1433,19 @@ impl<'a> Cx<'a> {
             ));
         } else if self.ov.files.is_empty() {
             city.missing = Some(Missing::of(MissingKind::Files));
+        } else {
+            // Files only at the root, no district (#579): the city is those
+            // files, said as the parts row says them.
+            let mut top: Vec<Ix> = self
+                .g
+                .roots()
+                .filter(|&r| self.g.is_live(r) && self.g.kind(r) == NodeKind::File)
+                .collect();
+            top.sort_unstable_by(|a, b| self.g.path(*a).cmp(self.g.path(*b)));
+            city.camera = top.iter().map(|&f| self.nref(f)).collect();
+            city.focus = city.camera.iter().take(STOP_NODES).cloned().collect();
+            city.sentences
+                .extend(self.parts().sentences.into_iter().take(1));
         }
         city.handoff.push(Handoff::Map);
 
@@ -1507,7 +1573,18 @@ impl<'a> Cx<'a> {
         }
         next.handoff.push(Handoff::LearningMode);
 
-        vec![city, door, path, heart, outside, next]
+        // Only stops with something to show (#579): a stop is carried when
+        // it has a camera target, and "where next" only after another
+        // stop. A stop left out for want of data is named by its row's
+        // `missing` and the briefing's own; an empty folder has no tour.
+        let mut tour: Vec<Stop> = [city, door, path, heart, outside]
+            .into_iter()
+            .filter(|s| !s.camera.is_empty())
+            .collect();
+        if !tour.is_empty() {
+            tour.push(next);
+        }
+        tour
     }
 }
 

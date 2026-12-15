@@ -9,7 +9,7 @@ test("ready shows the file count and the parse-problem count; no AI state or age
 }) => {
   await open("problems");
   const status = page.locator('[data-region="status"]');
-  await expect(status.getByTestId("status-text")).toHaveText("Ready: 120 files");
+  await expect(status.getByTestId("status-text")).toHaveText("Ready: 3 files");
   await expect(status.getByRole("button", { name: "5 parse problems" })).toBeVisible();
   await expect(status).not.toContainText(/\bAI\b|agent/i);
   await expect(page.getByTestId("status-fps")).toHaveCount(0);
