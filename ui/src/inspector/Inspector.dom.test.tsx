@@ -478,3 +478,19 @@ test("a request made before the page loaded opens nothing (#528)", async () => {
   });
   expect(screen.queryByRole("tab", { name: "Code", selected: true })).toBeNull();
 });
+
+test("an old request in the snapshot that arrives after mount opens nothing (#528)", async () => {
+  const api = createApi(createMockBackend("inspector"));
+  held.api = api;
+  await api.subscribe(() => {});
+  await api.select(id(1));
+  await api.showCode(id(1), 2);
+  const snapshot = await api.subscribe(() => {});
+  render(<Inspector />);
+  await act(async () => {
+    atlasStore.setState({ mirror: snapshot, connection: "live" });
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  await screen.findByText("Counter");
+  expect(screen.queryByRole("tab", { name: "Code", selected: true })).toBeNull();
+});

@@ -492,8 +492,8 @@ pub trait Backend: Send + Sync {
     /// Asks every webview's inspector to open the code panel on the file
     /// `node` names (or a symbol's file) at `line`, counted from 1; the
     /// request arrives as `codeRequested` with a new `seq`. `notFound` for
-    /// an unknown node, a node that is not a file or symbol, or a line past
-    /// the end of the file; `refused` for line 0; `noRepository` when none
+    /// an unknown node, a node that is not a file or symbol, or (for a file
+    /// that can be read) a line past its end; `refused` for line 0; `noRepository` when none
     /// is open. On a failure nothing changes.
     fn show_code(&self, node: NodeId, line: u32) -> Result<(), ApiError>;
 }

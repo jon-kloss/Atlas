@@ -157,12 +157,13 @@ pub async fn show_code<R: Runtime>(
     let b = super::backend(&app)?;
     blocking(move || {
         if line > 0 && paths.file(id).is_some() {
-            let (_, read) = {
-                let r = crate::files::resolve::resolve(paths.as_ref(), id)?;
-                let read = crate::files::read_resolved(&r)?;
-                (r, read)
-            };
-            check_line(read.facts.lines, line)?;
+            // A file that cannot be read now (deleted, binary, undecodable)
+            // leaves the line unchecked: the panel says what is wrong.
+            if let Ok(r) = crate::files::resolve::resolve(paths.as_ref(), id)
+                && let Ok(read) = crate::files::read_resolved(&r)
+            {
+                check_line(read.facts.lines, line)?;
+            }
         }
         atlas_api::Backend::show_code(&b, node, line)
     })
