@@ -301,10 +301,12 @@ pub(crate) fn own_lines(
     out
 }
 
-/// Comment, attribute and decorator lines right above 1-based line
-/// `start`: the first of them, or `start` when there are none.
+/// Doc comment and attribute lines right above 1-based line `start`: the
+/// first of them, or `start` when there are none. A plain `//` comment is
+/// not one: the parser gives it to no symbol, so its words are in the
+/// file's row and its lines are the file's (#562).
 pub(crate) fn doc_start(lines: &[&str], start: u32) -> u32 {
-    const LEADS: &[&str] = &["//", "#", "/*", "*", "@", "\"\"\"", "'''", "<!--"];
+    const LEADS: &[&str] = &["///", "#[", "/**", "*", "@", "\"\"\"", "'''", "<!--"];
     let mut k = start;
     while k > 1 {
         let Some(l) = lines.get(k as usize - 2) else {

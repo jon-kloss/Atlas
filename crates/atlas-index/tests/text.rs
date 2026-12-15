@@ -623,3 +623,16 @@ fn hits_carry_the_total_of_matching_lines() {
     };
     assert_eq!(counted(&s, &root, &q, "many.rs"), (vec![1, 2, 4], 5));
 }
+
+#[test]
+fn a_plain_comment_above_a_symbol_is_a_line_of_the_file() {
+    let (_t, root) = tmp_repo();
+    put(
+        &root,
+        "notes/above.rs",
+        "// quokka one\n\n// quokka two\nfn go() {}\n",
+    );
+    let s = fresh(&root, 2);
+    let q = TextQuery::new("quokka", 50);
+    assert_eq!(counted(&s, &root, &q, "above.rs"), (vec![1, 3], 2));
+}

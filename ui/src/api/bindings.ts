@@ -1440,9 +1440,11 @@ export type TextHit = {
 	/**  Up to [`MAX_TEXT_LINES`] matching lines. */
 	lines: HitLine[],
 	/**
-	 *  How many lines of the hit match in all, those in `lines` included
-	 *  (a count, not the lines). More than `lines.len()` when some are not
-	 *  shown.
+	 *  How many distinct lines match in this hit, those in `lines` included
+	 *  (a count, not the lines): for a symbol hit the lines inside the
+	 *  symbol's own range (without the symbols nested in it), for a file hit
+	 *  the lines of the file outside its symbols. More than `lines.len()`
+	 *  when some are not shown.
 	 */
 	matchingLines: number,
 };

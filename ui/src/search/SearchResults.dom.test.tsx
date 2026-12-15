@@ -107,6 +107,8 @@ test("text: rows say how many more lines match only when there are more than are
   const rows = options();
   const texts = rows.map((r) => r.textContent ?? "");
   expect(texts.some((t) => /2 more lines/.test(t))).toBe(true);
+  expect(texts.some((t) => /1 more line$/.test(t))).toBe(true);
+  expect(texts.some((t) => /1 more lines/.test(t))).toBe(false);
   expect(texts.some((t) => !/more line/.test(t))).toBe(true);
 });
 
