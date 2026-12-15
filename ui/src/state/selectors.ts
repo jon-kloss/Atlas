@@ -11,6 +11,7 @@ import type {
   DockedSizes,
   CameraSummary,
   ChangedFiles,
+  CodeRequest,
   DiskChange,
   DropState,
   Highlight,
@@ -68,6 +69,7 @@ const pick = {
   drop: field("drop"),
   unsaved: field("unsaved"),
   closeRequest: field("closeRequest"),
+  codeRequest: field("codeRequest"),
   seq: field("seq"),
 };
 
@@ -144,6 +146,8 @@ export const useDrop = (store: AtlasStore = atlasStore): DropState => useStore(s
 export const useUnsaved = (store: AtlasStore = atlasStore): NodeId[] => useStore(store, pick.unsaved);
 /** Counts the window's close requests held back for unsaved edits (#144). */
 export const useCloseRequest = (store: AtlasStore = atlasStore): number => useStore(store, pick.closeRequest);
+/** The last request to show code at a line (#528); `null` before the first. */
+export const useCodeRequest = (store: AtlasStore = atlasStore): CodeRequest | null => useStore(store, pick.codeRequest) ?? null;
 /** The `seq` of the last event in the mirror. */
 export const useSeq = (store: AtlasStore = atlasStore): number => useStore(store, pick.seq);
 export const useConnection = (store: AtlasStore = atlasStore): Connection =>

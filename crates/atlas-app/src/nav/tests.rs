@@ -659,6 +659,7 @@ fn laying_out_a_city_publishes_the_levels_it_has() {
     s.set_repo(Some(atlas_api::RepoInfo {
         name: "r".into(),
         branch: None,
+        detached_at: None,
         root_label: "r".into(),
         levels: Vec::new(),
         git: atlas_api::GitState::None,
@@ -692,6 +693,7 @@ fn a_later_repository_update_keeps_the_levels_of_the_laid_out_city() {
     let mut info = atlas_api::RepoInfo {
         name: "r".into(),
         branch: None,
+        detached_at: None,
         root_label: "r".into(),
         levels: atlas_api::RepoInfo::all_levels(),
         git: atlas_api::GitState::None,

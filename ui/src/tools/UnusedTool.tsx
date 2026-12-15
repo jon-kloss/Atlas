@@ -55,7 +55,7 @@ export function UnusedTool() {
       </h3>
       <p className="quiet">{text.hint}</p>
       <p className="quiet tool-note" data-testid="unused-provisional">
-        <strong>{text.provisional}.</strong> {lists?.note ?? ""}
+        <strong>{text.provisional}.</strong> {lists?.note || text.provisionalWhy}
       </p>
       <p className="quiet tool-note" data-testid="unused-left-out">
         {lists?.note ? text.leftOut : text.leftOutAll}

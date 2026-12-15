@@ -80,6 +80,7 @@ pub const API_COMMANDS: &[&str] = &[
     "get_repo_overview",
     "set_unsaved",
     "confirm_close",
+    "show_code",
     "open_in_editor",
     "get_first_open",
     "set_first_open",
@@ -127,6 +128,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             get_repo_overview::<R>,
             set_unsaved::<R>,
             confirm_close::<R>,
+            files::show_code::<R>,
             open_in_editor::<R>,
             briefing::get_first_open::<R>,
             briefing::set_first_open::<R>,
@@ -310,6 +312,9 @@ impl Backend for AppBackend {
     }
     fn confirm_close(&self, discard: bool) -> Result<(), ApiError> {
         self.session.call(SessionCommand::ConfirmClose { discard })
+    }
+    fn show_code(&self, node: NodeId, line: u32) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::ShowCode { node, line })
     }
 }
 
