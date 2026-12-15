@@ -9,6 +9,8 @@ import { atlasStore, createAtlasStore } from "../state/store";
 import { applyEvent } from "../state/reduce";
 import { Inspector } from "../inspector/Inspector";
 import { tourStore, createTourStore } from "./store";
+import { noteLit } from "../state/litSet";
+import { BRIEFING_LIB } from "../api/mock/briefing";
 
 const held = vi.hoisted(() => ({ api: undefined as unknown as Api }));
 vi.mock("../api/client", async (original) => ({
@@ -194,6 +196,7 @@ test("leaving the tour never clears a set the user lit since", async () => {
   fireEvent.click(screen.getByTestId("tour-next"));
   fireEvent.click(within(screen.getByTestId("tour-card")).getByRole("button", { name: "Explore from here" }));
   await settle();
+  noteLit("Search: store");
   await act(async () => {
     await api.setHighlight("Search: store", ["0000000000000084"]);
   });
@@ -243,4 +246,97 @@ test("a stop hands off to the search box: the box opens and the tour pauses", as
   await settle();
   expect(atlasStore.getState().local.searchOpen).toBe(true);
   expect(tourStore.getState().tour).toEqual({ status: "paused", stop: 4 });
+});
+
+// Bug #578: focus, the way back, stop 6 and the empty states.
+const start = async () => {
+  fireEvent.click(await screen.findByRole("button", { name: /Show me around/ }));
+  await settle();
+};
+
+test("closing the tour by Escape, Close, Finish or Skip puts the focus on a button, not the page body (#578)", async () => {
+  await open();
+  await start();
+  fireEvent.keyDown(screen.getByTestId("tour-card"), { key: "Escape" });
+  await settle();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: /Return to the tour \(stop 1 of 6\)/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Return to the tour/ }));
+  await settle();
+  fireEvent.click(within(screen.getByTestId("tour-card")).getByRole("button", { name: "Close tour" }));
+  await settle();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: /Return to the tour/ }));
+  // Finish.
+  fireEvent.click(screen.getByRole("button", { name: /Return to the tour/ }));
+  await settle();
+  for (let i = 0; i < 6; i++) {
+    fireEvent.click(within(screen.getByTestId("tour-card")).getByTestId("tour-next"));
+    await settle();
+  }
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Show me around again" }));
+});
+
+test("Skip puts the focus on the quiet 'again' button (#578)", async () => {
+  await open();
+  fireEvent.click(within(await screen.findByTestId("tour-offer")).getByRole("button", { name: "Skip" }));
+  await settle();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Show me around again" }));
+});
+
+test("after 'What depends on this' the way back stays on screen over the selection (#578)", async () => {
+  const api = await open();
+  await start();
+  for (let i = 0; i < 3; i++) {
+    fireEvent.click(screen.getByTestId("tour-next"));
+    await settle();
+  }
+  expect(screen.getByTestId("tour-card").textContent).toContain("Stop 4 of 6");
+  fireEvent.click(screen.getByRole("button", { name: "What depends on this" }));
+  await settle();
+  expect(screen.queryByTestId("briefing")).toBeNull();
+  const back = screen.getByRole("button", { name: "Return to the tour (stop 4 of 6)" });
+  expect(document.activeElement).toBe(back);
+  fireEvent.click(back);
+  await settle();
+  expect((await api.getSnapshot()).selection).toBeNull();
+  expect(screen.getByTestId("tour-card").textContent).toContain("Stop 4 of 6");
+  expect(screen.queryByTestId("tour-return")).toBeNull();
+});
+
+test("stop 6 does not repeat its title in its body (#578)", async () => {
+  await open();
+  await start();
+  for (let i = 0; i < 5; i++) {
+    fireEvent.click(screen.getByTestId("tour-next"));
+    await settle();
+  }
+  const card = screen.getByTestId("tour-card");
+  expect(card.textContent).toContain("Stop 6 of 6");
+  expect(card.textContent?.match(/Where to next/g)).toHaveLength(1);
+});
+
+test("a repository with no files and no stops offers no tour (#578)", async () => {
+  await open("briefing-empty");
+  expect(await screen.findByTestId("briefing")).toBeTruthy();
+  expect(screen.queryByTestId("tour-offer")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Show me around/ })).toBeNull();
+});
+
+test("without connections the rows say so and the tour has fewer stops (#578)", async () => {
+  await open("briefing-nolinks");
+  expect(await screen.findByRole("button", { name: /Show me around \(4 stops/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "More about this repository" }));
+  expect(screen.getByRole("region", { name: "Landmarks" }).textContent).toContain("not found yet");
+});
+
+test("a set another writer lit since survives the tour closing (#578)", async () => {
+  const api = await open();
+  await start();
+  fireEvent.click(screen.getByTestId("tour-next"));
+  await settle();
+  expect((await api.getSnapshot()).highlight?.label).toBe("Tour: The front door");
+  noteLit("Search: other");
+  await api.setHighlight("Search: other", [BRIEFING_LIB.id]);
+  fireEvent.keyDown(screen.getByTestId("tour-card"), { key: "Escape" });
+  await settle();
+  expect((await api.getSnapshot()).highlight?.label).toBe("Search: other");
 });
