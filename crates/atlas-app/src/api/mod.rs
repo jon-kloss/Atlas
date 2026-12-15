@@ -11,6 +11,7 @@
 //! the API: they are a shell-private transport measured by decision 0006.
 
 mod binary;
+mod briefing;
 mod export;
 mod files;
 pub mod highlight;
@@ -30,6 +31,12 @@ use std::sync::Arc;
 use tauri::ipc::{Channel, Invoke};
 use tauri::{AppHandle, Manager, Runtime, Webview};
 use tauri_specta::{ErrorHandlingMode, collect_commands};
+
+/// The size of the `get_briefing` frame for `b`, for measurements.
+#[must_use]
+pub fn briefing_frame_len(b: &atlas_api::briefing::Briefing) -> usize {
+    briefing::briefing_frame(b).map_or(0, |f| f.len())
+}
 
 pub use binary::{BINARY_COMMANDS, FileEntry, NodePaths, node_paths, request_bytes};
 pub use hub::{EventHub, Sink};
@@ -73,7 +80,10 @@ pub const API_COMMANDS: &[&str] = &[
     "get_repo_overview",
     "set_unsaved",
     "confirm_close",
+    "show_code",
     "open_in_editor",
+    "get_first_open",
+    "set_first_open",
     "search_names",
     "search_text",
     "search_topic",
@@ -118,7 +128,10 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             get_repo_overview::<R>,
             set_unsaved::<R>,
             confirm_close::<R>,
+            files::show_code::<R>,
             open_in_editor::<R>,
+            briefing::get_first_open::<R>,
+            briefing::set_first_open::<R>,
             search::search_names::<R>,
             search::search_text::<R>,
             search::search_topic::<R>,
@@ -140,6 +153,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
         .typ::<atlas_api::overview::SymbolRow>()
         .typ::<atlas_api::NodeId>()
         .typ::<atlas_api::NodeKind>()
+        .typ::<atlas_api::briefing::Briefing>()
         .error_handling(ErrorHandlingMode::Result)
         // One shape per type: every API type has the same wire form in both
         // directions, so the `*_Serialize`/`*_Deserialize` split is noise.
@@ -298,6 +312,9 @@ impl Backend for AppBackend {
     }
     fn confirm_close(&self, discard: bool) -> Result<(), ApiError> {
         self.session.call(SessionCommand::ConfirmClose { discard })
+    }
+    fn show_code(&self, node: NodeId, line: u32) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::ShowCode { node, line })
     }
 }
 
