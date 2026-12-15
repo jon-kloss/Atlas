@@ -225,17 +225,14 @@ fn rows_without_a_report_format_stay_missing_whatever_else_is_there() {
     for what in [
         "Selection to lit",
         "Search: first results",
-        "Save to map",
-        "Cold index with links",
-        "Warm start",
         "Memory with the webview, 100,000",
         "Memory with the webview, 1,000,000",
-        "Index size",
     ] {
         assert_eq!(status(&g, what), Status::Missing, "{what}");
     }
     let c = g.counts();
     assert_eq!(c.fail + c.not_valid + c.inconclusive, 0);
+    // The four rows with a report format are missing too until a report is there.
     assert_eq!(c.missing, 8);
     assert!(!g.is_complete());
     assert!(g.summary().contains("8 missing"));
@@ -509,4 +506,331 @@ fn a_truncated_report_is_named_and_blocks() {
             .any(|w| w.contains("other.json") && w.contains("m1-mac/frame.json"))
     );
     assert!(!g.is_complete());
+}
+
+// ------------------------------------------------ index, open and save rows
+
+fn idx(label: &str, repo: &str, files: u64, source: u64, secs: f64, size: f64) -> Report {
+    let mac = label == "m1-mac";
+    let mut r = report("index-links", label, mac, "2026-12-15T09:00:00Z");
+    let rule = if source >= 100_000_000 {
+        "share_15pct"
+    } else {
+        "absolute_100mb"
+    };
+    r.params = json!({
+        "repo": repo, "repo_head": "a".repeat(40), "files": files,
+        "source_bytes": source, "size_rule": rule, "peak_method": "VmHWM",
+    });
+    let limit = if source >= 100_000_000 {
+        source as f64 * 0.15
+    } else {
+        100e6
+    };
+    r.measurements = vec![
+        m("cold_index_links_s", "s", secs, Some((5.0, LE))),
+        m(
+            "index_bytes_without_parse_cache",
+            "bytes",
+            size,
+            Some((limit, LE)),
+        ),
+        m(
+            "index_share_without_parse_cache",
+            "ratio",
+            size / source as f64,
+            None,
+        ),
+        m("parse_cache_bytes", "bytes", 1e6, None),
+        m("peak_rss_mb", "MB", 700.0, None),
+    ];
+    r
+}
+
+fn put_sizes(d: &Path, sizes: [f64; 4]) {
+    for (repo, size) in ["ripgrep", "tokio", "django", "excalidraw"]
+        .iter()
+        .zip(sizes)
+    {
+        put(
+            d,
+            &format!("m1-mac/idx-{repo}.json"),
+            &idx("m1-mac", repo, 7000, 20_000_000, 4.0, size),
+        );
+    }
+}
+
+fn open_rep(label: &str, warm_ms: Option<f64>, parsed: f64, links: bool) -> Report {
+    let mut r = report("open", label, label == "m1-mac", "2026-12-15T10:00:00Z");
+    r.params = json!({"repo": "django", "files": 7000, "links": links});
+    r.measurements = vec![m("cold.ready_ms", "ms", 9000.0, None)];
+    if let Some(w) = warm_ms {
+        r.measurements
+            .push(m("warm.ready_ms", "ms", w, Some((1000.0, LE))));
+        r.measurements
+            .push(m("warm.first_plots_ms", "ms", 300.0, None));
+        r.measurements.push(m("warm.parsed", "count", parsed, None));
+    }
+    r
+}
+
+fn live_rep(label: &str, p95: f64, links: bool) -> Report {
+    let mut r = report(
+        "live-update",
+        label,
+        label == "m1-mac",
+        "2026-12-15T11:00:00Z",
+    );
+    r.params = json!({"repo": "ripgrep", "files": 200, "links": links, "saves": 50});
+    let mut x = m("save_to_map_ms", "ms", p95, Some((150.0, LE)));
+    x.stats = Some(atlas_bench::Stats {
+        count: 50,
+        mean: 1.0,
+        p50: 1.0,
+        p95,
+        p99: p95,
+        max: p95 + 10.0,
+        min: 1.0,
+    });
+    r.measurements = vec![x];
+    r
+}
+
+#[test]
+fn cold_index_row_passes_fails_and_picks_the_report_nearest_to_10000_files() {
+    let d = full("cold");
+    put(
+        &d,
+        "m1-mac/a.json",
+        &idx("m1-mac", "ripgrep", 200, 1_000_000, 0.1, 1e6),
+    );
+    put(
+        &d,
+        "m1-mac/b.json",
+        &idx("m1-mac", "django", 7000, 20_000_000, 4.9, 1e6),
+    );
+    let g = build(&d);
+    assert_eq!(status(&g, "Cold index with links"), Status::Pass);
+    let row = g
+        .required
+        .iter()
+        .find(|r| r.what.contains("Cold index"))
+        .unwrap();
+    assert_eq!(row.value, "4.90 s");
+    assert!(row.detail.contains("django, 7000 files"), "{}", row.detail);
+    assert!(
+        row.detail.contains("peak memory 700 MB (VmHWM)"),
+        "{}",
+        row.detail
+    );
+    put(
+        &d,
+        "m1-mac/b.json",
+        &idx("m1-mac", "django", 7000, 20_000_000, 5.1, 1e6),
+    );
+    assert_eq!(status(&build(&d), "Cold index with links"), Status::Fail);
+}
+
+#[test]
+fn cold_index_row_is_not_valid_for_a_tiny_repository_and_missing_off_the_mac() {
+    let d = full("cold-small");
+    put(
+        &d,
+        "m1-mac/a.json",
+        &idx("m1-mac", "ripgrep", 200, 1_000_000, 0.1, 1e6),
+    );
+    let g = build(&d);
+    assert_eq!(status(&g, "Cold index with links"), Status::NotValid);
+    let d = full("cold-linux");
+    put(
+        &d,
+        "x/a.json",
+        &idx("cloud-linux", "django", 7000, 20_000_000, 1.0, 1e6),
+    );
+    let g = build(&d);
+    assert_eq!(status(&g, "Cold index with links"), Status::Missing);
+    assert_eq!(status(&g, "Index size"), Status::Missing);
+    assert!(
+        g.required.iter().all(|r| r.source != "x/a.json"),
+        "a container report filled a row"
+    );
+}
+
+#[test]
+fn index_size_needs_all_four_repositories_under_the_ceiling() {
+    let d = full("size");
+    put_sizes(&d, [50e6, 60e6, 70e6, 5e6]);
+    let g = build(&d);
+    assert_eq!(status(&g, "Index size"), Status::Pass);
+    let row = g
+        .required
+        .iter()
+        .find(|r| r.what.contains("Index size"))
+        .unwrap();
+    assert!(row.value.contains("tokio 60.0 MB (ok)"), "{}", row.value);
+    // One over the ceiling fails; a missing one alone is missing.
+    put_sizes(&d, [50e6, 160e6, 70e6, 5e6]);
+    assert_eq!(status(&build(&d), "Index size"), Status::Fail);
+    put_sizes(&d, [50e6, 60e6, 70e6, 5e6]);
+    std::fs::remove_file(d.join("m1-mac/idx-tokio.json")).unwrap();
+    assert_eq!(status(&build(&d), "Index size"), Status::Missing);
+}
+
+#[test]
+fn index_size_from_100_mb_of_source_is_decided_by_that_report() {
+    let d = full("size-linux");
+    put_sizes(&d, [50e6, 60e6, 70e6, 5e6]);
+    put(
+        &d,
+        "m1-mac/linux.json",
+        &idx("m1-mac", "linux", 80_000, 1_000_000_000, 4.0, 120e6),
+    );
+    let g = build(&d);
+    assert_eq!(status(&g, "Index size"), Status::Pass);
+    put(
+        &d,
+        "m1-mac/linux.json",
+        &idx("m1-mac", "linux", 80_000, 1_000_000_000, 4.0, 160e6),
+    );
+    assert_eq!(status(&build(&d), "Index size"), Status::Fail);
+}
+
+#[test]
+fn a_size_report_without_its_measurement_is_not_valid() {
+    let d = full("size-bad");
+    put_sizes(&d, [50e6, 60e6, 70e6, 5e6]);
+    let mut r = idx("m1-mac", "tokio", 7000, 20_000_000, 4.0, 1e6);
+    r.measurements
+        .retain(|x| x.id != "index_bytes_without_parse_cache");
+    put(&d, "m1-mac/idx-tokio.json", &r);
+    assert_eq!(status(&build(&d), "Index size"), Status::NotValid);
+}
+
+#[test]
+fn warm_start_passes_fails_and_is_not_valid_unless_it_was_warm() {
+    let d = full("warm");
+    put(
+        &d,
+        "m1-mac/open.json",
+        &open_rep("m1-mac", Some(900.0), 0.0, true),
+    );
+    assert_eq!(status(&build(&d), "Warm start"), Status::Pass);
+    put(
+        &d,
+        "m1-mac/open.json",
+        &open_rep("m1-mac", Some(1200.0), 0.0, true),
+    );
+    assert_eq!(status(&build(&d), "Warm start"), Status::Fail);
+    put(
+        &d,
+        "m1-mac/open.json",
+        &open_rep("m1-mac", Some(500.0), 12.0, true),
+    );
+    let g = build(&d);
+    assert_eq!(status(&g, "Warm start"), Status::NotValid);
+    let row = g.required.iter().find(|r| r.what == "Warm start").unwrap();
+    assert!(row.detail.contains("not a warm start"), "{}", row.detail);
+    put(&d, "m1-mac/open.json", &open_rep("m1-mac", None, 0.0, true));
+    assert_eq!(status(&build(&d), "Warm start"), Status::NotValid);
+    put(
+        &d,
+        "m1-mac/open.json",
+        &open_rep("cloud-linux", Some(10.0), 0.0, true),
+    );
+    assert_eq!(status(&build(&d), "Warm start"), Status::Missing);
+}
+
+#[test]
+fn save_to_map_passes_fails_and_needs_links_on() {
+    let d = full("save");
+    put(&d, "m1-mac/live.json", &live_rep("m1-mac", 120.0, true));
+    let g = build(&d);
+    assert_eq!(status(&g, "Save to map"), Status::Pass);
+    let row = g
+        .required
+        .iter()
+        .find(|r| r.what.contains("Save to map"))
+        .unwrap();
+    assert!(row.detail.contains("maximum 130.00 ms"), "{}", row.detail);
+    put(&d, "m1-mac/live.json", &live_rep("m1-mac", 151.0, true));
+    assert_eq!(status(&build(&d), "Save to map"), Status::Fail);
+    put(&d, "m1-mac/live.json", &live_rep("m1-mac", 20.0, false));
+    assert_eq!(status(&build(&d), "Save to map"), Status::NotValid);
+    put(&d, "m1-mac/live.json", &live_rep("cloud-linux", 20.0, true));
+    assert_eq!(status(&build(&d), "Save to map"), Status::Missing);
+}
+
+#[test]
+fn an_unreadable_new_report_is_named_and_blocks() {
+    let d = full("new-truncated");
+    let r = live_rep("m1-mac", 20.0, true).to_json().unwrap();
+    std::fs::write(d.join("m1-mac/live.json"), &r[..r.len() - 30]).unwrap();
+    let g = build(&d);
+    assert!(g.warnings().iter().any(|w| w.contains("m1-mac/live.json")));
+    assert!(!g.is_complete());
+}
+
+#[test]
+fn every_row_with_a_report_passing_still_leaves_the_gate_incomplete() {
+    let d = full("most");
+    put_sizes(&d, [50e6, 60e6, 70e6, 5e6]);
+    put(
+        &d,
+        "m1-mac/cold.json",
+        &idx("m1-mac", "django", 7000, 20_000_000, 4.0, 1e6),
+    );
+    put(
+        &d,
+        "m1-mac/open.json",
+        &open_rep("m1-mac", Some(900.0), 0.0, true),
+    );
+    put(&d, "m1-mac/live.json", &live_rep("m1-mac", 20.0, true));
+    let g = build(&d);
+    assert_eq!(g.counts().missing, 4);
+    assert!(!g.is_complete());
+    let out = d.join("GATE.md");
+    let o = run(&[
+        "--milestone",
+        "m2",
+        "--dir",
+        d.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+        "--require-complete",
+    ]);
+    assert!(!o.status.success());
+}
+
+#[test]
+fn a_small_repository_over_its_ceiling_still_fails_beside_a_passing_linux() {
+    let d = full("size-both");
+    put_sizes(&d, [150e6, 60e6, 70e6, 5e6]);
+    put(
+        &d,
+        "m1-mac/linux.json",
+        &idx("m1-mac", "linux", 80_000, 1_000_000_000, 4.0, 120e6),
+    );
+    assert_eq!(status(&build(&d), "Index size"), Status::Fail);
+}
+
+#[test]
+fn a_real_fail_is_not_hidden_by_a_validity_note_and_a_links_off_run_does_not_hide_a_good_one() {
+    let d = full("keep-fail");
+    put(
+        &d,
+        "m1-mac/a.json",
+        &idx("m1-mac", "ripgrep", 3000, 1_000_000, 12.0, 1e6),
+    );
+    assert_eq!(status(&build(&d), "Cold index with links"), Status::Fail);
+    put(&d, "m1-mac/live.json", &live_rep("m1-mac", 120.0, true));
+    let mut off = live_rep("m1-mac", 20.0, false);
+    off.started_utc = "2026-12-15T12:00:00Z".into();
+    put(&d, "m1-mac/live-off.json", &off);
+    assert_eq!(status(&build(&d), "Save to map"), Status::Pass);
+    put(
+        &d,
+        "m1-mac/open.json",
+        &open_rep("m1-mac", Some(1500.0), 3.0, true),
+    );
+    assert_eq!(status(&build(&d), "Warm start"), Status::Fail);
 }

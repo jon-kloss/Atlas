@@ -38,6 +38,9 @@
 //!   in the class's method resolution order. When it gives up, `self.x()`
 //!   and `cls.x()` resolve to a member of the nearest enclosing class of
 //!   the same file, and other calls go on to the core's fallbacks.
+//!   A function or class defined inside a function or method is never a
+//!   target of those fallbacks, from a file of any language (issue #461):
+//!   only the same-file step reaches it.
 //! - An import inside a function binds only in that function and its
 //!   nested definitions. `if TYPE_CHECKING:` and `try/except ImportError`
 //!   imports bind like any other; with the same name bound twice the first
@@ -354,6 +357,16 @@ impl LangState for PyState {
 
     fn value_receiver(&self, repo: &Repo, file: &FileInput, r: &Reference) -> bool {
         PyPrepared { repo, st: self }.value_receiver(file, r)
+    }
+
+    fn fallback_target(
+        &self,
+        repo: &Repo,
+        file: &FileInput,
+        r: &Reference,
+        target: SymRef,
+    ) -> bool {
+        PyPrepared { repo, st: self }.fallback_target(file, r, target)
     }
 
     /// Only Python files: the module index comes from paths and manifests,
@@ -800,6 +813,28 @@ impl Prepared for PyPrepared<'_> {
                 _ => out.import_unresolved(),
             }
         }
+    }
+
+    /// A function or class defined inside a function or method is a local
+    /// of it: no name reaches it from outside, and inside, the core's
+    /// same-file step finds it by plain name first. A call through an
+    /// attribute it was assigned to (`self.save_m2m = save_m2m`, then
+    /// `formset.save_m2m()`) is not reached either: the attribute is
+    /// untyped, so the name alone does not say the call reaches it (issue
+    /// #461). Methods of such a class stay targets: they are reached
+    /// through its instances, like any method.
+    fn fallback_target(&self, _file: &FileInput, _r: &Reference, target: SymRef) -> bool {
+        let f = self.repo.file(target.file);
+        let Some(s) = f.symbols.get(target.sym as usize) else {
+            return true;
+        };
+        let parent = s
+            .parent
+            .and_then(|p| f.symbols.get(p as usize))
+            .map(|p| p.kind);
+        !(f.lang == Lang::Python
+            && matches!(s.kind, SymbolKind::Function | SymbolKind::Class)
+            && matches!(parent, Some(SymbolKind::Function | SymbolKind::Method)))
     }
 
     fn resolve_ref(&self, file: &FileInput, r: &Reference, _bindings: &Bindings) -> Resolution {
