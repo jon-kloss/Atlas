@@ -5,10 +5,10 @@ name = "django"
 commit = "839abf0081a919cce3b73c11830df1a3482f2443"
 atlas_version = "0.0.0"
 dump_format = "atlas-graph-dump 2"
-extract_format = 14
-digest = "blake3:bb813f8b81fb43667ffb7c92a811c0086c3efb739eb43917bc14c970ad9f453a"
-dump_lines = 444992
-dump_bytes = 35160088
+extract_format = 15
+digest = "blake3:053a5aa0377f204f9e9a630ebef6a29bb96bd8be958b21a3217f2b751a7c734d"
+dump_lines = 443853
+dump_bytes = 35090127
 sample_files = 200
 
 [counts]
@@ -16,8 +16,8 @@ files = 7016
 units = 1
 modules = 3264
 symbols = 45426
-edges = 153784
-sites = 195695
+edges = 153314
+sites = 195026
 text_rows = 47754
 generated = 2
 vendored = 0
@@ -50,9 +50,9 @@ NoGrammar = 1440
 SyntaxErrors = 3
 
 [extractor_fingerprints]
-C = "42c64b3933976979"
-Rust = "abcef146c08dddc5"
-Python = "95ff6db7c4bf0cb4"
-TypeScript = "110aba2ce56b3208"
-Tsx = "110aba2ce56b3208"
-JavaScript = "0fe4eeea85478fa4"
+C = "b1207dbcd550eeaf"
+Rust = "4346cfa9de750bde"
+Python = "d4c83d14a652bef5"
+TypeScript = "0fabf503b3a18dd2"
+Tsx = "0fabf503b3a18dd2"
+JavaScript = "25350a48fb85e107"

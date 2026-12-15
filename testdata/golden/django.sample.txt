@@ -1624,7 +1624,7 @@ node 0ce00545b0a9ac53 Symbol/Method path="tests/filtered_relation/tests.py" name
 node 7e5d1b478c9c46bf File/Test path="tests/fixtures_model_package/__init__.py" name="__init__.py" parent=31178421b80a4a65 file=- lines=0-0 lang=Python flags=TEST hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
   metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 TestsReaching=0
 node f28ccea3cf73323b File/Test path="tests/flatpages_tests/test_forms.py" name="test_forms.py" parent=fa1d648d6f09f731 file=- lines=0-0 lang=Python flags=TEST hash=ca164c343b804233de1f22fbb37125888017186bbbab199220e7776af80299ad
-  metrics Loc=120 Bytes=5333 TotalLines=147 FirstCommitTime=1705522552 SymbolCount=10 FileComplexity=9 Reach=0 FanOut=12 TestsReaching=0
+  metrics Loc=120 Bytes=5333 TotalLines=147 FirstCommitTime=1705522552 SymbolCount=10 FileComplexity=9 Reach=0 FanOut=13 TestsReaching=0
 node 8a6324454fbc55fb Symbol/Class path="tests/flatpages_tests/test_forms.py" name="FlatpageAdminFormTests" parent=f28ccea3cf73323b file=f28ccea3cf73323b lines=9-147 lang=Python flags=EXPORTED hash=-
 node ba53d75f3e766bca Symbol/Method path="tests/flatpages_tests/test_forms.py" name="FlatpageAdminFormTests.setUpTestData" parent=8a6324454fbc55fb file=f28ccea3cf73323b lines=12-17 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
