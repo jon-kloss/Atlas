@@ -54,6 +54,7 @@ pub const API_COMMANDS: &[&str] = &[
     "select",
     "clear_selection",
     "set_lens",
+    "load_custom_lens",
     "list_lenses",
     "set_mode",
     "set_theme",
@@ -104,6 +105,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             select::<R>,
             clear_selection::<R>,
             set_lens::<R>,
+            load_custom_lens::<R>,
             lenses::list_lenses::<R>,
             set_mode::<R>,
             set_theme::<R>,
@@ -228,6 +230,26 @@ impl Backend for AppBackend {
     }
     fn set_lens(&self, lens: LensId) -> Result<(), ApiError> {
         self.session.call(SessionCommand::SetLens(lens))
+    }
+    fn load_custom_lens(&self, path: String) -> Result<atlas_api::CustomLensLoaded, ApiError> {
+        if self.hub.snapshot()?.repo.is_none() {
+            return Err(ApiError::new(
+                ErrorCode::NoRepository,
+                "no repository is open",
+            ));
+        }
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(std::path::PathBuf::from);
+        let parsed = crate::repo::custom_lens::read_file(&path, home.as_deref())
+            .map_err(|m| ApiError::new(ErrorCode::Refused, m))?;
+        let loaded = atlas_api::CustomLensLoaded {
+            rows: u32::try_from(parsed.values.len()).unwrap_or(u32::MAX),
+            has_height: parsed.has_height,
+        };
+        self.session
+            .call(SessionCommand::LoadCustomLens(Arc::new(parsed.values)))?;
+        Ok(loaded)
     }
     fn set_mode(&self, mode: MapMode) -> Result<(), ApiError> {
         self.session.call(SessionCommand::SetMode(mode))
@@ -425,6 +447,18 @@ pub async fn preview_node<R: Runtime>(
 #[tauri::command]
 pub async fn set_lens<R: Runtime>(app: AppHandle<R>, lens: LensId) -> Result<(), ApiError> {
     on_backend(&app, move |b| b.set_lens(lens)).await
+}
+
+/// Loads a CSV or JSON lens file as the values of the Custom lens and shows
+/// that lens (#561). The answer says how many rows it held; paths the
+/// repository does not have are counted in the lens's `note`. `refused` with
+/// a plain message for a file that cannot be used.
+#[tauri::command]
+pub async fn load_custom_lens<R: Runtime>(
+    app: AppHandle<R>,
+    path: String,
+) -> Result<atlas_api::CustomLensLoaded, ApiError> {
+    on_backend(&app, move |b| b.load_custom_lens(path)).await
 }
 
 /// Switches between the 3D map and the flat 2D plan.

@@ -371,6 +371,21 @@ export function createMockBackend(
     async setLens(lens) {
       await change("lens", lens, { type: "lensChanged", lens });
     },
+    async loadCustomLens(path) {
+      if (current().repo == null) {
+        throw new ApiFailure({ code: "noRepository", message: "no repository is open" });
+      }
+      // As Rust: a full path (or ~/), then the file. The mock has no disk:
+      // a path with "bad" in it fails with a line number, any other works.
+      if (!/^(\/|~\/|[A-Za-z]:[\\/])/.test(path.trim())) {
+        throw new ApiFailure({ code: "refused", message: "give the full path of the file (starting with / or ~/)" });
+      }
+      if (path.includes("bad")) {
+        throw new ApiFailure({ code: "refused", message: 'line 3: the value "x" is not a number (only numbers are supported)' });
+      }
+      await change("lens", "custom", { type: "lensChanged", lens: "custom" });
+      return { rows: 3, hasHeight: false };
+    },
     async listLenses() {
       // Values only while a ready index is open, as in Rust.
       // The last good city stays on the map while it updates or fails, so
