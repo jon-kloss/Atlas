@@ -69,6 +69,7 @@ pub const API_COMMANDS: &[&str] = &[
     "close_file",
     "get_overview",
     "get_repo_overview",
+    "get_history",
     "set_unsaved",
     "confirm_close",
     "open_in_editor",
@@ -112,6 +113,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             files::close_file::<R>,
             get_overview::<R>,
             get_repo_overview::<R>,
+            get_history::<R>,
             set_unsaved::<R>,
             confirm_close::<R>,
             open_in_editor::<R>,
@@ -577,6 +579,22 @@ pub async fn get_repo_overview<R: Runtime>(
 ) -> Result<atlas_api::overview::Overview, ApiError> {
     let paths = node_paths(&app)?;
     blocking(move || paths.repo_overview()).await
+}
+
+/// The History tab's data (#503, SDD 17.1): for a file (or a symbol, which
+/// answers for its file) the commits, first commit, last change, authors by
+/// lines and the files that usually change with it; for a module, unit or
+/// region the same totals below it and its busiest files. Author names, no
+/// e-mails, no commit messages. `noRepository` before the first open,
+/// `notFound` while the index is not ready or for another kind of node.
+#[tauri::command]
+pub async fn get_history<R: Runtime>(
+    app: AppHandle<R>,
+    node: NodeId,
+) -> Result<atlas_api::history::HistoryInfo, ApiError> {
+    let id = node.parse()?;
+    let paths = node_paths(&app)?;
+    blocking(move || paths.history(id)).await
 }
 
 /// Opens a file or symbol in the editor (#146, SDD 13.2): VS Code unless

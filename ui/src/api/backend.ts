@@ -13,6 +13,7 @@ import type {
   TextAnswer,
   TopicAnswer,
   FileMeta,
+  HistoryInfo,
   LensId,
   LensInfo,
   MapInsets,
@@ -121,6 +122,8 @@ export interface ApiBackend extends LinksApi {
    * `notFound` for any other node.
    */
   getOverview(node: NodeId): Promise<Overview>;
+  /** The History tab's data (#503); `notFound` for a node with no history to show. */
+  getHistory(node: NodeId): Promise<HistoryInfo>;
   /**
    * Opens a file or symbol in the editor (#146); `line` and `column` are the
    * code panel's cursor, 1-based. Rejects with `ApiFailure`: `notFound`,

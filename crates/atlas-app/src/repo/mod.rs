@@ -24,6 +24,7 @@
 
 mod driver;
 pub mod highlight;
+pub mod history;
 pub mod lenses;
 pub mod live;
 pub mod nodes;

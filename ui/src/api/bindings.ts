@@ -137,6 +137,15 @@ export const commands = {
 	 */
 	getRepoOverview: (options?: InvokeOptions) => typedError<Overview, ApiError>(__TAURI_INVOKE("get_repo_overview", undefined, options)),
 	/**
+	 * The History tab's data (#503, SDD 17.1): for a file (or a symbol, which
+	 * answers for its file) the commits, first commit, last change, authors by
+	 * lines and the files that usually change with it; for a module, unit or
+	 * region the same totals below it and its busiest files. Author names, no
+	 * e-mails, no commit messages. `noRepository` before the first open,
+	 * `notFound` while the index is not ready or for another kind of node.
+	 */
+	getHistory: (node: NodeId, options?: InvokeOptions) => typedError<HistoryInfo, ApiError>(__TAURI_INVOKE("get_history", { node }, options)),
+	/**
 	 * Marks a file as having unsaved edits in the code panel, or not (#144).
 	 * The list arrives as an `unsavedChanged` event. Marking fails with
 	 * `notFound` for a node of another kind and `refused` past 20 files; an id
@@ -287,6 +296,13 @@ export type ApiEvent =
 { type: "closeRequested"; closeRequest: number } | 
 /**  What is lit on the map changed (#348). */
 { type: "highlightChanged"; highlight?: Highlight | null };
+
+/**  What an author's share counts. */
+export type AuthorBasis = 
+/**  Lines that survive today, from blame. */
+"lines" | 
+/**  Commits, while blame is not stored. */
+"commits";
 
 /**  A note about how much Atlas could read of a file (SDD 17.3, 21). */
 export type Badge = 
@@ -596,6 +612,64 @@ export type History = {
 	generation: number,
 };
 
+/**  One author of the selection. Name only, never an e-mail address. */
+export type HistoryAuthor = {
+	name: string,
+	commits: number,
+	/**  Lines that survive today; 0 while `basis` is `commits`. */
+	lines: number,
+	/**  Share of the basis, 0 to 1. */
+	share: number | null,
+};
+
+/**
+ *  A file listed in the tab: one that changes together with the selection,
+ *  or one of the busiest of a container.
+ */
+export type HistoryFile = {
+	id: NodeId,
+	name: string,
+	path: string,
+	/**
+	 *  Commits that changed both (together), or that changed this file
+	 *  (busiest).
+	 */
+	commits: number,
+	/**
+	 *  Together: share of the selection's commits that also changed this
+	 *  file, 0 to 1. Busiest: its share of the container's changes.
+	 */
+	share: number | null,
+};
+
+/**  The History tab's data for one selection. */
+export type HistoryInfo = {
+	/**  The node asked about. */
+	node: NodeId,
+	scope: HistoryScope,
+	/**  The file a symbol's answer is about; `None` for any other node. */
+	ofFile?: NodeId | null,
+	/**
+	 *  Commits that changed the file; for a container, file changes (a commit
+	 *  that touched three files counts three times).
+	 */
+	commits: number,
+	/**  Files with history below the container; 1 or 0 for a file. */
+	files: number,
+	/**  Seconds since 1970 of the first commit and the last change. */
+	firstCommit?: number | null,
+	lastChange?: number | null,
+	/**  Authors in all, of whom the first [`MAX_AUTHORS`] are listed. */
+	authorsTotal: number,
+	basis: AuthorBasis,
+	authors: HistoryAuthor[],
+	/**  Files that usually change with this file (file scope), most first. */
+	together: HistoryFile[],
+	togetherTotal: number,
+	/**  The files of a container changed most (container scope). */
+	busiest: HistoryFile[],
+};
+
 /**
  *  Where the git history of the open repository is (#443, SDD 17.3): read
  *  in the background after the city and its connections are shown.
@@ -616,6 +690,13 @@ export type HistoryPhase =
 "noGit" | 
 /**  Reading the history failed; the details are in the log. */
 "failed";
+
+/**  What the answer is about. */
+export type HistoryScope = 
+/**  One file (a symbol answers for its file). */
+"file" | 
+/**  A module, unit or region: totals over the files below it. */
+"container";
 
 /**  A line of a file shown with a hit. */
 export type HitLine = {

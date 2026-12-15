@@ -6,6 +6,7 @@
 import type {
   Envelope,
   FileMeta,
+  HistoryInfo,
   NameAnswer,
   TextAnswer,
   TopicAnswer,
@@ -31,6 +32,11 @@ import { inShell } from "../shell.ts";
 
 export type { DockedSizeRequest } from "./backend.ts";
 export type {
+  AuthorBasis,
+  HistoryAuthor,
+  HistoryFile,
+  HistoryInfo,
+  HistoryScope,
   ApiError,
   Badge,
   HitLine,
@@ -195,6 +201,13 @@ export interface Api extends LinksApi {
   /** The inspector's overview of a file or symbol (#138). */
   getOverview(node: NodeId): Promise<Overview>;
   /**
+   * The History tab's data (#503): commits, first commit, last change,
+   * authors by lines (names only) and the files that change together with a
+   * file; totals for a module, unit or region. `notFound` for any other node
+   * or while the index is not ready.
+   */
+  getHistory(node: NodeId): Promise<HistoryInfo>;
+  /**
    * Opens a file or symbol in VS Code (or the editor `--editor` names) at
    * its line, or at the code panel's cursor (#146). Resolves once the
    * launch was handed to the system.
@@ -270,6 +283,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     forgetRecent: async (id) => (await backend).forgetRecent(id),
     listParseProblems: async () => (await backend).listParseProblems(),
     getOverview: async (node) => (await backend).getOverview(node),
+    getHistory: async (node) => (await backend).getHistory(node),
     openInEditor: async (node, line, column) => (await backend).openInEditor(node, line, column),
     listSymbols: async (file) => (await backend).listSymbols(file),
     getRepoOverview: async () => (await backend).getRepoOverview(),
@@ -332,6 +346,7 @@ export const api: Api = createApi({
   forgetRecent: async (id) => (await backend()).forgetRecent(id),
   listParseProblems: async () => (await backend()).listParseProblems(),
   getOverview: async (node) => (await backend()).getOverview(node),
+  getHistory: async (node) => (await backend()).getHistory(node),
   openInEditor: async (node, line, column) => (await backend()).openInEditor(node, line, column),
   listSymbols: async (file) => (await backend()).listSymbols(file),
   getRepoOverview: async () => (await backend()).getRepoOverview(),

@@ -147,6 +147,39 @@ impl RepoNodes {
         self.link_query_in(cache.as_deref(), query)
     }
 
+    /// The History tab's data for `id` (#503), read from the index store
+    /// under the cache folder `ATLAS_CACHE_DIR` or the OS one names.
+    pub fn history(
+        &self,
+        id: atlas_core::NodeId,
+    ) -> Result<atlas_api::history::HistoryInfo, ApiError> {
+        let cache = atlas_graph::location::cache_root_from_env().ok();
+        self.history_in(cache.as_deref(), id)
+    }
+
+    /// As [`RepoNodes::history`], with the index under `cache_root`.
+    pub fn history_in(
+        &self,
+        cache_root: Option<&Path>,
+        id: atlas_core::NodeId,
+    ) -> Result<atlas_api::history::HistoryInfo, ApiError> {
+        let index = cache_root
+            .map(|c| {
+                atlas_graph::location::index_path(&atlas_graph::location::repo_dir(c, &self.root))
+            })
+            .filter(|p| p.is_file())
+            .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "the index cannot be read"))?;
+        super::queries::retry_busy(|| {
+            let store = atlas_graph::Store::open_read_only(&index).map_err(|e| {
+                ApiError::new(
+                    ErrorCode::Internal,
+                    format!("the index cannot be read: {e}"),
+                )
+            })?;
+            super::history::history_info(&self.graph, &store, id)
+        })
+    }
+
     /// The live file at the repository path `path`, if the graph has one.
     #[must_use]
     pub fn file_id_by_path(&self, path: &str) -> Option<atlas_core::NodeId> {
@@ -287,5 +320,12 @@ impl NodePaths for SharedPaths {
         query: &super::queries::Query,
     ) -> Result<super::queries::Answer, ApiError> {
         self.nodes()?.link_query(query)
+    }
+
+    fn history(
+        &self,
+        node: atlas_core::NodeId,
+    ) -> Result<atlas_api::history::HistoryInfo, ApiError> {
+        self.nodes()?.history(node)
     }
 }
