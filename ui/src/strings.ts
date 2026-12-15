@@ -197,6 +197,8 @@ export const inspectorStrings = {
   kindUnit: "District",
   kindRegion: "Region",
   shapeTitle: "Shape",
+  emptyNoRepo: "Open a repository to see its shape here.",
+  emptyError: "Indexing stopped, so there is no overview to show.",
   shapeLabel: "Shape of the repository",
   rowFiles: "Files",
   rowLinesTotal: "Lines of code",
