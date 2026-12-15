@@ -559,6 +559,42 @@ fn blame_fills_rows_and_metrics() {
     assert_eq!(store.blame_of(c).unwrap(), vec![(1, 1)]);
 }
 
+/// Blame progress moves inside a batch (#587): six files are one batch, and
+/// the count was 0 until the batch ended.
+#[test]
+fn blame_progress_moves_within_a_batch() {
+    need_git!();
+    let r = repo();
+    let mut store = cold(&r.root);
+    let seen = std::sync::Mutex::new(Vec::<(u64, u64)>::new());
+    let cancel = AtomicBool::new(false);
+    index_history(
+        &r.root,
+        &HistoryOptions {
+            threads: 2,
+            blame: BlameMode::All,
+        },
+        &mut store,
+        &|e| {
+            if let HistoryEvent::BlameProgress { done, total } = e {
+                seen.lock().unwrap().push((done, total));
+            }
+        },
+        &cancel,
+    )
+    .unwrap();
+    let seen = seen.into_inner().unwrap();
+    assert!(seen.iter().all(|&(_, t)| t == 6), "{seen:?}");
+    let dones: Vec<u64> = seen.iter().map(|&(d, _)| d).collect();
+    assert_eq!(dones.first(), Some(&0));
+    assert_eq!(dones.last(), Some(&6));
+    assert!(dones.windows(2).all(|w| w[0] < w[1]), "{dones:?}");
+    assert!(
+        dones.iter().any(|&d| d > 0 && d < 6),
+        "no progress between 0 and 6: {dones:?}"
+    );
+}
+
 #[test]
 fn cancel_during_blame_keeps_history() {
     need_git!();
