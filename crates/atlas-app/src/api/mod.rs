@@ -16,6 +16,7 @@ mod export;
 mod files;
 pub mod highlight;
 mod hub;
+mod intros;
 pub mod lenses;
 mod links;
 mod minimap;
@@ -80,9 +81,12 @@ pub const API_COMMANDS: &[&str] = &[
     "get_repo_overview",
     "set_unsaved",
     "confirm_close",
+    "show_code",
     "open_in_editor",
     "get_first_open",
     "set_first_open",
+    "get_intros_seen",
+    "mark_intros_seen",
     "search_names",
     "search_text",
     "search_topic",
@@ -127,9 +131,12 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             get_repo_overview::<R>,
             set_unsaved::<R>,
             confirm_close::<R>,
+            files::show_code::<R>,
             open_in_editor::<R>,
             briefing::get_first_open::<R>,
             briefing::set_first_open::<R>,
+            intros::get_intros_seen::<R>,
+            intros::mark_intros_seen::<R>,
             search::search_names::<R>,
             search::search_text::<R>,
             search::search_topic::<R>,
@@ -310,6 +317,9 @@ impl Backend for AppBackend {
     }
     fn confirm_close(&self, discard: bool) -> Result<(), ApiError> {
         self.session.call(SessionCommand::ConfirmClose { discard })
+    }
+    fn show_code(&self, node: NodeId, line: u32) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::ShowCode { node, line })
     }
 }
 

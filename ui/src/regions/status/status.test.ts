@@ -81,7 +81,7 @@ test("the SCIP label says what the index gave, or why it is not used (#457)", ()
     generation: 1,
     nodes: [],
     more: false,
-    scip: { phase: "used", file: "index.scip", documents: 0, used: 0, stale: 0, reason: null, replaced: 0, ...s },
+    scip: { phase: "used", file: "index.scip", documents: 0, used: 0, empty: 0, stale: 0, reason: null, replaced: 0, ...s },
   });
   assert.equal(scipLabel(undefined), null);
   assert.equal(scipLabel({ ...scip({}), scip: null }), null);
@@ -89,18 +89,23 @@ test("the SCIP label says what the index gave, or why it is not used (#457)", ()
   assert.equal(scipLabel(scip({ phase: "importing" })), "SCIP: using index.scip");
   assert.equal(
     scipLabel(scip({ documents: 1200, used: 1180, stale: 20 })),
-    "SCIP: 1,180 of 1,200 documents used, 20 stale",
+    "SCIP: 1,180 of 1,200 documents used, 20 skipped because the file changed after the index was made",
   );
-  assert.equal(scipLabel(scip({ documents: 1, used: 1 })), "SCIP: 1 of 1 document used, 0 stale");
+  assert.equal(scipLabel(scip({ documents: 1, used: 1 })), "SCIP: 1 of 1 document used");
   assert.equal(
     scipLabel(scip({ documents: 3, used: 3, replaced: 1 })),
-    "SCIP: 3 of 3 documents used, 0 stale; 1 file changed since, found by static analysis",
+    "SCIP: 3 of 3 documents used; 1 file changed since, found by static analysis",
   );
   assert.equal(
     scipLabel(scip({ phase: "refused", reason: "the SCIP index is refused: another repository" })),
     "SCIP not used: the SCIP index is refused: another repository",
   );
   assert.match(scipLabel(scip({ phase: "dropped" })) ?? "", /next open/);
+  // Documents that gave no connection are not called used (bug #565).
+  assert.equal(
+    scipLabel(scip({ documents: 3, used: 1, empty: 1, stale: 1 })),
+    "SCIP: 1 of 3 documents used, 1 skipped because the file changed after the index was made, 1 read but gave no exact connection",
+  );
 });
 
 test("ready says while the git history is read, after the connections' words (#443)", () => {

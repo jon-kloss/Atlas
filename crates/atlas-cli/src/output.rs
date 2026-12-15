@@ -280,6 +280,7 @@ fn links_json(l: &LinkSummary, bytes: &[(String, u64)], source_bytes: u64) -> Va
             "tool_version": c.tool_version,
             "documents": c.documents,
             "used": c.used,
+            "empty": c.empty,
             "stale": c.stale,
             "unusable": c.unusable,
             "unmatched": c.unmatched,
@@ -392,16 +393,27 @@ pub fn to_text(r: &Report) -> String {
         );
         if let Some(c) = &l.scip {
             o += &format!(
-                "scip:        {} documents used, {} skipped, {} exact edges\n",
+                "scip:        {} of {} documents gave exact edges ({} exact {})\n",
                 c.used,
-                c.stale + c.unusable + c.unmatched,
-                c.exact_edges
+                c.documents,
+                c.exact_edges,
+                if c.exact_edges == 1 { "edge" } else { "edges" }
             );
-            if c.stale > 0 {
-                o += &format!(
-                    "             {} skipped as stale (file differs from the index)\n",
-                    c.stale
-                );
+            for (n, what) in [
+                (
+                    c.empty,
+                    "read but gave no exact edge (nothing in them matched a symbol)",
+                ),
+                (
+                    c.stale,
+                    "skipped because the file changed after the index was made",
+                ),
+                (c.unusable, "skipped because Atlas could not read the file"),
+                (c.unmatched, "skipped because Atlas has no file for them"),
+            ] {
+                if n > 0 {
+                    o += &format!("             {n} {what}\n");
+                }
             }
         }
     }

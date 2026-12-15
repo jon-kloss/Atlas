@@ -29,6 +29,7 @@ import type { FileFrame, NodeListFrame, RectsFrame, SpansFrame } from "./frame.t
 import type { ApiBackend, DockedSizeRequest } from "./backend.ts";
 import { linksVia, type LinksApi } from "./links.ts";
 import { briefingVia, type BriefingApi } from "./briefing.ts";
+import { introsVia, type IntrosApi } from "./intros.ts";
 import { chooseBackend } from "./choose.ts";
 import { createEnvelopeFilter } from "./subscription.ts";
 import { inShell } from "../shell.ts";
@@ -61,6 +62,7 @@ export type {
   TourStop,
   CameraSummary,
   ChangedFiles,
+  CodeRequest,
   DiskChange,
   DockedSizes,
   DropNotice,
@@ -112,7 +114,7 @@ export type {
 export type { FileFrame, NodeListFrame, NodeRow, RectsFrame, SpansFrame } from "./frame.ts";
 export { ApiFailure } from "./backend.ts";
 
-export interface Api extends LinksApi, BriefingApi {
+export interface Api extends LinksApi, BriefingApi, IntrosApi {
   getSnapshot(): Promise<Snapshot>;
   /**
    * Resolves with the snapshot, then calls `onEnvelope` for each later event,
@@ -251,6 +253,8 @@ export interface Api extends LinksApi, BriefingApi {
    */
   setUnsaved(node: NodeId, unsaved: boolean): Promise<void>;
   confirmClose(discard: boolean): Promise<void>;
+  /** Opens the code panel of every inspector on the file at a line (#528). */
+  showCode(node: NodeId, line: number): Promise<void>;
 }
 
 async function load(): Promise<ApiBackend> {
@@ -266,6 +270,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
   return {
     ...linksVia(async () => backend),
     ...briefingVia(async () => backend),
+    ...introsVia(async () => backend),
     async getSnapshot() {
       return (await backend).getSnapshot();
     },
@@ -322,6 +327,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     highlightText: async (node, text) => (await backend).highlightText(node, text),
     setUnsaved: async (node, unsaved) => (await backend).setUnsaved(node, unsaved),
     confirmClose: async (discard) => (await backend).confirmClose(discard),
+    showCode: async (node, line) => (await backend).showCode(node, line),
   };
 }
 
@@ -338,6 +344,7 @@ function backend(): Promise<ApiBackend> {
 export const api: Api = createApi({
   ...linksVia(backend),
   ...briefingVia(backend),
+  ...introsVia(backend),
   getSnapshot: async () => (await backend()).getSnapshot(),
   subscribe: async (cb) => (await backend()).subscribe(cb),
   select: async (id) => (await backend()).select(id),
@@ -387,6 +394,7 @@ export const api: Api = createApi({
   highlightText: async (node, text) => (await backend()).highlightText(node, text),
   setUnsaved: async (node, unsaved) => (await backend()).setUnsaved(node, unsaved),
   confirmClose: async (discard) => (await backend()).confirmClose(discard),
+  showCode: async (node, line) => (await backend()).showCode(node, line),
 });
 
 /**

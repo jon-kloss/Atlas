@@ -141,6 +141,19 @@ pub fn run(args: &IndexArgs) -> ExitCode {
         let events = |e: atlas_index::LinkEvent| progress.borrow_mut().link_event(&e);
         match index_links(&lopts, store, &events, &cancel) {
             Ok(l) => Some((l, link_table_bytes(store))),
+            // A SCIP refusal starts with what is wrong, with no internal
+            // prefixes, and says what to do.
+            Err(atlas_core::AtlasError::Invalid(m))
+                if args.scip.is_some() && m.contains("SCIP") =>
+            {
+                let todo = if m.starts_with("cannot read") {
+                    "Check the path and that the file is a SCIP index, or run without --scip."
+                } else {
+                    "Make the SCIP index again from this folder as it is now, or run without --scip."
+                };
+                eprintln!("atlas: {}. {todo}", clean(m.trim_end_matches('.')));
+                return ExitCode::from(FAILED);
+            }
             Err(e) => return failed(&format!("resolve: {e}")),
         }
     } else {

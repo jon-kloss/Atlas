@@ -28,6 +28,8 @@ let widenedFrom: number | null = null;
 export type CodeTarget = Pick<NodeRef, "id" | "kind" | "name" | "path"> & {
   /** A file opens at this line (1-based), e.g. a connection's first site (#448). */
   line?: number;
+  /** A session code request's `seq` (#528): the same line asked twice shows again. */
+  seq?: number;
 };
 
 interface Props {
@@ -103,7 +105,7 @@ export function CodeTab({ target, session: s = session }: Props) {
     };
   }, [s]);
 
-  const targetId = target ? `${target.id}:${target.line ?? ""}` : null;
+  const targetId = target ? `${target.id}:${target.line ?? ""}:${target.seq ?? ""}` : null;
   useEffect(() => {
     if (!target) return;
     let live = true;
@@ -254,6 +256,8 @@ function noteText(note: FileNote): string {
       return t.deletedOnDisk;
     case "saveFailed":
       return t.saveFailed;
+    case "jumped":
+      return t.jumpedTo(note.line);
     case "refused":
       return t.refused[note.reason];
   }

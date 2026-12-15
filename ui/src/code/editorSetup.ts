@@ -19,6 +19,7 @@ import { bracketMatching, indentOnInput, indentUnit } from "@codemirror/language
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { highlightExtension } from "./highlight.ts";
 import type { Indent } from "./indent.ts";
+import { jumpMark, jumpMarkTheme } from "./jumpMark.ts";
 
 /**
  * Colours and sizes come from CSS variables, so a theme change needs no new
@@ -69,6 +70,7 @@ const theme = EditorView.theme({
   ".cm-textfield:focus, .cm-button:focus-visible": { outline: "2px solid var(--focus-ring)", outlineOffset: "1px" },
   ".cm-panel.cm-search label": { color: "var(--quiet-text)", fontSize: "var(--text-sm)" },
   ".cm-panel.cm-search [name=close]": { color: "var(--quiet-text)" },
+  ...jumpMarkTheme,
 });
 
 /** The nonce Tauri put on the page's `<style>` element, or "" (dev server, tests). */
@@ -111,6 +113,7 @@ export function readOnlyExtensions(nonce: string = pageStyleNonce(), readOnly = 
     highlightSelectionMatches(),
     keymap.of([...defaultKeymap, ...searchKeymap]),
     highlightExtension,
+    jumpMark,
     theme,
     ...(nonce ? [EditorView.cspNonce.of(nonce)] : []),
   ];
@@ -156,6 +159,7 @@ export function editableExtensions(indent: Indent, hooks: EditHooks, nonce: stri
     ]),
     EditorView.updateListener.of(hooks.update),
     highlightExtension,
+    jumpMark,
     theme,
     ...(nonce ? [EditorView.cspNonce.of(nonce)] : []),
   ];
