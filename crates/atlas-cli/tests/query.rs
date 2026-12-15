@@ -430,3 +430,28 @@ fn symbol_messages_say_what_to_type() {
     assert!(err.contains("(lines 2, 4)"), "{err}");
     assert!(err.contains("the answer is for the whole file"), "{err}");
 }
+
+#[test]
+fn unused_says_when_the_symbol_count_is_capped() {
+    // More than 65,535 symbols with one name and kind in one file share an
+    // id, so only 65,536 are stored: the answer must say so (bug #588).
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    fs::write(repo.join("a.rs"), "fn a(){}\n".repeat(70_000)).unwrap();
+    let e = Env {
+        cache: tmp.path().join("cache"),
+        repo,
+        _tmp: tmp,
+    };
+    index(&e, true);
+    let v = q(&e, "unused", &[]);
+    assert_eq!(v["unused_symbols"], 65_536);
+    assert_eq!(v["capped"], true);
+    assert_eq!(v["symbols_not_stored"], 70_000 - 65_536);
+    // A repository under the limit carries no such field.
+    let small = env();
+    index(&small, true);
+    let v = q(&small, "unused", &[]);
+    assert!(v.get("capped").is_none() && v.get("symbols_not_stored").is_none());
+}
