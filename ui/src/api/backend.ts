@@ -162,7 +162,7 @@ export interface ApiBackend extends LinksApi, BriefingApi, IntrosApi {
    * node list: `name` is the path, `value` the lens value, most first, ties by
    * path; `meta.total` counts all of its files (#139).
    */
-  listRankedFiles(container: NodeId, lens: LensId): Promise<NodeListFrame>;
+  listRankedFiles(container: NodeId | null, lens: LensId): Promise<NodeListFrame>;
   /**
    * Search (#424). Names answer on every keystroke; text and topics after a
    * 150 ms pause. A newer request of a kind makes the older one resolve with
