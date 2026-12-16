@@ -57,6 +57,29 @@ test("nothing selected shows the repository's Shape once the index is ready", as
   expect(document.body.textContent).not.toMatch(/archetype|entry points|bridges|owners|summary/i);
 });
 
+test("nothing selected: the top list is a section under the facts, at most 20 rows that fly to their file", async () => {
+  await open();
+  const shape = await screen.findByTestId("repo-overview");
+  const list = await within(shape).findByRole("region", { name: /ranked by the/ });
+  expect(within(list).getByRole("heading").textContent).toBe("Top files by Structure");
+  await waitFor(() => expect(within(list).getAllByTestId("ranked-row").length).toBeGreaterThan(0));
+  expect(within(list).getAllByTestId("ranked-row").length).toBeLessThanOrEqual(20);
+  // Under the facts, not above them.
+  const facts = within(shape).getByLabelText("File facts");
+  expect(facts.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const fly = vi.spyOn(held.api, "flyTo");
+  fireEvent.click(within(list).getAllByTestId("ranked-row")[0]);
+  await waitFor(() => expect(fly).toHaveBeenCalled());
+});
+
+test("nothing selected: the top list follows the lens, in its unit", async () => {
+  const api = await open();
+  await api.setLens("size");
+  const list = await screen.findByTestId("ranked-list");
+  await waitFor(() => expect(within(list).getAllByTestId("ranked-row")[0].getAttribute("aria-label")).toMatch(/lines/));
+  expect(screen.getByRole("heading", { name: "Top files by Size" })).toBeTruthy();
+});
+
 test("nothing selected shows nothing while the repository is still indexing", async () => {
   await open();
   await screen.findByTestId("repo-overview");

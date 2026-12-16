@@ -476,13 +476,28 @@ mod containers_tests {
         let agg = Aggregates::build(&g);
         assert!(container_overview(&g, &agg, NodeId(10)).is_err());
         assert!(container_overview(&g, &agg, NodeId(999)).is_err());
-        assert!(ranked_files(&g, NodeId(10), LensId::Size).is_err());
+        assert!(ranked_files(&g, Some(NodeId(10)), LensId::Size).is_err());
+    }
+
+    #[test]
+    fn ranked_without_a_container_covers_every_file() {
+        let g = graph();
+        let (rows, total) = ranked_files(&g, None, LensId::Size).unwrap();
+        let (below, below_total) = ranked_files(&g, Some(NodeId(2)), LensId::Size).unwrap();
+        // The fixture is small: the top list holds all of it, ordered as a container's list.
+        assert_eq!(total as usize, rows.len());
+        assert!(total >= below_total);
+        assert!(rows.len() >= 5);
+        assert!(below.iter().all(|b| rows.iter().any(|r| r.id == b.id)));
+        assert!(rows.windows(2).all(
+            |w| w[0].value > w[1].value || (w[0].value == w[1].value && w[0].path <= w[1].path)
+        ));
     }
 
     #[test]
     fn ranked_by_size_descending_ties_by_path_and_asset_last() {
         let g = graph();
-        let (rows, total) = ranked_files(&g, NodeId(2), LensId::Size).unwrap();
+        let (rows, total) = ranked_files(&g, Some(NodeId(2)), LensId::Size).unwrap();
         assert_eq!(total, 5);
         let got: Vec<_> = rows.iter().map(|r| (r.path.as_str(), r.value)).collect();
         assert_eq!(
@@ -506,14 +521,14 @@ mod containers_tests {
             (NodeId(15), MetricKey::Reach, 1.0),
             (NodeId(15), MetricKey::FanIn, 2.0),
         ]);
-        let (rows, _) = ranked_files(&g, NodeId(3), LensId::Structure).unwrap();
+        let (rows, _) = ranked_files(&g, Some(NodeId(3)), LensId::Structure).unwrap();
         let got: Vec<_> = rows.iter().map(|r| (r.path.as_str(), r.value)).collect();
         assert_eq!(
             got[..2],
             [("app/src/b.py", 3.0), ("app/src/z.rs", 1.0)],
             "{got:?}"
         );
-        let (rows, _) = ranked_files(&g, NodeId(3), LensId::Dependencies).unwrap();
+        let (rows, _) = ranked_files(&g, Some(NodeId(3)), LensId::Dependencies).unwrap();
         assert_eq!(
             (rows[0].path.as_str(), rows[0].value),
             ("app/src/z.rs", 2.0)
@@ -549,7 +564,7 @@ mod containers_tests {
     #[test]
     fn structure_lens_ranks_by_path_with_zero_values() {
         let g = graph();
-        let (rows, _) = ranked_files(&g, NodeId(3), LensId::Structure).unwrap();
+        let (rows, _) = ranked_files(&g, Some(NodeId(3)), LensId::Structure).unwrap();
         let got: Vec<_> = rows.iter().map(|r| (r.path.as_str(), r.value)).collect();
         assert_eq!(
             got,

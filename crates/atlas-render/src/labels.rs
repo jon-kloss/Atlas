@@ -5,7 +5,9 @@
 //! [`MapRenderer`](crate::MapRenderer) runs both every frame once a label
 //! source is set ([`MapRenderer::set_label_source`](crate::MapRenderer::set_label_source)).
 
-use atlas_scene::{Focus, LabelFace, LabelSource, LabelStats, Labeler, PlacedLabel, TextMeasure};
+use atlas_scene::{
+    Focus, LabelFace, LabelKind, LabelSource, LabelStats, Labeler, PlacedLabel, TextMeasure,
+};
 use glam::Vec2;
 
 use crate::clock::AnimId;
@@ -48,23 +50,44 @@ impl TextMeasure for FontMeasure {
     }
 }
 
-/// Label fill and halo for `theme`. Night is what the labels are authored
-/// in; Blueprint is light ground, so labels take the theme's ink (quiet ink
-/// for the dimmest kind) and a halo in the ground colour.
-fn themed(colour: [u8; 4], theme: &crate::Theme) -> ([u8; 4], [u8; 4]) {
+/// Opacity of the box behind a landmark's name or a hub's mark (#604):
+/// the ground colour, so the label reads over bright ribbons.
+pub const BACKING_ALPHA: u8 = 0xD8;
+
+/// Label fill, halo and backing box for a label of `kind` and authored
+/// `colour` in `theme`. Night is what the labels are authored in; Blueprint
+/// is light ground, so labels take the theme's ink (quiet ink for the
+/// dimmest kind) and a halo in the ground colour. Landmark names and hub
+/// marks take the theme's own colours for them in both themes, on a box of
+/// the ground colour (#604).
+fn themed(
+    kind: LabelKind,
+    colour: [u8; 4],
+    theme: &crate::Theme,
+) -> ([u8; 4], [u8; 4], Option<[u8; 4]>) {
+    let g = theme.ground;
+    let with = |c: [u8; 3]| [c[0], c[1], c[2], colour[3]];
+    let special = match kind {
+        LabelKind::Landmark => Some(theme.landmark_text),
+        LabelKind::Hub => Some(theme.hub_text),
+        _ => None,
+    };
+    if let Some(ink) = special {
+        return (
+            with(ink),
+            [g[0], g[1], g[2], DEFAULT_HALO[3]],
+            Some([g[0], g[1], g[2], BACKING_ALPHA]),
+        );
+    }
     if theme.id != crate::ThemeId::Blueprint {
-        return (colour, DEFAULT_HALO);
+        return (colour, DEFAULT_HALO, None);
     }
     let ink = if colour[..3] == [0x9A, 0xA3, 0xB2] {
         theme.quiet_text
     } else {
         theme.text
     };
-    let g = theme.ground;
-    (
-        [ink[0], ink[1], ink[2], colour[3]],
-        [g[0], g[1], g[2], DEFAULT_HALO[3]],
-    )
+    (with(ink), [g[0], g[1], g[2], DEFAULT_HALO[3]], None)
 }
 
 /// Text items for placed labels: screen-pinned at each label's baseline,
@@ -91,9 +114,10 @@ pub fn to_text_items(
             l.size_px / text_scale,
         );
         item.face = face(l.face);
-        let (colour, halo) = themed(l.colour, theme);
+        let (colour, halo, backing) = themed(l.key.kind, l.colour, theme);
         item.color = fade(colour);
         item.halo = Some(fade(halo));
+        item.backing = backing.map(fade);
         out.push(item);
     }
 }
@@ -131,15 +155,57 @@ mod tests {
     #[test]
     fn blueprint_labels_take_the_theme_ink() {
         let bp = crate::ThemeId::Blueprint.theme();
-        let (fill, halo) = themed([0xF2, 0xF4, 0xF8, 0xFF], &bp);
+        let k = LabelKind::District;
+        let (fill, halo, backing) = themed(k, [0xF2, 0xF4, 0xF8, 0xFF], &bp);
         assert_eq!(fill[..3], bp.text);
         assert_eq!(halo[..3], bp.ground);
-        let (quiet, _) = themed([0x9A, 0xA3, 0xB2, 0xFF], &bp);
+        assert_eq!(backing, None);
+        let (quiet, _, _) = themed(LabelKind::LineNumber, [0x9A, 0xA3, 0xB2, 0xFF], &bp);
         assert_eq!(quiet[..3], bp.quiet_text);
         let night = crate::ThemeId::Night.theme();
         assert_eq!(
-            themed([1, 2, 3, 255], &night),
-            ([1, 2, 3, 255], DEFAULT_HALO)
+            themed(k, [1, 2, 3, 255], &night),
+            ([1, 2, 3, 255], DEFAULT_HALO, None)
+        );
+    }
+
+    #[test]
+    fn landmarks_and_hubs_take_their_theme_colour_on_a_box() {
+        // #604: gold on Night, dark amber on Blueprint (never the plain
+        // ink), over a box of the ground colour so ribbons do not show
+        // through.
+        for theme in [crate::Theme::night(), crate::Theme::blueprint()] {
+            for (kind, want) in [
+                (LabelKind::Landmark, theme.landmark_text),
+                (LabelKind::Hub, theme.hub_text),
+            ] {
+                let (fill, halo, backing) = themed(kind, kind.colour(), &theme);
+                assert_eq!(fill[..3], want, "{:?} {kind:?}", theme.id);
+                assert_eq!(halo[..3], theme.ground);
+                let g = theme.ground;
+                assert_eq!(backing, Some([g[0], g[1], g[2], BACKING_ALPHA]));
+            }
+        }
+        let l = PlacedLabel {
+            key: atlas_scene::LabelKey {
+                kind: LabelKind::Landmark,
+                id: 1,
+                floor: 0,
+            },
+            text: "lib.rs".into(),
+            face: LabelFace::Sans,
+            size_px: 15.0,
+            origin: [10.0, 20.0],
+            rect: [10.0, 5.0, 50.0, 24.0],
+            slot: atlas_scene::LabelSlot::Above,
+            alpha: 0.5,
+            colour: LabelKind::Landmark.colour(),
+        };
+        let mut out = Vec::new();
+        to_text_items(&[l], 1.0, &crate::Theme::blueprint(), &mut out);
+        assert_eq!(
+            out[0].backing.unwrap()[3],
+            (f32::from(BACKING_ALPHA) * 0.5).round() as u8
         );
     }
 

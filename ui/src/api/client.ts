@@ -263,7 +263,7 @@ export interface Api extends LinksApi, BriefingApi, IntrosApi {
   /** The overview with nothing selected: the repository's Shape facts (#139). */
   getRepoOverview(): Promise<Overview>;
   /** The files below a container ranked for `lens` (#139); see `rankedRowsOf`. */
-  listRankedFiles(container: NodeId, lens: LensId): Promise<NodeListFrame>;
+  listRankedFiles(container: NodeId | null, lens: LensId): Promise<NodeListFrame>;
   /**
    * Search (#424): names on every keystroke; text and topics after a 150 ms
    * pause. A newer request of a kind answers instead of the older one, which

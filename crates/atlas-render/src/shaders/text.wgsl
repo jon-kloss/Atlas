@@ -96,6 +96,17 @@ fn fs_text(in: VsOut) -> @location(0) vec4<f32> {
     let unit_range = vec2<f32>(globals.atlas.x) / globals.atlas.yz;
     let screen_tex = vec2<f32>(1.0) / max(fwidth(in.uv), vec2<f32>(1e-7));
     let px_range = max(0.5 * dot(unit_range, screen_tex), 1.0);
+    // A backing box (uv off the page, #604): the fill colour over the whole
+    // quad. Checked after the derivatives, which need uniform control flow.
+    // A far sentinel: under MSAA a glyph at u = 0 can be shaded a little
+    // outside its quad, at a slightly negative u.
+    if (in.uv.x < -0.5) {
+        var box_rgb = in.color.rgb * in.color.a;
+        if (globals.viewport.w > 0.5 && in.color.a > 0.0) {
+            box_rgb = linear_to_srgb(in.color.rgb) * in.color.a;
+        }
+        return vec4<f32>(box_rgb, in.color.a);
+    }
     // The halo reaches as far out as the field allows (half its range),
     // at most 2 pixels.
     let halo_px = clamp(0.5 * px_range - 0.5, 0.0, 2.0);
