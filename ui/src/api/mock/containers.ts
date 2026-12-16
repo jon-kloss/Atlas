@@ -138,8 +138,9 @@ const HEIGHT_UNIT: Record<LensId, string> = {
  * Rows as Rust sends them: most lines first for Size, ties by path. The mock
  * has no connections, so the graph lenses' values are 0.
  */
-export function mockRankedFiles(all: readonly NodeRef[], node: NodeRef, lens: LensId): NodeListFrame {
-  const files = filesOf(all, node)
+export function mockRankedFiles(all: readonly NodeRef[], node: NodeRef | null, lens: LensId): NodeListFrame {
+  // No container: every file of the repository, as the repository overview counts them.
+  const files = filesOf(all, node ?? SMALL_REGION)
     .map((f) => ({ ...f, value: lens === "size" ? f.lines : 0 }))
     .sort((a, b) => b.value - a.value || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return {

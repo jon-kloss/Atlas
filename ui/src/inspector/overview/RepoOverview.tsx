@@ -7,6 +7,7 @@ import { useChangedFiles, useIndex, useRepo } from "../../state/selectors.ts";
 import { inspectorStrings as t } from "../../strings.ts";
 import { createLatest, formatCount, formatCountText, kindOfFileLabel } from "../overview.ts";
 import { Languages } from "./Languages.tsx";
+import { TopList } from "./TopList.tsx";
 import { FirstOpenPanel } from "../../tour/FirstOpenPanel.tsx";
 
 export function RepoOverview() {
@@ -78,6 +79,7 @@ export function RepoOverview() {
           </dl>
         </section>
         )}
+        <TopList />
       </div>
     </div>
   );
