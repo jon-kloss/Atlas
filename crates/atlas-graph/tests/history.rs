@@ -103,6 +103,23 @@ fn blame_replace() {
 }
 
 #[test]
+fn blame_owners_take_the_most_lines() {
+    let mut s = store();
+    s.write(|w| {
+        w.replace_blame(A, &[(1, 10), (2, 15), (3, 15)])?;
+        w.replace_blame(B, &[(4, 1)])?;
+        w.replace_blame(C, &[(2, 3), (1, 3)])
+    })
+    .unwrap();
+    let mut owners = s.blame_owners().unwrap();
+    owners.sort();
+    // A tie goes to the lower author id.
+    assert_eq!(owners, vec![(A, 2, 15), (B, 4, 1), (C, 1, 3)]);
+    s.write(|w| w.clear_blame()).unwrap();
+    assert!(s.blame_owners().unwrap().is_empty());
+}
+
+#[test]
 fn churn_window() {
     let mut s = store();
     s.write(|w| {
@@ -210,6 +227,39 @@ fn churn_since_at_one_million_rows() {
         .map(|(_, b)| b)
         .sum();
     println!("history + history_file: {bytes} bytes for 1,000,000 rows");
+}
+
+/// #558: `blame_owners` over 100,000 blamed files with three authors each
+/// (`cargo test --release -p atlas-graph --test history -- --ignored
+/// --nocapture`). Prints the time; asserts only the row count.
+#[test]
+#[ignore = "timing"]
+fn time_blame_owners_at_100k_files() {
+    const FILES: u64 = 100_000;
+    let mut s = store_with(1..=FILES);
+    s.write(|w| {
+        for f in 1..=FILES {
+            let k = (f % 7) as u32;
+            w.replace_blame(NodeId(f), &[(1 + k, 40), (2 + k, 25), (3 + k, 5)])?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let t = std::time::Instant::now();
+    let owners = s.blame_owners().unwrap();
+    let first = t.elapsed();
+    let t = std::time::Instant::now();
+    let again = s.blame_owners().unwrap();
+    let second = t.elapsed();
+    assert_eq!(
+        (owners.len(), again.len()),
+        (FILES as usize, FILES as usize)
+    );
+    println!(
+        "blame_owners: {FILES} files, 300000 rows: {:.1} ms first, {:.1} ms again",
+        first.as_secs_f64() * 1e3,
+        second.as_secs_f64() * 1e3
+    );
 }
 
 #[test]

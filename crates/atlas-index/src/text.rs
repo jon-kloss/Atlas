@@ -9,15 +9,20 @@
 //! keeps it current then, and while a fill runs. A cold index with the
 //! switch off empties it, so it never holds words of an older parse.
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::OnceLock;
 
-use atlas_core::text::{lower, sub_words, tokens};
-use atlas_core::{NodeId, NodeKind, Result};
+use atlas_core::text::{keep, lower, sub_words, tokens};
+use atlas_core::{Lang, NodeId, NodeKind, Result, Subkind};
 use atlas_graph::schema::meta_key;
 use atlas_graph::text::{TextHit, TextQuery, terms};
 use atlas_graph::{Store, WriteTx};
-use atlas_parse::FileParse;
+use atlas_parse::{
+    FileParse, Queries, RowSpan, Symbol, ThreadCtx, extract_file, fingerprints, line_rows,
+    may_have_docs,
+};
 
 /// What a cold run does with the table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,8 +130,14 @@ pub(crate) fn insert(tx: &mut WriteTx<'_>, b: &Batch) -> Result<()> {
     tx.replace_text(&rows, &[])
 }
 
-/// The file of the last hit: id, bytes, and its symbols' line ranges.
-type OpenFile = (NodeId, Vec<u8>, Vec<(u32, u32, NodeId)>);
+/// Files a query parses at most for their doc ranges when the parse cache
+/// has no entry for them (the cache off, an entry dropped, a file changed
+/// since it was indexed): about 3 ms each (0.2 s for 64), and the search cannot be
+/// stopped meanwhile. Past it, a file's symbols are taken without docs.
+pub const MAX_PARSES: u32 = 64;
+
+/// Files a query keeps read at once.
+const OPEN_FILES: usize = 32;
 
 /// Lines of a hit shown at most.
 pub const MAX_LINES: usize = 3;
@@ -139,9 +150,16 @@ pub const MAX_LINES: usize = 3;
 /// keeps no positions, so a phrase is checked against the file: candidates
 /// are read until `q.limit` hits are confirmed or [`PHRASE_CANDIDATES`]
 /// have been looked at. A hit's lines are those holding a phrase's first
-/// word, or without phrases any of the query's words, inside the hit's own
-/// lines (a symbol's lines without those of symbols nested in it; for a
-/// file, the lines outside its symbols).
+/// word, or without phrases what each of the query's words matched in the
+/// row ([`term_lines`]), inside the hit's own lines: the lines whose words
+/// are in its row ([`FileRows`]), a symbol's doc comment and definition
+/// without the symbols nested in it, and for a file the lines of no symbol.
+///
+/// Not faults, by design: words inside attribute arguments
+/// (`#[cfg_attr(...)]`, `#[deprecated(note = "...")]`) and regular
+/// expression literals are not indexed, so their lines never count;
+/// generated and minified files, and files of a language without a grammar
+/// (Go, for one), have no rows and so no hits.
 pub fn search(store: &Store, root: &Path, q: &TextQuery) -> Result<Vec<TextHit>> {
     let phrases = phrases(&q.text);
     let wanted = q.limit as usize;
@@ -151,7 +169,12 @@ pub fn search(store: &Store, root: &Path, q: &TextQuery) -> Result<Vec<TextHit>>
     }
     let words = query_words(&q.text, q.prefix_last);
     let mut out = Vec::new();
-    let mut files: Option<OpenFile> = None;
+    // Files read for this query, least recently used first: hits of one
+    // file are not always next to one another. Their rows are kept for the
+    // whole query (one number a line), so no file is parsed twice.
+    let mut files: Vec<(NodeId, Vec<u8>)> = Vec::new();
+    let mut rows_of: HashMap<NodeId, FileRows> = HashMap::new();
+    let mut parses = MAX_PARSES;
     for mut hit in store.search_text(&asked)? {
         if out.len() == wanted {
             break;
@@ -160,26 +183,33 @@ pub fn search(store: &Store, root: &Path, q: &TextQuery) -> Result<Vec<TextHit>>
             continue;
         };
         let file = node.file.unwrap_or(node.id);
-        if files.as_ref().map(|f| f.0) != Some(file) {
-            let Some(frow) = store.node(file)? else {
-                continue;
-            };
-            let bytes = read_regular(&frow.path.to_os(root));
-            let text = String::from_utf8_lossy(&bytes);
-            let lines: Vec<&str> = text.split('\n').collect();
-            // A symbol's doc comment is in its row (atlas-parse gives it the
-            // words), so its lines start at the comment above it.
-            let spans = store
-                .symbols_of(file)?
-                .into_iter()
-                .map(|s| (doc_start(&lines, s.start_line), s.end_line, s.id))
-                .collect();
-            files = Some((file, bytes, spans));
-        }
-        let Some((_, bytes, spans)) = files.as_ref() else {
+        let at = match files.iter().position(|f| f.0 == file) {
+            Some(i) => {
+                // Least recently used goes first.
+                let f = files.remove(i);
+                files.push(f);
+                files.len() - 1
+            }
+            None => {
+                let Some(frow) = store.node(file)? else {
+                    continue;
+                };
+                let bytes = read_regular(&frow.path.to_os(root));
+                if let std::collections::hash_map::Entry::Vacant(e) = rows_of.entry(file) {
+                    e.insert(FileRows::new(store, &frow, &bytes, &mut parses)?);
+                }
+                if files.len() == OPEN_FILES {
+                    files.remove(0);
+                }
+                files.push((file, bytes));
+                files.len() - 1
+            }
+        };
+        let bytes = &files[at].1;
+        let Some(rows) = rows_of.get(&file) else {
             continue;
         };
-        let own = own_lines(&node, spans);
+        let own = rows.own_lines(&node);
         let stream = word_stream(bytes, &own);
         let (lines, total) = if phrases.is_empty() {
             word_lines(&stream, &words)
@@ -239,99 +269,191 @@ fn split_words(s: &str) -> Vec<String> {
     out
 }
 
-/// The query's words to show lines for: whole words, and prefixes.
-struct Words {
-    whole: HashSet<String>,
-    prefixes: Vec<String>,
+/// One term of the query, to show lines for (see [`term_lines`]).
+struct Word {
+    /// Lower-cased, as typed.
+    word: String,
+    /// Its sub-words when it has two or more (`AsRef`: `as`, `ref`).
+    parts: Vec<String>,
+    prefix: bool,
 }
 
-fn query_words(text: &str, prefix_last: bool) -> Words {
-    let mut w = Words {
-        whole: HashSet::new(),
-        prefixes: Vec::new(),
-    };
-    for t in terms(text, prefix_last).unwrap_or_default() {
-        let last = t.parts.len().saturating_sub(1);
-        for (i, p) in t.parts.into_iter().enumerate() {
-            if t.prefix && i == last {
-                w.prefixes.push(p);
-            } else {
-                w.whole.insert(p);
+fn query_words(text: &str, prefix_last: bool) -> Vec<Word> {
+    terms(text, prefix_last)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|t| Word {
+            word: t.word,
+            parts: t.parts,
+            prefix: t.prefix,
+        })
+        .collect()
+}
+
+/// The row of each line of a file: a node id, the file's own for the lines
+/// outside its symbols. Built from the parser's answer for the file's bytes
+/// with [`atlas_parse::line_rows`], the rule the words were given to rows
+/// by, so a hit's lines are counted over the span whose words are in its
+/// row, doc comment included (#608). The doc range is the parser's: the
+/// store keeps a symbol's definition lines, not its doc's, so it is read
+/// from the parse cache's entry for the file, or the file is parsed again.
+pub(crate) struct FileRows {
+    file: NodeId,
+    /// Per line (index 0 is line 1): an index into `ids`, or `None` for
+    /// the file.
+    rows: Vec<Option<u32>>,
+    ids: Vec<NodeId>,
+}
+
+impl FileRows {
+    /// The rows of `file`'s lines, its current contents being `bytes`.
+    /// `parses` is how many files may still be parsed ([`MAX_PARSES`]).
+    pub(crate) fn new(
+        store: &Store,
+        file: &atlas_graph::NodeRow,
+        bytes: &[u8],
+        parses: &mut u32,
+    ) -> Result<Self> {
+        let mut stored = store.symbols_of(file.id)?;
+        // The parser's order: source order, outer before inner.
+        stored.sort_by_key(|s| (s.start_line, std::cmp::Reverse(s.end_line), s.id.as_i64()));
+        let docs = parsed_docs(store, file.lang, bytes, &stored, parses);
+        let spans: Vec<RowSpan> = stored
+            .iter()
+            .zip(docs)
+            .map(|(s, doc)| RowSpan {
+                lines: (s.start_line, s.end_line),
+                doc,
+            })
+            .collect();
+        let lines = bytes.iter().filter(|&&b| b == b'\n').count() + 1;
+        Ok(FileRows {
+            file: file.id,
+            rows: line_rows(&spans, u32::try_from(lines).unwrap_or(u32::MAX)),
+            ids: stored.into_iter().map(|s| s.id).collect(),
+        })
+    }
+
+    /// The 1-based line ranges that belong to `node`'s row. A symbol the
+    /// file's rows were not built with (stored after they were read) has
+    /// its definition's lines.
+    pub(crate) fn own_lines(&self, node: &atlas_graph::NodeRow) -> Vec<(u32, u32)> {
+        let want = if node.id == self.file {
+            None
+        } else {
+            match self.ids.iter().position(|&i| i == node.id) {
+                Some(i) => u32::try_from(i).ok(),
+                None => return vec![(node.start_line, node.end_line)],
+            }
+        };
+        let mut out: Vec<(u32, u32)> = Vec::new();
+        for (i, r) in self.rows.iter().enumerate() {
+            if *r != want {
+                continue;
+            }
+            let n = u32::try_from(i + 1).unwrap_or(u32::MAX);
+            match out.last_mut() {
+                Some(last) if last.1 + 1 == n => last.1 = n,
+                _ => out.push((n, n)),
             }
         }
-        if t.prefix {
-            w.prefixes.push(t.word);
-        } else {
-            w.whole.insert(t.word);
-        }
+        out
     }
-    w
 }
 
-/// The 1-based line ranges that belong to `node`'s row.
-pub(crate) fn own_lines(
-    node: &atlas_graph::NodeRow,
-    spans: &[(u32, u32, NodeId)],
-) -> Vec<(u32, u32)> {
-    let (lo, hi) = if node.kind == NodeKind::File {
-        (1, u32::MAX)
-    } else {
-        spans
-            .iter()
-            .find(|x| x.2 == node.id)
-            .map_or((node.start_line, node.end_line), |x| (x.0, x.1))
-    };
-    // Symbols inside this range (other than itself) are cut out.
-    let mut holes: Vec<(u32, u32)> = spans
-        .iter()
-        .filter(|(s, e, id)| *id != node.id && *s >= lo && *e <= hi && (*s, *e) != (lo, hi))
-        .map(|(s, e, _)| (*s, *e))
-        .collect();
-    holes.sort_unstable();
-    let mut out = Vec::new();
-    let mut at = lo;
-    for (s, e) in holes {
-        if s > at {
-            out.push((at, s - 1));
-        }
-        at = at.max(e.saturating_add(1));
+/// A symbol as both the store and the parser know it: lines, qualified name
+/// and kind.
+type SymbolKey<'a> = (u32, u32, &'a str, Subkind);
+
+/// The doc lines of each stored symbol of a file, from the parser's answer
+/// for `bytes` ([`parsed_symbols`]): a stored symbol takes the doc of the
+/// parsed symbol with the same lines, name and kind (the n-th such stored
+/// symbol, the n-th parsed one). No doc for a symbol the parse does not give
+/// (a file changed since it was indexed, or a parse past the time limit).
+fn parsed_docs(
+    store: &Store,
+    lang: Lang,
+    bytes: &[u8],
+    stored: &[atlas_graph::NodeRow],
+    parses: &mut u32,
+) -> Vec<Option<(u32, u32)>> {
+    let mut out = vec![None; stored.len()];
+    if stored.is_empty() || !may_have_docs(lang, bytes) {
+        return out;
     }
-    if at <= hi {
-        out.push((at, hi));
+    let parsed = parsed_symbols(store, lang, bytes, parses);
+    let mut by_key: HashMap<SymbolKey<'_>, Vec<Option<(u32, u32)>>> = HashMap::new();
+    for s in parsed.iter().rev() {
+        by_key
+            .entry((
+                s.start_line,
+                s.end_line,
+                s.qualified.as_str(),
+                s.kind.into(),
+            ))
+            .or_default()
+            .push(s.doc.map(|d| d.lines));
+    }
+    for (o, s) in out.iter_mut().zip(stored) {
+        if let Some(v) = by_key.get_mut(&(s.start_line, s.end_line, s.name.as_str(), s.subkind)) {
+            *o = v.pop().flatten();
+        }
     }
     out
 }
 
-/// Doc comment and attribute lines right above 1-based line `start`: the
-/// first of them, or `start` when there are none. A run of comment lines
-/// counts only from its first doc line (`///`, `/**`, `#[`, `@`, docstring
-/// or HTML comment marks) down: a plain `//`, `#` or `/* */` comment is not
-/// a doc, the parser gives it to no symbol, so its words are in the file's
-/// row and its lines are the file's (#562).
-pub(crate) fn doc_start(lines: &[&str], start: u32) -> u32 {
-    const LEADS: &[&str] = &["//", "#", "/*", "*", "@", "\"\"\"", "'''", "<!--"];
-    const DOCS: &[&str] = &["///", "#[", "/**", "@", "\"\"\"", "'''", "<!--"];
-    let mut k = start;
-    let mut first_doc = start;
-    while k > 1 {
-        let Some(l) = lines.get(k as usize - 2) else {
-            break;
-        };
-        let t = l.trim_start();
-        if t.is_empty() || !LEADS.iter().any(|m| t.starts_with(m)) {
-            break;
-        }
-        k -= 1;
-        if DOCS.iter().any(|m| t.starts_with(m)) {
-            first_doc = k;
+/// The symbols the parser gives for `bytes`: the parse cache's entry for
+/// them when the index left one (the parse whose symbols the words were
+/// given by), else a parse now while `parses` allows, else none. Reading the entry takes well under a
+/// millisecond; a parse about 3 ms for an 18 KB Rust file, and the first
+/// compiles the queries (about 0.2 s), on a 4 vCPU Xeon.
+fn parsed_symbols(store: &Store, lang: Lang, bytes: &[u8], parses: &mut u32) -> Vec<Symbol> {
+    if let Some((plain, refs)) = fingerprints(lang) {
+        let hash = *blake3::hash(bytes).as_bytes();
+        for fp in [refs, plain] {
+            if let Ok(Some(p)) = store.cache_get(&hash, lang, fp)
+                && let Some(f) = crate::cache::decode_payload(&p)
+            {
+                return f.symbols;
+            }
         }
     }
-    first_doc
+    if *parses == 0 {
+        return Vec::new();
+    }
+    *parses -= 1;
+    PARSER.with(|p| {
+        let mut p = p.borrow_mut();
+        let Some(ctx) = p.get_or_insert_with(|| queries().map(ThreadCtx::new)) else {
+            return Vec::new();
+        };
+        ctx.count_lines = false;
+        extract_file(ctx, lang, bytes).symbols
+    })
 }
 
-/// Every word of the given lines with its line, in order; a camel-case
-/// token as its sub-words.
-fn word_stream(bytes: &[u8], ranges: &[(u32, u32)]) -> Vec<(String, u32)> {
+/// The parser's compiled queries, built once per process on first use.
+fn queries() -> Option<&'static Queries> {
+    static QUERIES: OnceLock<Option<Queries>> = OnceLock::new();
+    QUERIES.get_or_init(|| Queries::new().ok()).as_ref()
+}
+
+thread_local! {
+    /// One parser per thread for [`parsed_symbols`]; `None` inside when the
+    /// queries do not compile.
+    static PARSER: RefCell<Option<Option<ThreadCtx<'static>>>> = const { RefCell::new(None) };
+}
+
+/// A token of the file, lower-cased, with its sub-words and line.
+struct Tok {
+    whole: String,
+    /// Empty for a token without sub-words.
+    subs: Vec<String>,
+    line: u32,
+}
+
+/// Every token of the given lines, in order.
+fn word_stream(bytes: &[u8], ranges: &[(u32, u32)]) -> Vec<Tok> {
     let text = String::from_utf8_lossy(bytes);
     let mut out = Vec::new();
     for (i, line) in text.split('\n').enumerate() {
@@ -340,14 +462,27 @@ fn word_stream(bytes: &[u8], ranges: &[(u32, u32)]) -> Vec<(String, u32)> {
             continue;
         }
         for t in tokens(line) {
-            let whole = lower(t);
-            let mut parts = Vec::new();
-            sub_words(t, |w| parts.push(lower(w)));
-            if parts.is_empty() {
-                out.push((whole, n));
-            } else {
-                out.extend(parts.into_iter().map(|p| (p, n)));
-            }
+            let mut subs = Vec::new();
+            sub_words(t, |w| subs.push(lower(w)));
+            out.push(Tok {
+                whole: lower(t),
+                subs,
+                line: n,
+            });
+        }
+    }
+    out
+}
+
+/// Every word in order with its line, a token with sub-words as its
+/// sub-words: what a phrase is matched against.
+fn sub_word_stream(stream: &[Tok]) -> Vec<(&str, u32)> {
+    let mut out = Vec::new();
+    for t in stream {
+        if t.subs.is_empty() {
+            out.push((t.whole.as_str(), t.line));
+        } else {
+            out.extend(t.subs.iter().map(|s| (s.as_str(), t.line)));
         }
     }
     out
@@ -376,20 +511,90 @@ impl Picked {
     }
 }
 
-fn word_lines(stream: &[(String, u32)], words: &Words) -> (Vec<u32>, u32) {
-    let mut p = Picked::default();
-    for (w, n) in stream {
-        if words.whole.contains(w) || words.prefixes.iter().any(|x| w.starts_with(x.as_str())) {
-            p.push(*n);
+/// The lines holding what the query matched in the row, and how many.
+fn word_lines(stream: &[Tok], words: &[Word]) -> (Vec<u32>, u32) {
+    // The words the index keeps: a term's sub-words are only those.
+    let subs: Vec<(&str, u32)> = sub_word_stream(stream)
+        .into_iter()
+        .filter(|(w, _)| keep(w))
+        .collect();
+    let mut all = std::collections::BTreeSet::new();
+    for w in words {
+        term_lines(stream, &subs, w, &mut all);
+    }
+    let lines = all.iter().copied().take(MAX_LINES).collect();
+    (lines, u32::try_from(all.len()).unwrap_or(u32::MAX))
+}
+
+/// The lines where one term matched, by the rule the row matched it by
+/// ([`atlas_graph::text`]): the index holds each token whole and as its
+/// sub-words, and a term matches a row holding its word, or, for a term
+/// with sub-words, holding all of them. So a line counts when
+/// - a token on it is the word (lower-cased; a prefix for a prefix term),
+///   whole or as one of its sub-words: `asref` finds `AsRef`, `ref` finds
+///   `AsRef` too;
+/// - for a term with sub-words, its sub-words follow one another on it in
+///   order, inside one token or across tokens of the line: `AsRef` finds `as_ref` and
+///   `AsRef`, not a line with only `as` (#608).
+///
+/// A row matched only through sub-words that never follow one another
+/// (`as` on one line, `ref` on another) shows the lines of each.
+fn term_lines(
+    stream: &[Tok],
+    subs: &[(&str, u32)],
+    w: &Word,
+    out: &mut std::collections::BTreeSet<u32>,
+) {
+    let is = |x: &str, want: &str, prefix: bool| {
+        if prefix {
+            x.starts_with(want)
+        } else {
+            x == want
+        }
+    };
+    let mut found = false;
+    for t in stream {
+        let hit = is(&t.whole, &w.word, w.prefix)
+            || (w.parts.is_empty() && t.subs.iter().any(|s| is(s, &w.word, w.prefix)));
+        if hit {
+            found = true;
+            out.insert(t.line);
         }
     }
-    p.done()
+    if w.parts.is_empty() {
+        return;
+    }
+    let last = w.parts.len() - 1;
+    for start in 0..subs.len().saturating_sub(last) {
+        let line = subs[start].1;
+        let run = w.parts.iter().enumerate().all(|(i, p)| {
+            let (x, n) = subs[start + i];
+            n == line && is(x, p, w.prefix && i == last)
+        });
+        if run {
+            found = true;
+            out.insert(subs[start].1);
+        }
+    }
+    if !found {
+        for (s, n) in subs {
+            let any = w
+                .parts
+                .iter()
+                .enumerate()
+                .any(|(i, p)| is(s, p, w.prefix && i == last));
+            if any {
+                out.insert(*n);
+            }
+        }
+    }
 }
 
 /// Lines where any phrase occurs (every phrase must occur somewhere), and
 /// how many there are in all; `None`
 /// when a phrase does not occur.
-fn phrase_lines(stream: &[(String, u32)], phrases: &[Vec<String>]) -> Option<(Vec<u32>, u32)> {
+fn phrase_lines(stream: &[Tok], phrases: &[Vec<String>]) -> Option<(Vec<u32>, u32)> {
+    let stream = sub_word_stream(stream);
     let mut p_ = Picked::default();
     for p in phrases {
         let mut found = false;
@@ -733,27 +938,70 @@ mod tests {
         assert_eq!(phrase_lines(&s, &p), None);
     }
 
+    fn lines_of(src: &str, q: &str) -> (Vec<u32>, u32) {
+        let s = word_stream(src.as_bytes(), &[(1, u32::MAX)]);
+        word_lines(&s, &query_words(q, false))
+    }
+
     #[test]
-    fn own_lines_cut_out_nested_symbols() {
-        let n = |id: u64, s: u32, e: u32| (s, e, NodeId(id));
-        let spans = vec![n(1, 2, 10), n(2, 4, 5), n(3, 7, 7)];
-        let mut node = atlas_graph::NodeRow {
-            id: NodeId(1),
+    fn a_whole_token_query_finds_the_token_with_sub_words() {
+        let src = "impl AsRef<str> for X {}\nfn as_ref(&self) {}\nlet r = &x;\nas_of\n";
+        // The row holds `asref` whole: the line with the token counts.
+        assert_eq!(lines_of(src, "asref"), (vec![1], 1));
+        // A sub-word finds the tokens holding it.
+        assert_eq!(lines_of(src, "ref"), (vec![1, 2], 2));
+    }
+
+    #[test]
+    fn a_camel_case_query_counts_its_words_in_order_only() {
+        let src = "impl AsRef<str> for X {}\nfn as_ref(&self) {}\nlet r = &x as u8;\nref\n";
+        // Not line 3 (`as` alone) or line 4 (`ref` alone).
+        assert_eq!(lines_of(src, "AsRef"), (vec![1, 2], 2));
+        // Words that never follow one another: each one's lines.
+        assert_eq!(lines_of("as x\nref\n", "AsRef"), (vec![1, 2], 2));
+        let s = word_stream(b"AsRefMut\nas_rest\nas_r\n", &[(1, 9)]);
+        assert_eq!(word_lines(&s, &query_words("AsRe", true)), (vec![1, 2], 2));
+    }
+
+    #[test]
+    fn rows_of_lines_follow_the_parser_doc_range() {
+        let node = |id: u64, start_line: u32, end_line: u32| atlas_graph::NodeRow {
+            id: NodeId(id),
             parent: None,
-            kind: NodeKind::Symbol,
-            subkind: atlas_core::Subkind(0),
+            kind: atlas_core::NodeKind::Symbol,
+            subkind: Subkind(0),
             name: String::new(),
             path: atlas_core::RepoPath::root(),
             file: Some(NodeId(9)),
-            start_line: 2,
-            end_line: 10,
-            lang: atlas_core::Lang::Rust,
+            start_line,
+            end_line,
+            lang: Lang::Rust,
             flags: atlas_core::NodeFlags::default(),
             content_hash: None,
         };
-        assert_eq!(own_lines(&node, &spans), [(2, 3), (6, 6), (8, 10)]);
-        node.kind = NodeKind::File;
-        node.id = NodeId(9);
-        assert_eq!(own_lines(&node, &spans), [(1, 1), (11, u32::MAX)]);
+        let spans = [
+            RowSpan {
+                lines: (5, 12),
+                doc: Some((1, 2)),
+            },
+            RowSpan {
+                lines: (9, 10),
+                doc: Some((7, 7)),
+            },
+        ];
+        let rows = FileRows {
+            file: NodeId(9),
+            rows: line_rows(&spans, 14),
+            ids: vec![NodeId(1), NodeId(2)],
+        };
+        // Lines 3 and 4 (an attribute, a blank line) are the file's.
+        assert_eq!(
+            rows.own_lines(&node(1, 5, 12)),
+            [(1, 2), (5, 6), (8, 8), (11, 12)]
+        );
+        assert_eq!(rows.own_lines(&node(2, 9, 10)), [(7, 7), (9, 10)]);
+        assert_eq!(rows.own_lines(&node(9, 1, 14)), [(3, 4), (13, 14)]);
+        // A symbol stored after the rows were built: its definition.
+        assert_eq!(rows.own_lines(&node(4, 2, 3)), [(2, 3)]);
     }
 }

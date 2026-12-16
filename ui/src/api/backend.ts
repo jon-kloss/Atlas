@@ -29,6 +29,7 @@ import type {
   SaveOutcome,
   Snapshot,
   Theme,
+  TimeWindow,
   ZoomLevel,
 } from "./bindings.ts";
 import type { FileFrame, NodeListFrame, RectsFrame, SpansFrame } from "./frame.ts";
@@ -68,6 +69,8 @@ export interface ApiBackend extends LinksApi, BriefingApi, IntrosApi {
   clearSelection(): Promise<void>;
   previewNode(node: NodeId | null, restore: boolean): Promise<void>;
   setLens(lens: LensId): Promise<void>;
+  /** The time window of the windowed Git lenses (#558). */
+  setTimeWindow(window: TimeWindow): Promise<void>;
   /** Loads a CSV or JSON lens file as the Custom lens and shows it (#561). */
   loadCustomLens(path: string): Promise<CustomLensLoaded>;
   /** The lenses with what colour and height mean and the real scale (#135). */

@@ -43,6 +43,14 @@ export function noteLit(label: string | null, keep?: { nodes: NodeId[]; tiers?: 
   else if (keep != null) kept = { label, repo: openRepo(), nodes: [...keep.nodes], tiers: keep.tiers ?? null };
 }
 
+/** The kept set now, to put back with `restoreKept` if a keep fails (#521). */
+export const keptSet = (): KeptSet | null => kept;
+
+/** Puts back the kept set read by `keptSet` before a keep that failed (#521). */
+export function restoreKept(set: KeptSet | null): void {
+  kept = set;
+}
+
 function openRepo(): string | null {
   return atlasStore.getState().mirror?.repo?.rootLabel ?? null;
 }

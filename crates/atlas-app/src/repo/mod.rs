@@ -39,6 +39,7 @@ pub mod queries;
 pub mod ribbons;
 pub mod scip;
 pub mod search;
+pub mod windows;
 
 #[cfg(test)]
 mod tests;
@@ -108,10 +109,27 @@ pub fn scene_lens(lens: LensId) -> atlas_scene::LensId {
         LensId::Dependencies => atlas_scene::LensId::Dependencies,
         LensId::Cycles => atlas_scene::LensId::Cycles,
         LensId::Unused => atlas_scene::LensId::Unused,
+        LensId::Churn => atlas_scene::LensId::Churn,
+        LensId::Age => atlas_scene::LensId::Age,
+        LensId::Owners => atlas_scene::LensId::Owners,
+        LensId::KnowledgeRisk => atlas_scene::LensId::KnowledgeRisk,
         LensId::Complexity => atlas_scene::LensId::Complexity,
         LensId::Language => atlas_scene::LensId::Language,
         LensId::PublicApi => atlas_scene::LensId::PublicApi,
         LensId::Custom => atlas_scene::LensId::Custom,
+    }
+}
+
+/// The scene's time window for an interface one (#558).
+#[must_use]
+pub fn scene_window(window: atlas_api::TimeWindow) -> atlas_scene::lens::TimeWindow {
+    use atlas_api::TimeWindow as W;
+    use atlas_scene::lens::TimeWindow as S;
+    match window {
+        W::Days30 => S::Days30,
+        W::Days90 => S::Days90,
+        W::Days365 => S::Days365,
+        W::All => S::All,
     }
 }
 
@@ -229,6 +247,9 @@ pub enum RepoUpdate {
     Links(LinksUpdate),
     /// How reading the git history and blame goes (#443).
     History(HistoryUpdate),
+    /// New Git lens values are in the legends sent just before (#558):
+    /// the history generation moves so the page fetches them.
+    GitValues,
     /// What is lit on the map now (#348); its scene diff went out just
     /// before.
     Highlight(Option<crate::session::HighlightShown>),
@@ -422,6 +443,11 @@ impl RepoSession {
         self.send(Msg::Lens(lens));
     }
 
+    /// The time window of the Git lenses (#558).
+    pub fn set_time_window(&self, window: atlas_api::TimeWindow) {
+        self.send(Msg::Window(window));
+    }
+
     pub fn set_theme(&self, theme: atlas_api::Theme) {
         self.send(Msg::Theme(theme));
     }
@@ -491,6 +517,8 @@ pub struct OpenRepo {
     rx: Receiver<RepoUpdate>,
     held: Option<RepoUpdate>,
     lens: LensId,
+    /// The time window last passed on (#558).
+    time_window: atlas_api::TimeWindow,
     theme: atlas_api::Theme,
     /// The grain of highways last passed on (#454).
     grain: Option<atlas_scene::ribbons::Grain>,
@@ -514,6 +542,7 @@ impl OpenRepo {
             rx,
             held: None,
             lens,
+            time_window: atlas_api::TimeWindow::default(),
             theme,
             grain: None,
             dead: false,
@@ -535,6 +564,14 @@ impl OpenRepo {
         if lens != self.lens {
             self.lens = lens;
             self.session.set_lens(lens);
+        }
+    }
+
+    /// Passes the time window on when it changed (#558).
+    pub fn set_time_window(&mut self, window: atlas_api::TimeWindow) {
+        if window != self.time_window {
+            self.time_window = window;
+            self.session.set_time_window(window);
         }
     }
 

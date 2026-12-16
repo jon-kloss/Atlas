@@ -30,6 +30,8 @@ pub struct Snapshot {
     pub location: Location,
     pub camera: CameraSummary,
     pub lens: LensId,
+    /// The time window of the windowed Git lenses (#558).
+    pub time_window: TimeWindow,
     pub mode: MapMode,
     pub theme: Theme,
     /// Low-power mode is on (#116): lower frame-rate cap, fewer effects.
@@ -389,6 +391,7 @@ impl Snapshot {
             ApiEvent::LocationChanged { location } => self.location = (**location).clone(),
             ApiEvent::CameraChanged { camera } => self.camera = *camera,
             ApiEvent::LensChanged { lens } => self.lens = *lens,
+            ApiEvent::TimeWindowChanged { time_window } => self.time_window = *time_window,
             ApiEvent::ModeChanged { mode } => self.mode = *mode,
             ApiEvent::ThemeChanged { theme } => self.theme = *theme,
             ApiEvent::LowPowerChanged { low_power } => self.low_power = *low_power,
@@ -577,11 +580,31 @@ pub enum LensId {
     Dependencies,
     Cycles,
     Unused,
+    /// Commits and lines changed in the time window (#558).
+    Churn,
+    /// Time since the last change and since creation (#558).
+    Age,
+    /// Who has the most lines by blame, and how many authors (#558).
+    Owners,
+    /// Share of lines by one person, and lines at risk (#558).
+    KnowledgeRisk,
     Complexity,
     Language,
     PublicApi,
     /// Values from a file the user loads (#561).
     Custom,
+}
+
+/// The time window of the windowed Git lenses (SDD 9 "Time window", #558):
+/// Churn counts the commits inside it. The legend switches it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum TimeWindow {
+    Days30,
+    #[default]
+    Days90,
+    Days365,
+    All,
 }
 
 /// The map seen in perspective or as a flat plan.
@@ -636,6 +659,7 @@ mod tests {
                 "camera": {"centre": [0.0, 0.0], "heading": 0.0, "tilt": 0.0,
                            "frame": [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]},
                 "lens": "structure",
+                "timeWindow": "days90",
                 "mode": "3d",
                 "theme": "night",
                 "lowPower": false,
@@ -847,6 +871,9 @@ mod tests {
                 },
             },
             ApiEvent::LensChanged { lens: LensId::Size },
+            ApiEvent::TimeWindowChanged {
+                time_window: TimeWindow::All,
+            },
             ApiEvent::ModeChanged {
                 mode: MapMode::TwoD,
             },

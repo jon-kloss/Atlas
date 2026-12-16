@@ -45,6 +45,8 @@ export function applyChange(s: Snapshot, e: ApiEvent): Snapshot {
       return { ...s, camera: e.camera };
     case "lensChanged":
       return { ...s, lens: e.lens };
+    case "timeWindowChanged":
+      return { ...s, timeWindow: e.timeWindow };
     case "modeChanged":
       return { ...s, mode: e.mode };
     case "themeChanged":
@@ -97,6 +99,7 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   hover: null,
   focus: null,
   location: { level: "systems", unit: null, module: null, file: null, symbol: null },
+  timeWindow: "days90",
   camera: {
     centre: [0, 0],
     heading: 0,

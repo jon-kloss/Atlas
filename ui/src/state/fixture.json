@@ -47,6 +47,7 @@
       ]
     },
     "lens": "structure",
+    "timeWindow": "days90",
     "mode": "3d",
     "theme": "night",
     "lowPower": false,
@@ -156,6 +157,7 @@
       ]
     },
     "lens": "size",
+    "timeWindow": "days90",
     "mode": "3d",
     "theme": "night",
     "lowPower": false,
@@ -563,6 +565,7 @@
       ]
     },
     "lens": "structure",
+    "timeWindow": "days90",
     "mode": "2d",
     "theme": "blueprint",
     "lowPower": true,

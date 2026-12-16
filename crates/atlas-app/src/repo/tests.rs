@@ -271,6 +271,7 @@ impl Main {
                 RepoUpdate::Detached(_) => {}
                 RepoUpdate::Git(g) => self.git = Some(g),
                 RepoUpdate::City { .. } => {}
+                RepoUpdate::GitValues => {}
                 RepoUpdate::Live(l) => self.live.push(l),
                 RepoUpdate::Changed(c) => self.changes.push(c),
                 RepoUpdate::Nodes(_) => self.nodes_updates += 1,
@@ -591,6 +592,7 @@ fn the_frame_budget_spreads_large_scenes() {
         rx,
         held: None,
         lens: LensId::Structure,
+        time_window: atlas_api::TimeWindow::default(),
         theme: atlas_api::Theme::Night,
         grain: None,
         dead: false,
@@ -1228,12 +1230,28 @@ fn a_ready_index_publishes_every_lens_with_real_scales() {
             LensId::Dependencies,
             LensId::Cycles,
             LensId::Unused,
+            LensId::Churn,
+            LensId::Age,
+            LensId::Owners,
+            LensId::KnowledgeRisk,
             LensId::Complexity,
             LensId::Language,
             LensId::PublicApi,
-            LensId::Custom
+            LensId::Custom,
         ]
     );
+    // No history: the Owners legend names no author, every file is "Not
+    // blamed".
+    let LensScale::Classes { classes } = &l[7].scale else {
+        panic!("{:?}", l[7].scale);
+    };
+    assert_eq!(
+        classes.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+        ["Others", "Not blamed"]
+    );
+    assert!(classes[1].files > 0 && classes[0].files == 0);
+    assert_eq!(l[5].history, atlas_api::LensHistory::Window);
+    assert_eq!(l[0].history, atlas_api::LensHistory::None);
     assert!(
         matches!(&l[0].scale, LensScale::Categorical { entries, .. } if !entries.is_empty()),
         "{:?}",
@@ -1272,7 +1290,7 @@ fn a_custom_lens_file_gives_the_lens_its_range_and_note() {
     let (_tmp, root, cache) = dirs();
     let mut m = open(&root, &cache, Fake::new(10, 0));
     m.until(LIMIT, |m| !m.ready.is_empty() && !m.lenses.is_empty());
-    let before = m.lenses.last().unwrap()[8].clone();
+    let before = m.lenses.last().unwrap()[12].clone();
     assert_eq!(before.id, LensId::Custom);
     assert!(
         before
@@ -1287,8 +1305,17 @@ fn a_custom_lens_file_gives_the_lens_its_range_and_note() {
     let seen = m.lenses.len();
     m.repo.session.set_custom_lens(Arc::new(values));
     m.repo.set_lens(LensId::Custom);
-    m.until(LIMIT, |m| m.lenses.len() > seen);
-    let after = m.lenses.last().unwrap()[8].clone();
+    // Wait for the list the file brings: a list from the Git lens values
+    // (#558), read on their own thread after the city is shown, can land
+    // first.
+    m.until(LIMIT, |m| {
+        m.lenses.len() > seen
+            && m.lenses.last().unwrap()[12]
+                .note
+                .as_deref()
+                .is_some_and(|n| !n.contains("No file loaded"))
+    });
+    let after = m.lenses.last().unwrap()[12].clone();
     assert!(
         after
             .note
@@ -1544,10 +1571,14 @@ fn new_measures_reach_the_lenses() {
     });
     let before = m.lens_sets;
     let c = ctl.clone();
+    // The measures as current, and the lens list with them. A lens list
+    // from the Git lens values (#558), read after the city is shown, can
+    // carry the new fan-out before the measures are published.
     let has_fan_out = |m: &Main| {
-        m.lenses
-            .last()
-            .is_some_and(|l| matches!(l[2].scale, LensScale::TwoHue { max, .. } if max == 4.0))
+        m.links.last().is_some_and(|l| l.measures_current)
+            && m.lenses
+                .last()
+                .is_some_and(|l| matches!(l[2].scale, LensScale::TwoHue { max, .. } if max == 4.0))
     };
     on_watcher(&mut m, move || c.links(Vec::new(), 0), has_fan_out);
     assert!(m.links.last().unwrap().measures_current);
@@ -1861,6 +1892,7 @@ fn the_grain_is_sent_once_per_change() {
         rx: out_rx,
         held: None,
         lens: LensId::Structure,
+        time_window: atlas_api::TimeWindow::default(),
         theme: atlas_api::Theme::Night,
         grain: None,
         dead: false,

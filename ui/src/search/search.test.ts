@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import type { LensInfo, NameHit } from "../api/bindings.ts";
 import { classify, matchRuns } from "./query.ts";
 import { LANDMARKS, ROWS_PER_GROUP, buildGroups, flatRows, moveActive, rowNode } from "./model.ts";
+import { addCounts, answerCount, listBottom, textCount, topicCount } from "./model.ts";
 import {
   SOURCES,
   allCommands,
@@ -322,4 +323,26 @@ test("the search owns a lit set only while the legend shows its label", () => {
   assert.ok(!isKept({ label: "Blast radius: a, 2 levels" }, label));
   assert.ok(!isKept(null, label));
   assert.ok(!isKept({ label }, null));
+});
+
+// #521: the list stops above the map corner; counts are matches, not rows.
+test("listBottom: above the corner when the box is over it, null when clear of it", () => {
+  const corner = { top: 400, left: 12, right: 292 };
+  assert.equal(listBottom({ left: 252, width: 520 }, corner, 12), 388);
+  assert.equal(listBottom({ left: 304, width: 520 }, corner, 12), null);
+  assert.equal(listBottom({ left: 252, width: 520 }, null, 12), null);
+  assert.equal(listBottom({ left: 252, width: 520 }, { top: 5, left: 12, right: 292 }, 12), 0);
+});
+
+test("counts: the back end's totals, narrowed by chips, never fewer than the hits", () => {
+  const text = { hits: [1, 2, 3], total: 30, totalCapped: false, truncated: true };
+  assert.deepEqual(textCount(text, 3, false), { n: 30, capped: false });
+  assert.deepEqual(textCount(text, 2, true), { n: 2, capped: true });
+  assert.deepEqual(answerCount({ hits: [1, 2], total: 0, totalCapped: false }), { n: 2, capped: false });
+  const topic = { hits: [1], total: 60, totalCapped: false, counts: { strong: 10, likely: 20, mentioned: 30 } };
+  assert.deepEqual(topicCount(topic, new Set(), 1), { n: 60, capped: false });
+  // With chips: what is listed, and more when the back end counted more than it sent.
+  assert.deepEqual(topicCount(topic, new Set(["strong", "mentioned"] as const), 1), { n: 1, capped: true });
+  assert.deepEqual(topicCount(topic, new Set(["strong"] as const), 10), { n: 10, capped: false });
+  assert.deepEqual(addCounts({ n: 1, capped: false }, { n: 2, capped: true }), { n: 3, capped: true });
 });

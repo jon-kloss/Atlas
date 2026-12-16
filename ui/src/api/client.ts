@@ -25,6 +25,7 @@ import type {
   SaveOutcome,
   Snapshot,
   Theme,
+  TimeWindow,
   ZoomLevel,
 } from "./bindings.ts";
 import type { FileFrame, NodeListFrame, RectsFrame, SpansFrame } from "./frame.ts";
@@ -87,6 +88,7 @@ export type {
   IndexState,
   KindCount,
   LanguageShare,
+  LensHistory,
   LensId,
   LensInfo,
   LensScale,
@@ -94,6 +96,7 @@ export type {
   LegendEntry,
   LensValue,
   LineEnding,
+  GitState,
   History,
   HistoryPhase,
   Links,
@@ -117,6 +120,7 @@ export type {
   SymbolOverview,
   SymbolRow,
   Theme,
+  TimeWindow,
   UnitOverview,
   ZoomLevel,
 } from "./bindings.ts";
@@ -147,6 +151,12 @@ export interface Api extends LinksApi, BriefingApi, IntrosApi {
    */
   previewNode(node: NodeId | null, restore: boolean): Promise<void>;
   setLens(lens: LensId): Promise<void>;
+  /**
+   * The time window of the windowed Git lenses (#558, SDD 9): Churn counts
+   * the commits inside it. Lenses with `history: "window"` use it. The
+   * change arrives as `timeWindowChanged`.
+   */
+  setTimeWindow(window: TimeWindow): Promise<void>;
   /**
    * Loads a CSV or JSON lens file as the values of the Custom lens and shows
    * that lens (#561). Rejects with `refused` and a plain message (with the
@@ -312,6 +322,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     clearSelection: async () => (await backend).clearSelection(),
     previewNode: async (node, restore) => (await backend).previewNode(node, restore),
     setLens: async (lens) => (await backend).setLens(lens),
+    setTimeWindow: async (window) => (await backend).setTimeWindow(window),
     loadCustomLens: async (path) => (await backend).loadCustomLens(path),
     listLenses: async () => (await backend).listLenses(),
     setMode: async (mode) => (await backend).setMode(mode),
@@ -382,6 +393,7 @@ export const api: Api = createApi({
   clearSelection: async () => (await backend()).clearSelection(),
   previewNode: async (node, restore) => (await backend()).previewNode(node, restore),
   setLens: async (lens) => (await backend()).setLens(lens),
+  setTimeWindow: async (window) => (await backend()).setTimeWindow(window),
   loadCustomLens: async (path) => (await backend()).loadCustomLens(path),
   listLenses: async () => (await backend()).listLenses(),
   setMode: async (mode) => (await backend()).setMode(mode),

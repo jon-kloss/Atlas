@@ -29,14 +29,14 @@ pub use driver::{
 pub use extract::extract_file;
 pub use lang::{
     EXTRACT_FORMAT, GRAMMAR_VERSIONS, LangSpec, Queries, RawImport, RefMatch, RefState, ScopeName,
-    language,
+    fingerprints, language,
 };
 pub use lines::{
     LineCounts, VERY_LARGE_LINES, count_lines, count_lines_plain, count_lines_unparsed,
 };
 pub use problems::{MAX_ERRORS_COUNTED, ParseProblem};
 pub use symbols::{FileParse, Span, Symbol};
-pub use text::{FileText, TextRow, extract_text};
+pub use text::{FileText, RowSpan, TextRow, extract_text, line_rows, may_have_docs};
 
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};

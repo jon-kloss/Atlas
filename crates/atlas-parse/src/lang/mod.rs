@@ -419,19 +419,7 @@ impl Queries {
                 Some(spec) => Some(compile_extract(spec)?),
                 None => None,
             };
-            let text = extract.as_ref().map_or(src, |e| e.spec.symbols_query);
-            let fingerprint = fingerprint_of(text, language.abi_version());
-            // With references: the refs query joins the symbols query, and a
-            // marker keeps the key apart from the symbols-only one even for a
-            // language with no refs query yet.
-            let refs_text = format!(
-                "{text}\0refs\0{}",
-                extract
-                    .as_ref()
-                    .and_then(|e| e.spec.refs_query)
-                    .unwrap_or("")
-            );
-            let fingerprint_refs = fingerprint_of(&refs_text, language.abi_version());
+            let (fingerprint, fingerprint_refs) = fingerprints_of(&language, src, spec(lang));
             let comment_ids = crate::lines::comment_kinds(lang)
                 .iter()
                 .map(|k| language.id_for_node_kind(k, true))
@@ -527,6 +515,39 @@ fn compile_extract(spec: &'static LangSpec) -> Result<Extract, String> {
         roles,
         refs,
     })
+}
+
+/// The parse cache fingerprints of `lang`, [`Queries::fingerprint`] and
+/// [`Queries::fingerprint_with_refs`], without compiling its queries (which
+/// takes about 0.2 s for all languages): for a reader of the cache that
+/// wants a stored parse and nothing else, such as the doc ranges of a full-
+/// text hit's symbols (#608). `None` for a language without a grammar.
+pub fn fingerprints(lang: Lang) -> Option<(u64, u64)> {
+    Some(fingerprints_of(
+        &language(lang)?,
+        count_query(lang)?,
+        spec(lang),
+    ))
+}
+
+fn fingerprints_of(
+    language: &Language,
+    count: &str,
+    spec: Option<&'static LangSpec>,
+) -> (u64, u64) {
+    let text = spec.map_or(count, |s| s.symbols_query);
+    let fingerprint = fingerprint_of(text, language.abi_version());
+    // With references: the refs query joins the symbols query, and a
+    // marker keeps the key apart from the symbols-only one even for a
+    // language with no refs query yet.
+    let refs_text = format!(
+        "{text}\0refs\0{}",
+        spec.and_then(|s| s.refs_query).unwrap_or("")
+    );
+    (
+        fingerprint,
+        fingerprint_of(&refs_text, language.abi_version()),
+    )
 }
 
 fn fingerprint_of(query: &str, abi: usize) -> u64 {

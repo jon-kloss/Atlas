@@ -26,7 +26,7 @@ use atlas_layout::{City, Layout};
 use crate::floors::{FloorTable, SymbolIn, TableDiff};
 use crate::input::{BuildingFlags, FileIn, Shape};
 use crate::lens::custom::{CustomRow, CustomValues};
-use crate::lens::{ColourDef, FileMetrics, Hues, LensId};
+use crate::lens::{ColourDef, FileMetrics, GitValue, GitValues, Hues, LensId};
 use crate::worker::{LensColour, LensInput, SceneSource};
 
 /// Lines over which a file is "very large" (SDD 21).
@@ -231,23 +231,32 @@ pub fn scene_input(graph: &Graph, layout: &Layout) -> OwnedSceneInput {
 /// connections are measured).
 #[must_use]
 pub fn lens_values(graph: &Graph, input: &OwnedSceneInput, lens: LensId) -> LensInput {
-    lens_values_with(graph, input, lens, None)
+    lens_values_with(graph, input, lens, LensExtras::default())
 }
 
-/// [`lens_values`] with the user's Custom lens file: `custom` answers the
-/// Custom lens, matched to files by their path in the graph. Other lenses
-/// ignore it.
+/// What the lens table reads beside the graph: the Git values of the open
+/// repository (#558) and the user's Custom lens file (#561). Either may be
+/// missing; its values then read as none.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LensExtras<'a> {
+    pub git: Option<&'a GitValues>,
+    pub custom: Option<&'a CustomValues>,
+}
+
+/// [`lens_values`] with the values beside the graph: `extras.custom`
+/// answers the Custom lens, matched to files by their path in the graph;
+/// `extras.git` answers the Git lenses. Other lenses ignore them.
 #[must_use]
 pub fn lens_values_with(
     graph: &Graph,
     input: &OwnedSceneInput,
     lens: LensId,
-    custom: Option<&CustomValues>,
+    extras: LensExtras<'_>,
 ) -> LensInput {
     let def = lens.def();
     let file = |ix: Ix| OverlayFile {
         file: GraphFile(graph, ix),
-        custom,
+        extras,
     };
     let each = |f: crate::lens::defs::ValueFn| -> Arc<[f32]> {
         input.graph_ix.iter().map(|&ix| f(&file(ix))).collect()
@@ -284,23 +293,42 @@ pub fn lens_values_with(
 /// list ranks by.
 #[must_use]
 pub fn file_value(graph: &Graph, ix: Ix, lens: LensId) -> f32 {
-    (lens.def().height)(&GraphFile(graph, ix))
+    file_value_with(graph, ix, lens, LensExtras::default())
+}
+
+/// [`file_value`] with the values beside the graph (#558, #561).
+#[must_use]
+pub fn file_value_with(graph: &Graph, ix: Ix, lens: LensId, extras: LensExtras<'_>) -> f32 {
+    (lens.def().height)(&OverlayFile {
+        file: GraphFile(graph, ix),
+        extras,
+    })
 }
 
 /// The class index of the file at `ix` under a class lens; `None` for a
 /// lens that does not colour by class.
 #[must_use]
 pub fn file_class(graph: &Graph, ix: Ix, lens: LensId) -> Option<u8> {
+    file_class_with(graph, ix, lens, LensExtras::default())
+}
+
+/// [`file_class`] with the values beside the graph (#558, #561).
+#[must_use]
+pub fn file_class_with(graph: &Graph, ix: Ix, lens: LensId, extras: LensExtras<'_>) -> Option<u8> {
     match lens.def().colour {
-        ColourDef::Classes { class, .. } => Some(class(&GraphFile(graph, ix))),
+        ColourDef::Classes { class, .. } => Some(class(&OverlayFile {
+            file: GraphFile(graph, ix),
+            extras,
+        })),
         _ => None,
     }
 }
 
-/// A file of the graph with the Custom lens file laid over it.
+/// A file of the graph with the Git values and the Custom lens file laid
+/// over it.
 struct OverlayFile<'a> {
     file: GraphFile<'a>,
-    custom: Option<&'a CustomValues>,
+    extras: LensExtras<'a>,
 }
 
 impl FileMetrics for OverlayFile<'_> {
@@ -312,8 +340,14 @@ impl FileMetrics for OverlayFile<'_> {
         self.file.lang()
     }
 
+    fn git(&self, value: GitValue) -> Option<f64> {
+        self.extras
+            .git?
+            .value(self.file.0.id(self.file.1), &self.file, value)
+    }
+
     fn custom(&self) -> Option<CustomRow> {
-        self.custom?.get(self.file.0.path(self.file.1))
+        self.extras.custom?.get(self.file.0.path(self.file.1))
     }
 }
 

@@ -29,11 +29,11 @@ test("docked rail: Enter on a text hit sends show_code and the session carries t
   await page.setViewportSize({ width: 352, height: 752 });
   await expect(field(page)).toBeFocused();
   await page.keyboard.type("text:main");
-  await expect(results(page).getByRole("option").first()).toContainText("line 3");
+  await expect(results(page).getByRole("option").first()).toContainText("line 10");
   await page.keyboard.press("Enter");
   await expect
     .poll(() => snapshot<number | null>(page, "return (await api.getSnapshot()).codeRequest?.line ?? null;"))
-    .toBe(3);
+    .toBe(10);
   const seq = await snapshot<number>(page, "return (await api.getSnapshot()).codeRequest.seq;");
   expect(seq).toBe(1);
 });
@@ -43,7 +43,7 @@ test("overlay: Enter on a text hit opens the code panel at the hit's line", asyn
   await open("small");
   await page.keyboard.press("Control+K");
   await page.keyboard.type("text:main");
-  await expect(results(page).getByRole("option").first()).toContainText("line 3");
+  await expect(results(page).getByRole("option").first()).toContainText("line 10");
   await page.keyboard.press("Enter");
   const inspector = page.getByLabel("Inspector", { exact: true });
   await expect(inspector.getByRole("tab", { name: "Code", selected: true })).toBeVisible();

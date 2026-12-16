@@ -8,7 +8,7 @@ use atlas_layout::districts::{Grouping, UnitRef};
 use atlas_layout::model::{FileIn as LayoutFile, Measure};
 use atlas_layout::{Layout, PlotRec, plan_tree_named, survey};
 use atlas_scene::from_graph::{
-    lens_values, lens_values_with, load_symbols, names, scene_input, unload_symbols,
+    LensExtras, lens_values, lens_values_with, load_symbols, names, scene_input, unload_symbols,
 };
 use atlas_scene::{BuildingFlags, CustomValues, FloorTable, LensColour, LensId, Shape};
 
@@ -286,13 +286,21 @@ fn graph_lenses_read_the_measures() {
 fn custom_lens_matches_files_by_path() {
     let f = fixture();
     let out = scene_input(&f.graph, &f.layout);
-    let flat = lens_values_with(&f.graph, &out, LensId::Custom, None);
+    let flat = lens_values_with(&f.graph, &out, LensId::Custom, LensExtras::default());
     assert!(flat.height.iter().all(|&h| h == 0.0));
     let mut c = CustomValues::default();
     assert!(c.insert("a/src/lib.rs", 5.0, Some(40.0)));
     assert!(c.insert("a/src/big.rs", 2.0, None));
     assert!(c.insert("not/in/the/repo.rs", 9.0, None));
-    let v = lens_values_with(&f.graph, &out, LensId::Custom, Some(&c));
+    let v = lens_values_with(
+        &f.graph,
+        &out,
+        LensId::Custom,
+        LensExtras {
+            git: None,
+            custom: Some(&c),
+        },
+    );
     let LensColour::Sequential(colour) = &v.colour else {
         panic!("{:?}", v.colour)
     };
@@ -316,7 +324,15 @@ fn custom_lens_matches_files_by_path() {
         }
     }
     // The other lenses ignore the file.
-    let size = lens_values_with(&f.graph, &out, LensId::Size, Some(&c));
+    let size = lens_values_with(
+        &f.graph,
+        &out,
+        LensId::Size,
+        LensExtras {
+            git: None,
+            custom: Some(&c),
+        },
+    );
     assert_eq!(
         size.height,
         lens_values(&f.graph, &out, LensId::Size).height

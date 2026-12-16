@@ -21,6 +21,8 @@ pub struct RepoNodes {
     /// Totals per container, computed on the first container overview
     /// (#139) and kept for this graph.
     totals: OnceLock<super::overview::containers::Aggregates>,
+    /// The Git values the repository thread read last (#558).
+    git: Option<super::windows::GitCell>,
 }
 
 impl RepoNodes {
@@ -30,7 +32,15 @@ impl RepoNodes {
             root,
             graph,
             totals: OnceLock::new(),
+            git: None,
         }
+    }
+
+    /// The same, ranking Git lenses with the values in `cell` (#558).
+    #[must_use]
+    pub fn with_git(mut self, cell: super::windows::GitCell) -> Self {
+        self.git = Some(cell);
+        self
     }
 
     fn node_ref(&self, id: atlas_core::NodeId) -> Option<NodeRef> {
@@ -127,7 +137,13 @@ impl RepoNodes {
         id: atlas_core::NodeId,
         lens: atlas_api::LensId,
     ) -> Result<(Vec<super::overview::containers::Ranked>, u32), ApiError> {
-        super::overview::containers::ranked_files(&self.graph, id, lens)
+        let git = self.git.as_ref().and_then(super::windows::current);
+        super::overview::containers::ranked_files_with(
+            &self.graph,
+            id,
+            lens,
+            git.as_deref().map(|g| &g.values),
+        )
     }
 
     /// Every symbol of a file, in source order (#138).

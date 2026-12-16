@@ -16,6 +16,7 @@ import type {
 } from "../bindings.ts";
 import { EMPTY_SNAPSHOT } from "../../state/reduce.ts";
 import { INSPECTOR_NODES, SYMBOL_NODES } from "./overview.ts";
+import type { MockSearchOptions } from "./search.ts";
 import { BRIEFING_NODES, FIRST_OPEN_UNSEEN, MOCK_BRIEFING, MOCK_BRIEFING_EMPTY, MOCK_BRIEFING_NO_LINKS } from "./briefing.ts";
 
 export interface Scenario {
@@ -37,6 +38,8 @@ export interface Scenario {
   recent?: RecentEntry[];
   /** A highlight set lit from the start (#348): its label and node ids. */
   highlight?: { label: string; nodes: NodeId[] };
+  /** How the mock search answers (#521); the plain mock when left out. */
+  search?: MockSearchOptions;
   /** The briefing `getBriefing` answers (#367); none (`notFound`) by default. */
   briefing?: Briefing;
   /** What the user has seen of the first open (#367); already seen by default. */
@@ -84,6 +87,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       heightMeans: "Height shows how many files depend on a file, directly or through others.",
       note: null,
       usesConnections: true,
+      history: "none",
       scale: units
         ? { kind: "categorical", entries: units.names.map((name) => ({ name })), more: 0 }
         : { kind: "none" },
@@ -95,6 +99,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       heightMeans: "Height shows lines of code.",
       note: null,
       usesConnections: false,
+      history: "none",
       scale: units
         ? { kind: "sequential", min: units.minLines, max: units.maxLines, unit: "lines" }
         : { kind: "none" },
@@ -106,6 +111,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       heightMeans: "Height shows how many files need a file.",
       note: null,
       usesConnections: true,
+      history: "none",
       scale: units ? { kind: "twoHue", min: 0, max: 14, unit: "files it needs" } : { kind: "none" },
     },
     {
@@ -115,6 +121,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       heightMeans: "Height shows how many files are in its cycle.",
       note: null,
       usesConnections: true,
+      history: "none",
       scale: units
         ? {
             kind: "classes",
@@ -132,6 +139,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       heightMeans: "Height shows the lines that could be removed.",
       note: "Provisional until entry points exist (M3).",
       usesConnections: true,
+      history: "none",
       scale: units
         ? {
             kind: "classes",
@@ -143,6 +151,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
           }
         : { kind: "none" },
     },
+    ...mockGitLenses(units != null),
     {
       id: "complexity",
       name: "Complexity",
@@ -150,6 +159,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       heightMeans: "Height shows the complexity of the most complex function in the file.",
       note: "Counted for the languages Atlas reads functions in; others show zero.",
       usesConnections: false,
+      history: "none",
       scale: units ? { kind: "twoHue", min: 1, max: 48, unit: "complexity" } : { kind: "none" },
     },
     {
@@ -159,6 +169,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       heightMeans: "Height shows lines of code.",
       note: null,
       usesConnections: false,
+      history: "none",
       scale: units
         ? {
             kind: "classes",
@@ -178,6 +189,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       heightMeans: "Height shows how many symbols a file exports.",
       note: "Counts exported symbols, members included; what counts as exported depends on the language.",
       usesConnections: false,
+      history: "none",
       scale: units
         ? {
             kind: "classes",
@@ -195,7 +207,72 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       heightMeans: "Height shows the height your file gives a file, or its value when there is no height column.",
       note: 'No file loaded. Type "custom lens" in the search box to load a CSV or JSON file.',
       usesConnections: false,
+      history: "none",
       scale: units ? { kind: "sequential", min: 0, max: 100, unit: "your units" } : { kind: "none" },
+    },
+  ];
+}
+
+/**
+ * The Git lenses (#558) as Rust words them. Owners names invented authors
+ * only (personal data: docs/plan/m2-interface.md); the counts are made up.
+ */
+export function mockGitLenses(values: boolean): LensInfo[] {
+  const blameNote = "Uses every line as it is now; the time window does not apply.";
+  return [
+    {
+      id: "churn",
+      name: "Churn",
+      colourMeans: "Colour shows how many commits changed a file in the time window.",
+      heightMeans: "Height shows the lines added and removed in the time window.",
+      note: "The time window counts back from today.",
+      usesConnections: false,
+      history: "window",
+      scale: values ? { kind: "sequential", min: 0, max: 23, unit: "commits" } : { kind: "none" },
+    },
+    {
+      id: "age",
+      name: "Age",
+      colourMeans: "Colour shows the days since a file last changed.",
+      heightMeans: "Height shows the days since a file was added.",
+      note: "Days are counted back from today.",
+      usesConnections: false,
+      history: "commits",
+      scale: values
+        ? { kind: "sequential", min: 2, max: 1460, unit: "days since the last change" }
+        : { kind: "none" },
+    },
+    {
+      id: "owners",
+      name: "Owners",
+      colourMeans: "Colour shows the person with the most lines in a file, by blame.",
+      heightMeans: "Height shows how many people have changed a file.",
+      note: blameNote,
+      usesConnections: false,
+      history: "blame",
+      scale: values
+        ? {
+            kind: "classes",
+            classes: [
+              { name: "Author A", colour: "#E69F00", files: 61 },
+              { name: "Author B", colour: "#56B4E9", files: 37 },
+              { name: "Author C", colour: "#009E73", files: 15 },
+              { name: "Others", colour: null, files: 5 },
+              { name: "Not blamed", colour: "#5A6270", files: 2 },
+            ],
+          }
+        : { kind: "none" },
+    },
+    {
+      id: "knowledgeRisk",
+      name: "Knowledge risk",
+      colourMeans:
+        "Colour shows the share of a file's lines written by one person, from shared to one person.",
+      heightMeans: "Height shows the lines at risk if that person leaves.",
+      note: blameNote,
+      usesConnections: false,
+      history: "blame",
+      scale: values ? { kind: "twoHue", min: 22, max: 100, unit: "% of lines by one person" } : { kind: "none" },
     },
   ];
 }
@@ -260,6 +337,26 @@ const indexing = (stage: IndexStage, done: number, total: number | null): Envelo
   type: "indexChanged",
   index: { ...INDEXING, stage, done, total },
 });
+
+/**
+ * The search scenario's files (#521): a workspace of eight crates, each with
+ * source folders and a tests folder, and a few configuration files, about
+ * 3,100 files in all, so a topic has groups of realistic size (over a
+ * thousand Strong for Tests). Invented names; repository text.
+ */
+export const SEARCH_NODES: NodeRef[] = (() => {
+  const crates = ["core", "walk", "printer", "matcher", "searcher", "store", "cli", "glob"];
+  const modules = ["walk", "parse", "query", "cache", "error", "config", "log", "search", "store", "db",
+    "flags", "args", "print", "color", "line", "buffer", "path", "glob", "sink", "stats"];
+  const folders = ["", "util", "impl", "io", "fmt", "text", "sys", "api", "model", "types", "engine"];
+  const kinds = ["test", "tests", "spec", "regression", "it", "matched", "fixtures", "cases", "misc", "binary"];
+  const paths: string[] = ["Cargo.toml", ".cargo/config.toml", ".github/workflows/ci.yml", "README.md", "tests/util.rs"];
+  for (const c of crates) {
+    for (const f of folders) for (const m of modules) paths.push(`crates/${c}/src/${f === "" ? "" : `${f}/`}${m}.rs`);
+    for (const m of modules) for (const k of kinds) paths.push(`crates/${c}/tests/${m}_${k}.rs`);
+  }
+  return paths.map((p, i) => file(0x1000 + i, p.split("/").pop()!, p));
+})();
 
 /** The highlight scenario's files (#348): 18 files over the 3 mock districts. */
 export const HIGHLIGHT_NODES: NodeRef[] = Array.from({ length: 18 }, (_, i) =>
@@ -677,6 +774,33 @@ export const scenarios: Record<string, Scenario> = {
     script: [],
     nodes: SMALL_NODES,
     lensUnits: MANY_UNITS,
+  },
+  // Search results shaped like the real back end's (#521): symbols in every
+  // file, a slow topic answer (the waiting line shows), and big groups.
+  search: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 5,
+      repo: repo("search"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: SEARCH_NODES.length },
+    },
+    script: [],
+    nodes: SEARCH_NODES,
+    units: 8,
+    search: { generatedSymbols: true, topicPauseMs: 500 },
+  },
+  // The same before its full-text table is built (#521): `text:` says so.
+  "text-not-ready": {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 5,
+      repo: repo("search"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: SEARCH_NODES.length },
+    },
+    script: [],
+    nodes: SEARCH_NODES,
+    units: 8,
+    search: { generatedSymbols: true, topicPauseMs: 500, textIndex: false },
   },
   // Connections measured and current (#492): the empty search box lists
   // Landmarks.

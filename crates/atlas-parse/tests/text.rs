@@ -3,7 +3,10 @@
 //! for the file's remainder.
 
 use atlas_core::Lang;
-use atlas_parse::{FileParse, Queries, ThreadCtx, extract_file, extract_text};
+use atlas_parse::{
+    FileParse, Queries, RowSpan, ThreadCtx, extract_file, extract_text, fingerprints, line_rows,
+    may_have_docs,
+};
 
 fn parse(lang: Lang, src: &str, text: bool) -> FileParse {
     let q = Queries::new().unwrap();
@@ -268,3 +271,129 @@ static int kmalloc_order(size_t size) {
     return size;
 }
 "#;
+
+// Line rows (#608).
+
+/// The fixture files whose symbols carry docs, with their languages.
+fn doc_fixtures() -> Vec<(Lang, String)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let mut out = Vec::new();
+    for (sub, ext, lang) in [
+        ("rust", "rs", Lang::Rust),
+        ("ts", "ts", Lang::TypeScript),
+        ("ts", "tsx", Lang::Tsx),
+        ("js", "js", Lang::JavaScript),
+        ("py", "py", Lang::Python),
+    ] {
+        let Ok(rd) = std::fs::read_dir(dir.join(sub)) else {
+            continue;
+        };
+        let mut paths: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for p in paths {
+            if p.extension().and_then(|e| e.to_str()) == Some(ext) {
+                out.push((lang, std::fs::read_to_string(&p).unwrap()));
+            }
+        }
+    }
+    out
+}
+
+/// Every comment word on a line is in the row `line_rows` gives the line,
+/// when the line holds the bytes of one row only.
+#[test]
+fn line_rows_give_each_comment_line_the_row_of_its_words() {
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    ctx.text = true;
+    let mut checked = 0;
+    for (lang, src) in doc_fixtures() {
+        let fp = extract_file(&mut ctx, lang, src.as_bytes());
+        let spans: Vec<RowSpan> = fp.symbols.iter().map(RowSpan::from).collect();
+        let lines: Vec<&str> = src.split('\n').collect();
+        let rows = line_rows(&spans, lines.len() as u32);
+        let comment_of = |row: Option<u32>| {
+            fp.text
+                .rows
+                .iter()
+                .find(|r| r.symbol == row)
+                .map_or(String::new(), |r| r.comment.clone())
+        };
+        for (i, line) in lines.iter().enumerate() {
+            let t = line.trim_start();
+            let is_comment = if lang == Lang::Python {
+                t.starts_with('#')
+            } else {
+                ["//", "/*", "*"].iter().any(|m| t.starts_with(m))
+            };
+            if !is_comment {
+                continue;
+            }
+            let have: Vec<String> = comment_of(rows[i]).split(' ').map(str::to_owned).collect();
+            for tok in atlas_core::text::tokens(t) {
+                let w = atlas_core::text::lower(tok);
+                if !atlas_core::text::keep(&w) {
+                    continue;
+                }
+                assert!(
+                    have.contains(&w),
+                    "{lang:?} line {}: {w:?} not in row {:?}\n{line}",
+                    i + 1,
+                    rows[i]
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 30, "{checked} words checked");
+}
+
+#[test]
+fn may_have_docs_is_true_wherever_the_parser_finds_one() {
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    let mut docs = 0;
+    for (lang, src) in doc_fixtures() {
+        let fp = extract_file(&mut ctx, lang, src.as_bytes());
+        let n = fp.symbols.iter().filter(|s| s.doc.is_some()).count();
+        docs += n;
+        if n > 0 {
+            assert!(may_have_docs(lang, src.as_bytes()), "{lang:?}");
+        }
+    }
+    assert!(docs > 0);
+    assert!(!may_have_docs(
+        Lang::Rust,
+        b"// plain\n//! inner\nfn a() {}\n"
+    ));
+    assert!(!may_have_docs(
+        Lang::Python,
+        b"def a():\n    \"\"\"/** doc */\"\"\"\n"
+    ));
+}
+
+#[test]
+fn fingerprints_are_the_compiled_queries_ones() {
+    let q = Queries::new().unwrap();
+    for lang in Lang::ALL {
+        let want = (q.fingerprint(lang), q.fingerprint_with_refs(lang));
+        let got = fingerprints(lang).unwrap_or((0, 0));
+        assert_eq!(got, want, "{lang:?}");
+    }
+}
+
+#[test]
+fn line_rows_paint_inner_definitions_and_docs_last() {
+    let s = |lines, doc| RowSpan { lines, doc };
+    // An outer item over 1-10, an inner one over 6-8 with its doc on 4-5,
+    // and a sibling on line 12 whose doc is on 11.
+    let spans = [
+        s((1, 10), None),
+        s((6, 8), Some((4, 5))),
+        s((12, 12), Some((11, 11))),
+    ];
+    let rows = line_rows(&spans, 13);
+    let want = [0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 2, 2];
+    let want: Vec<Option<u32>> = want.iter().map(|&r| Some(r)).chain([None]).collect();
+    assert_eq!(rows, want);
+}

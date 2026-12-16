@@ -94,7 +94,7 @@ test("the graph lenses explain their scales, and say when the connections are st
   const rail = page.getByRole("navigation", { name: "Tool rail" });
   await rail.getByRole("button", { name: "Lenses" }).click();
   const panel = page.getByLabel("Tool panel");
-  await expect(panel.getByRole("radio")).toHaveCount(9);
+  await expect(panel.getByRole("radio")).toHaveCount(13);
 
   await panel.getByRole("radio", { name: /Dependencies/ }).click();
   await expect(panel.getByRole("radio", { name: /Dependencies/ })).toBeChecked();
@@ -120,8 +120,11 @@ test("the graph lenses explain their scales, and say when the connections are st
 
   // The parser lenses (#559): complexity on a two-hue ramp, language and
   // public API as classes. No connections are needed, so no note about them.
-  await page.keyboard.press("ArrowDown");
-  await expect(panel.getByRole("radio", { name: /Complexity/ })).toBeChecked();
+  // The Git lenses (#558) sit between Unused and these: step past them.
+  for (const name of [/Churn/, /Age/, /Owners/, /Knowledge risk/, /Complexity/]) {
+    await page.keyboard.press("ArrowDown");
+    await expect(panel.getByRole("radio", { name })).toBeChecked();
+  }
   await expect(legend(page).getByTestId("legend-range")).toHaveText("1 to 48 complexity");
   await page.keyboard.press("ArrowDown");
   await expect(panel.getByRole("radio", { name: /Language/ })).toBeChecked();
