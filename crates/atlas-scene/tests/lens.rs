@@ -360,13 +360,13 @@ fn two_hue_lens_runs_from_the_good_end_to_the_bad_end() {
             high,
             ..
         } => {
-            assert_eq!(unit, "files it needs");
+            assert_eq!(unit, "files it depends on");
             assert_eq!((min, max), (0.0, 49.0));
             assert_eq!((low, high), (ramps.two_low, ramps.two_high));
         }
         other => panic!("{other:?}"),
     }
-    assert_eq!(l.height_unit, "files that need it");
+    assert_eq!(l.height_unit, "files that depend on it");
 }
 
 /// A highlight set dims the files outside it to their class colour's dimmed

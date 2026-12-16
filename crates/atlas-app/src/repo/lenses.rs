@@ -3,7 +3,9 @@
 //! the open repository. Built on the repository thread; the interface reads
 //! them with `list_lenses`.
 
-use atlas_api::{LegendClass, LegendEntry, LensHistory, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
+use atlas_api::{
+    HeightRange, LegendClass, LegendEntry, LensHistory, LensInfo, LensScale, MAX_LEGEND_ENTRIES,
+};
 use atlas_core::NodeId;
 use atlas_graph::Graph;
 use atlas_scene::CustomValues;
@@ -35,7 +37,7 @@ pub const LENSES: [atlas_api::LensId; 10] = [
 pub fn default_lenses() -> Vec<LensInfo> {
     LENSES
         .into_iter()
-        .map(|id| info(id, LensScale::None))
+        .map(|id| info(id, LensScale::None, None))
         .collect()
 }
 
@@ -49,13 +51,14 @@ fn history(id: atlas_api::LensId) -> LensHistory {
     }
 }
 
-fn info(id: atlas_api::LensId, scale: LensScale) -> LensInfo {
+fn info(id: atlas_api::LensId, scale: LensScale, height_range: Option<HeightRange>) -> LensInfo {
     let def = scene_lens(id).def();
     LensInfo {
         id,
         name: def.name.to_owned(),
         colour_means: def.colour_means.to_owned(),
         height_means: def.height_means.to_owned(),
+        height_range,
         note: def.note.map(str::to_owned).or_else(|| custom_note(id)),
         uses_connections: def.uses_connections,
         history: history(id),
@@ -182,7 +185,7 @@ pub fn lens_infos_with(
             let Ok(legend) =
                 atlas_scene::legend(scene_lens(id), &input.input(), &values.values(), ramps)
             else {
-                return info(id, LensScale::None);
+                return info(id, LensScale::None, None);
             };
             let scale = match legend.colour {
                 LegendScale::Categories { .. } => {
@@ -224,7 +227,14 @@ pub fn lens_infos_with(
                     }
                 }
             };
-            let mut info = info(id, scale);
+            // A lens that reads the Git history has no range until the
+            // history is there: before it, the heights are the clock's (#564).
+            let height_range = (history(id) == LensHistory::None).then(|| HeightRange {
+                min: f64::from(legend.min),
+                max: f64::from(legend.max),
+                unit: legend.height_unit.to_owned(),
+            });
+            let mut info = info(id, scale, height_range);
             if let (atlas_api::LensId::Custom, Some(_), Some(n)) = (id, custom, custom_note) {
                 info.note = Some(n.to_owned());
             }

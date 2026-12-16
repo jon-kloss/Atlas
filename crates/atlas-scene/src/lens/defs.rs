@@ -327,11 +327,11 @@ pub static DEFS: [LensDef; 10] = [
     LensDef {
         id: LensId::Dependencies,
         name: "Dependencies",
-        colour_means: "Colour shows how many files a file needs, from few to many.",
-        height_means: "Height shows how many files need a file.",
-        height_unit: "files that need it",
+        colour_means: "Colour shows how many files a file depends on, from few to many.",
+        height_means: "Height shows how many files depend on a file.",
+        height_unit: "files that depend on it",
         colour: ColourDef::Ramp {
-            unit: "files it needs",
+            unit: "files it depends on",
             hues: Hues::Two,
             value: fan_out,
         },

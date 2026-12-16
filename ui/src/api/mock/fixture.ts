@@ -78,13 +78,20 @@ export const MANY_UNITS: MockUnits = {
  * crates/atlas-scene/src/lens/defs.rs), with values only when `units` is
  * given. The graph lenses' counts are made up.
  */
-export function mockLenses(units: MockUnits | null): LensInfo[] {
+export function mockLenses(units: MockUnits | null, connected = true): LensInfo[] {
+  // The numbers here are fixtures, not derived; they stand for the real app's.
+  // Without the connections the real app counts every file in the first
+  // class and has no range above 0 (#564).
+  const maxFan = connected ? 14 : 0;
+  const files = 120;
+  const height = (max: number, unit: string) => (units ? { min: 0, max, unit } : null);
   return [
     {
       id: "structure",
       name: "Structure",
       colourMeans: "Colour shows which unit a file belongs to.",
       heightMeans: "Height shows how many files depend on a file, directly or through others.",
+      heightRange: height(connected ? 21 : 0, "files that depend on it"),
       note: null,
       usesConnections: true,
       history: "none",
@@ -97,6 +104,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       name: "Size",
       colourMeans: "Colour shows lines of code, from the Fewer end of the scale to the More end.",
       heightMeans: "Height shows lines of code.",
+      heightRange: units ? { min: units.minLines, max: units.maxLines, unit: "lines" } : null,
       note: null,
       usesConnections: false,
       history: "none",
@@ -107,18 +115,20 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
     {
       id: "dependencies",
       name: "Dependencies",
-      colourMeans: "Colour shows how many files a file needs, from few to many.",
-      heightMeans: "Height shows how many files need a file.",
+      colourMeans: "Colour shows how many files a file depends on, from few to many.",
+      heightMeans: "Height shows how many files depend on a file.",
+      heightRange: height(connected ? 21 : 0, "files that depend on it"),
       note: null,
       usesConnections: true,
       history: "none",
-      scale: units ? { kind: "twoHue", min: 0, max: 14, unit: "files it needs" } : { kind: "none" },
+      scale: units ? { kind: "twoHue", min: 0, max: maxFan, unit: "files it depends on" } : { kind: "none" },
     },
     {
       id: "cycles",
       name: "Cycles",
       colourMeans: "Colour shows whether a file is part of a dependency cycle.",
       heightMeans: "Height shows how many files are in its cycle.",
+      heightRange: height(connected ? 5 : 0, "files in the cycle"),
       note: null,
       usesConnections: true,
       history: "none",
@@ -126,8 +136,8 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
         ? {
             kind: "classes",
             classes: [
-              { name: "Not in a cycle", colour: null, files: 112 },
-              { name: "In a cycle", colour: "#D55E00", files: 8 },
+              { name: "Not in a cycle", colour: null, files: connected ? files - 8 : files },
+              { name: "In a cycle", colour: "#D55E00", files: connected ? 8 : 0 },
             ],
           }
         : { kind: "none" },
@@ -137,6 +147,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       name: "Unused",
       colourMeans: "Colour shows how sure Atlas is that nothing uses a file.",
       heightMeans: "Height shows the lines that could be removed.",
+      heightRange: height(connected ? 640 : 0, "lines that could be removed"),
       note: "Provisional until entry points exist (M3).",
       usesConnections: true,
       history: "none",
@@ -144,9 +155,9 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
         ? {
             kind: "classes",
             classes: [
-              { name: "In use", colour: null, files: 109 },
-              { name: "Possibly unused", colour: "#EAAE7F", files: 7 },
-              { name: "Unused", colour: "#D55E00", files: 4 },
+              { name: "In use", colour: null, files: connected ? 109 : files },
+              { name: "Possibly unused", colour: "#EAAE7F", files: connected ? 7 : 0 },
+              { name: "Unused", colour: "#D55E00", files: connected ? 4 : 0 },
             ],
           }
         : { kind: "none" },

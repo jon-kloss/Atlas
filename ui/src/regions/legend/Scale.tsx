@@ -11,7 +11,16 @@ export const MAX_CHIPS = 8;
 
 const number = new Intl.NumberFormat("en-US");
 
-export function ScaleView({ scale, lens }: { scale: LensScale; lens: LensInfo }) {
+export function ScaleView({
+  scale,
+  lens,
+  showCounts = true,
+}: {
+  scale: LensScale;
+  lens: LensInfo;
+  /** False while the connections are missing: counts would be zeros dressed as facts (#564). */
+  showCounts?: boolean;
+}) {
   switch (scale.kind) {
     case "none":
       return <p className="quiet legend-note">{text.legend.noValues}</p>;
@@ -52,7 +61,7 @@ export function ScaleView({ scale, lens }: { scale: LensScale; lens: LensInfo })
                 aria-hidden="true"
               />
               <span className="legend-chip-name">{c.name}</span>
-              <span className="quiet">{text.legend.classFiles(number.format(c.files), c.files)}</span>
+              {showCounts && <span className="quiet">{text.legend.classFiles(number.format(c.files), c.files)}</span>}
             </li>
           ))}
         </ul>

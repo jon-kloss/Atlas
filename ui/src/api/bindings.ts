@@ -801,6 +801,13 @@ export type Handoff =
 /**  Learning mode (SDD 11.7). */
 { feature: "learningMode" };
 
+/**  The smallest and largest height value of a lens, in `unit` (#564). */
+export type HeightRange = {
+	min: number | null,
+	max: number | null,
+	unit: string,
+};
+
 /**
  *  What is lit on the map (#348): the legend's first line, "Search:
  *  database (topic). Lit: 38 files in 3 districts."
@@ -1073,6 +1080,8 @@ export type LensInfo = {
 	colourMeans: string,
 	/**  One sentence: what height means. */
 	heightMeans: string,
+	/**  The range of the heights, once there are values. */
+	heightRange?: HeightRange | null,
 	/**  A caveat to show under the legend, when the lens has one. */
 	note?: string | null,
 	/**

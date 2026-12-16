@@ -86,7 +86,7 @@ mod state;
 
 pub use file::{DiskChange, Encoding, LineEnding, ReadOnlyReason, SaveOutcome};
 pub use lens::{
-    CustomLensLoaded, LegendClass, LegendEntry, LensHistory, LensInfo, LensScale,
+    CustomLensLoaded, HeightRange, LegendClass, LegendEntry, LensHistory, LensInfo, LensScale,
     MAX_LEGEND_ENTRIES,
 };
 pub use state::{

@@ -24,6 +24,12 @@ export function LensesPanel() {
               name="lens"
               value={lens.id}
               checked={lens.id === active}
+              // The browser scrolls only the small radio into view; the whole
+              // option, with its ring, must be in view (#564).
+              onFocus={(e) => {
+                // Keyboard focus only: a click must not move the option under the pointer.
+                if (e.currentTarget.matches(":focus-visible")) e.currentTarget.closest("label")?.scrollIntoView?.({ block: "nearest" });
+              }}
               onChange={() => {
                 void api.setLens(lens.id).catch((e: unknown) => {
                   console.error("atlas: could not set the lens", e);

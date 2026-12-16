@@ -103,6 +103,13 @@ function clearHighlight() {
   });
 }
 
+/** Size's height is its colour measure: the colour range already says it. */
+function sameAsColour(lens: LensInfo): boolean {
+  const h = lens.heightRange;
+  const s = lens.scale;
+  return h != null && s.kind === "sequential" && s.min === h.min && s.max === h.max && s.unit === h.unit;
+}
+
 /** The legend of `lens` (null while the descriptions load). Pure: the tests draw it directly. */
 export function LegendView({
   lens,
@@ -130,6 +137,8 @@ export function LegendView({
   timeWindow?: { value: WindowChoice; onChange: (next: WindowChoice) => void } | null;
 }) {
   const connections = lens ? connectionsNote(lens, links) : null;
+  // Counts and ranges from missing connections would be zeros dressed as facts (#564).
+  const measured = lens == null || links == null || !lens.usesConnections || (links.phase !== "off" && links.phase !== "resolving");
   const historyLine = lens ? historyNote(lens, history, git) : null;
   return (
     <div className="legend" aria-label={text.legend.label} role="group">
@@ -143,7 +152,21 @@ export function LegendView({
             <strong>{lens.name}</strong>
           </p>
           <p className="legend-means">{lens.colourMeans}</p>
-          <p className="legend-means">{lens.heightMeans}</p>
+          <p className="legend-means">
+            {lens.heightMeans}
+            {lens.heightRange != null && measured && !sameAsColour(lens) && (
+              <>
+                {" "}
+                <span className="quiet" data-testid="legend-height-range">
+                  {text.legend.heightRange(
+                    lens.heightRange.min == null ? "?" : number.format(lens.heightRange.min),
+                    lens.heightRange.max == null ? "?" : number.format(lens.heightRange.max),
+                    lens.heightRange.unit,
+                  )}
+                </span>
+              </>
+            )}
+          </p>
           {lens.note != null && <p className="quiet legend-note">{lens.note}</p>}
           {connections != null && (
             <p className="quiet legend-note" data-testid="legend-connections">
@@ -155,7 +178,8 @@ export function LegendView({
               {historyLine}
             </p>
           )}
-          <ScaleView scale={lens.scale} lens={lens} />
+          {/* Counts that come from missing connections would be zeros dressed as facts (#564). */}
+          <ScaleView scale={lens.scale} lens={lens} showCounts={measured} />
           {timeWindow != null && <WindowControl value={timeWindow.value} onChange={timeWindow.onChange} />}
         </>
       ) : (

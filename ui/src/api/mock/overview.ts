@@ -3,7 +3,7 @@
 // repository text, as in the real thing: one holds HTML.
 
 import { CONTAINER_NODES } from "./containers.ts";
-import type { FileOverview, NodeRef, Overview, SymbolRow } from "../bindings.ts";
+import type { FileOverview, LensValue, NodeRef, Overview, SymbolRow } from "../bindings.ts";
 
 const hex = (n: number) => n.toString(16).padStart(16, "0");
 const file = (n: number, name: string, path: string): NodeRef => ({ id: hex(n), kind: "file", name, path });
@@ -53,7 +53,29 @@ export const bigSymbols = (): SymbolRow[] =>
 /** The extra file nodes of the `inspector` scenario. */
 export const INSPECTOR_NODES: NodeRef[] = [BIG, LOGO, BROKEN, ...SYMBOL_NODES, ...CONTAINER_NODES];
 
-const base = (node: NodeRef): FileOverview => ({
+/**
+ * A value for every lens, in the words of the legend. `connected` is false
+ * while the connections are not found: the graph lenses then read 0 and the
+ * first class, as the real app does (#564).
+ */
+export function mockLensValues(node: NodeRef, lines: number, connected = true): LensValue[] {
+  const n = Number.parseInt(node.id, 16) % 3;
+  const cycle = connected && n === 1;
+  const unused = connected ? ([null, 40, 60] as const)[n] : null;
+  return [
+    { lens: "structure", value: connected ? [7, 21, 0][n] : 0 },
+    { lens: "size", value: lines },
+    { lens: "dependencies", value: connected ? [3, 14, 0][n] : 0 },
+    { lens: "cycles", value: cycle ? 3 : 0, class: cycle ? "In a cycle" : "Not in a cycle" },
+    {
+      lens: "unused",
+      value: unused ?? 0,
+      class: unused == null ? "In use" : unused === 40 ? "Possibly unused" : "Unused",
+    },
+  ];
+}
+
+const base = (node: NodeRef, connected = true): FileOverview => ({
   node,
   kindOfFile: "source",
   language: "Rust",
@@ -61,13 +83,13 @@ const base = (node: NodeRef): FileOverview => ({
   bytes: 4200,
   plotCells: 4,
   badges: [],
-  lensValues: [{ lens: "size", value: 120 }],
+  lensValues: mockLensValues(node, 120, connected),
   symbols: [],
   symbolsTotal: 0,
 });
 
 /** The overview of `id`, or `undefined` for a node the mock has none for. */
-export function mockOverview(node: NodeRef | undefined): Overview | undefined {
+export function mockOverview(node: NodeRef | undefined, connected = true): Overview | undefined {
   if (!node) return undefined;
   const id = node.id;
   if (node.kind === "symbol") {
@@ -88,7 +110,7 @@ export function mockOverview(node: NodeRef | undefined): Overview | undefined {
     };
   }
   if (node.kind !== "file") return undefined;
-  const o = base(node);
+  const o = base(node, connected);
   if (node.id === MAIN.id) return { kind: "file", ...o, symbols: MAIN_SYMBOLS, symbolsTotal: MAIN_SYMBOLS.length };
   if (node.id === BIG.id) {
     return {
@@ -96,7 +118,7 @@ export function mockOverview(node: NodeRef | undefined): Overview | undefined {
       ...o,
       lines: 15000,
       plotCells: 8,
-      lensValues: [{ lens: "size", value: 15000 }],
+      lensValues: mockLensValues(node, 15000, connected),
       symbols: bigSymbols().slice(0, INLINE),
       symbolsTotal: BIG_SYMBOLS,
     };

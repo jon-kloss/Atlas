@@ -97,6 +97,9 @@ function cameraAt(centre: [number, number], level: ZoomLevel, heading: number): 
   };
 }
 
+/** The connections are found (or being updated), so the graph lenses have values. */
+const connectedPhase = (phase: string): boolean => phase === "ready" || phase === "updating";
+
 export function createMockBackend(
   name: string | Scenario = "small",
   /** How events are delivered; the default is a macrotask per envelope. */
@@ -269,6 +272,7 @@ export function createMockBackend(
       return { meta: { total: count, valueUnit: "" }, rows };
     },
     async getOverview(node) {
+      const connected = () => connectedPhase(current().links.phase);
       if (current().repo == null) {
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
       }
@@ -276,8 +280,8 @@ export function createMockBackend(
       // A symbol a search hit names (#521): selected, it opens its file's code at its line.
       const sym = known ? undefined : searchSymbolOf(scenario.nodes, node, scenario.search?.generatedSymbols);
       const o: Overview | undefined = known
-        ? mockContainerOverview(scenario.nodes, known) ?? mockOverview(known)
-        : (mockOverview(problemNodeOf(node)) ??
+        ? mockContainerOverview(scenario.nodes, known) ?? mockOverview(known, connected())
+        : (mockOverview(problemNodeOf(node), connected()) ??
           (sym && {
             kind: "symbol",
             node: sym.symbol,
@@ -471,7 +475,7 @@ export function createMockBackend(
       const phase = current().index.phase;
       const shown = current().repo != null && (phase === "ready" || phase === "updating" || phase === "error");
       const ready = current().repo != null && phase === "ready";
-      const lenses = structuredClone(mockLenses(shown ? (scenario.lensUnits ?? SMALL_UNITS) : null));
+      const lenses = structuredClone(mockLenses(shown ? (scenario.lensUnits ?? SMALL_UNITS) : null, connectedPhase(current().links.phase)));
       if (ready && scenario.manyImports === true) {
         // links-many: the class counts come from the tools' answers and the
         // file count the status shows (#587). The other scenarios keep their
