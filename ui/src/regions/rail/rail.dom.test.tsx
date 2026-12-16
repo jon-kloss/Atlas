@@ -65,6 +65,9 @@ test("the panel is a radio group that marks the active lens and follows lensChan
     "age",
     "owners",
     "knowledgeRisk",
+    "complexity",
+    "language",
+    "publicApi",
     "custom",
   ]);
   expect(within(group).getByRole("radio", { name: /Structure/ })).toHaveProperty("checked", true);

@@ -131,6 +131,9 @@ const HEIGHT_UNIT: Record<LensId, string> = {
   age: "days since added",
   owners: "authors",
   knowledgeRisk: "lines by one person",
+  complexity: "complexity of its worst function",
+  language: "lines",
+  publicApi: "exported symbols",
   custom: "your units",
 };
 
@@ -141,7 +144,7 @@ const HEIGHT_UNIT: Record<LensId, string> = {
 export function mockRankedFiles(all: readonly NodeRef[], node: NodeRef | null, lens: LensId): NodeListFrame {
   // No container: every file of the repository, as the repository overview counts them.
   const files = filesOf(all, node ?? SMALL_REGION)
-    .map((f) => ({ ...f, value: lens === "size" ? f.lines : 0 }))
+    .map((f) => ({ ...f, value: lens === "size" || lens === "language" ? f.lines : 0 }))
     .sort((a, b) => b.value - a.value || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return {
     meta: { total: files.length, valueUnit: HEIGHT_UNIT[lens] },

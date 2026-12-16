@@ -1068,7 +1068,7 @@ export type LensId = "structure" | "size" | "dependencies" | "cycles" | "unused"
 /**  Who has the most lines by blame, and how many authors (#558). */
 "owners" | 
 /**  Share of lines by one person, and lines at risk (#558). */
-"knowledgeRisk" | 
+"knowledgeRisk" | "complexity" | "language" | "publicApi" | 
 /**  Values from a file the user loads (#561). */
 "custom";
 

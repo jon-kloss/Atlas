@@ -191,6 +191,17 @@ pub(crate) fn parse_metrics(
     if let Some(c) = fp.complexity {
         out.push((id, MetricKey::FileComplexity, f64::from(c)));
     }
+    let exported = fp.symbols.iter().filter(|s| s.exported).count();
+    out.push((id, MetricKey::ExportedCount, exported as f64));
+    if let Some(m) = fp
+        .symbols
+        .iter()
+        .map(|s| s.complexity)
+        .max()
+        .filter(|&m| m > 0)
+    {
+        out.push((id, MetricKey::MaxComplexity, f64::from(m)));
+    }
     for (s, &sid) in fp.symbols.iter().zip(ids) {
         if s.complexity > 0 {
             out.push((sid, MetricKey::Complexity, f64::from(s.complexity)));

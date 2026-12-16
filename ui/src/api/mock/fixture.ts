@@ -164,6 +164,54 @@ export function mockLenses(units: MockUnits | null, connected = true): LensInfo[
     },
     ...mockGitLenses(units != null),
     {
+      id: "complexity",
+      name: "Complexity",
+      colourMeans: "Colour shows the cyclomatic complexity of a file, from low to high.",
+      heightMeans: "Height shows the complexity of the most complex function in the file.",
+      note: "Counted for the languages Atlas reads functions in; others show zero.",
+      usesConnections: false,
+      history: "none",
+      scale: units ? { kind: "twoHue", min: 1, max: 48, unit: "complexity" } : { kind: "none" },
+    },
+    {
+      id: "language",
+      name: "Language",
+      colourMeans: "Colour shows the programming language of a file.",
+      heightMeans: "Height shows lines of code.",
+      note: null,
+      usesConnections: false,
+      history: "none",
+      scale: units
+        ? {
+            kind: "classes",
+            classes: [
+              { name: "Rust", colour: "#E69F00", files: 70 },
+              { name: "Python", colour: "#0072B2", files: 30 },
+              { name: "TypeScript", colour: "#56B4E9", files: 12 },
+              { name: "Other", colour: null, files: 8 },
+            ],
+          }
+        : { kind: "none" },
+    },
+    {
+      id: "publicApi",
+      name: "Public API",
+      colourMeans: "Colour shows whether a file exports symbols others can use.",
+      heightMeans: "Height shows how many symbols a file exports.",
+      note: "Counts exported symbols, members included; what counts as exported depends on the language.",
+      usesConnections: false,
+      history: "none",
+      scale: units
+        ? {
+            kind: "classes",
+            classes: [
+              { name: "Internal", colour: null, files: 84 },
+              { name: "Exports symbols", colour: "#0072B2", files: 36 },
+            ],
+          }
+        : { kind: "none" },
+    },
+    {
       id: "custom",
       name: "Custom",
       colourMeans: "Colour shows the value your file gives a file, from low to high.",

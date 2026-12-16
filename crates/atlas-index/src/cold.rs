@@ -67,6 +67,7 @@ pub(crate) const PROBLEM_METRICS: &[MetricKey] = &[
     MetricKey::ParseErrorCount,
     MetricKey::FirstErrorLine,
     MetricKey::FileComplexity,
+    MetricKey::MaxComplexity,
 ];
 
 /// The message of the error returned when `cancel` was set.

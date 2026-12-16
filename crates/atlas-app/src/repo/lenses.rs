@@ -18,7 +18,7 @@ use super::windows::GitData;
 use super::{scene_lens, theme_ramps};
 
 /// Every interface lens, in the lens table's order.
-pub const LENSES: [atlas_api::LensId; 10] = [
+pub const LENSES: [atlas_api::LensId; 13] = [
     atlas_api::LensId::Structure,
     atlas_api::LensId::Size,
     atlas_api::LensId::Dependencies,
@@ -28,6 +28,9 @@ pub const LENSES: [atlas_api::LensId; 10] = [
     atlas_api::LensId::Age,
     atlas_api::LensId::Owners,
     atlas_api::LensId::KnowledgeRisk,
+    atlas_api::LensId::Complexity,
+    atlas_api::LensId::Language,
+    atlas_api::LensId::PublicApi,
     atlas_api::LensId::Custom,
 ];
 

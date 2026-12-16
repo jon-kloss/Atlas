@@ -1234,6 +1234,9 @@ fn a_ready_index_publishes_every_lens_with_real_scales() {
             LensId::Age,
             LensId::Owners,
             LensId::KnowledgeRisk,
+            LensId::Complexity,
+            LensId::Language,
+            LensId::PublicApi,
             LensId::Custom,
         ]
     );
@@ -1287,7 +1290,7 @@ fn a_custom_lens_file_gives_the_lens_its_range_and_note() {
     let (_tmp, root, cache) = dirs();
     let mut m = open(&root, &cache, Fake::new(10, 0));
     m.until(LIMIT, |m| !m.ready.is_empty() && !m.lenses.is_empty());
-    let before = m.lenses.last().unwrap()[9].clone();
+    let before = m.lenses.last().unwrap()[12].clone();
     assert_eq!(before.id, LensId::Custom);
     assert!(
         before
@@ -1307,12 +1310,12 @@ fn a_custom_lens_file_gives_the_lens_its_range_and_note() {
     // first.
     m.until(LIMIT, |m| {
         m.lenses.len() > seen
-            && m.lenses.last().unwrap()[9]
+            && m.lenses.last().unwrap()[12]
                 .note
                 .as_deref()
                 .is_some_and(|n| !n.contains("No file loaded"))
     });
-    let after = m.lenses.last().unwrap()[9].clone();
+    let after = m.lenses.last().unwrap()[12].clone();
     assert!(
         after
             .note
