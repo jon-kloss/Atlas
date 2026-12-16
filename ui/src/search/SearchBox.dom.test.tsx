@@ -7,7 +7,7 @@ import { createApi, type Api, type NameAnswer, type NameHit } from "../api/clien
 import { createMockBackend } from "../api/mock/index";
 import { applyEvent } from "../state/reduce";
 import { atlasStore, createAtlasStore } from "../state/store";
-import { SearchBox, SearchButton, SearchKey } from "./SearchBox";
+import { forgetLastQuery, SearchBox, SearchButton, SearchKey } from "./SearchBox";
 import type { KeyValue } from "./recent";
 
 const held = vi.hoisted(() => ({ api: undefined as unknown as Api }));
@@ -66,6 +66,7 @@ function key(k: string, init: KeyboardEventInit = {}) {
 }
 
 beforeEach(() => {
+  forgetLastQuery();
   atlasStore.setState(createAtlasStore().getState());
   (globalThis as { __atlasPreviewCalls?: unknown[] }).__atlasPreviewCalls = [];
 });

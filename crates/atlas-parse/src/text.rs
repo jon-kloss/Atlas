@@ -311,6 +311,81 @@ pub(crate) fn extract(
     })
 }
 
+/// The lines of one symbol's row: its definition, and its doc comment
+/// when the parser found one ([`Symbol::doc`]), which is written before the
+/// definition and so outside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowSpan {
+    /// 1-based, inclusive lines of the definition.
+    pub lines: (u32, u32),
+    /// 1-based, inclusive lines of the doc comment.
+    pub doc: Option<(u32, u32)>,
+}
+
+impl From<&Symbol> for RowSpan {
+    fn from(s: &Symbol) -> Self {
+        RowSpan {
+            lines: (s.start_line, s.end_line),
+            doc: s.doc.map(|d| d.lines),
+        }
+    }
+}
+
+/// Whether parsing `bytes` as `lang` can give a symbol a doc comment
+/// ([`Symbol::doc`]). `false` means none can, so a caller that wants only
+/// the doc ranges need not parse: only Rust (an outer doc comment, `///` or
+/// `/**`) and JavaScript and TypeScript (a JSDoc comment, `/**`) find docs.
+/// A cheap byte search that may say `true` for a file without one.
+pub fn may_have_docs(lang: Lang, bytes: &[u8]) -> bool {
+    let has = |m: &[u8]| bytes.windows(m.len()).any(|w| w == m);
+    match lang {
+        Lang::Rust => has(b"///") || has(b"/**"),
+        Lang::JavaScript | Lang::TypeScript | Lang::Tsx => has(b"/**"),
+        _ => false,
+    }
+}
+
+/// The row each of a file's `lines` lines belongs to, at line grain: an
+/// index into `spans`, or `None` for the file's remainder row. The rule is
+/// [`extract`]'s, one line at a time: a line of a doc comment belongs to
+/// that doc's symbol (the latest doc that starts at or before it), any
+/// other line to the innermost symbol whose definition holds it, else to the
+/// file. `spans` are in [`extract`]'s order: source order, outer before
+/// inner. Every line has exactly one row, so a hit's lines are counted over
+/// the span whose words went into its row, and no line is counted twice.
+///
+/// The two differ only inside a line: a line holding the end of one
+/// definition and the start of the next, or words that are not comments on
+/// a doc line (an attribute between two doc comments), gives each word to
+/// its own row while the line goes to one of them.
+pub fn line_rows(spans: &[RowSpan], lines: u32) -> Vec<Option<u32>> {
+    let mut out = vec![None; lines as usize];
+    let mut paint = |(s, e): (u32, u32), i: usize| {
+        let lo = s.max(1) as usize - 1;
+        let hi = (e as usize).min(out.len());
+        if lo < hi {
+            let row = u32::try_from(i).ok();
+            out[lo..hi].fill(row);
+        }
+    };
+    // Outer before inner: an inner definition paints over its parent.
+    for (i, s) in spans.iter().enumerate() {
+        paint(s.lines, i);
+    }
+    // Docs last: a doc comment's words go to its symbol even inside the
+    // parent's definition. Of two docs on one line, the later start wins.
+    let mut docs: Vec<((u32, u32), usize)> = spans
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| s.doc.map(|d| (d, i)))
+        .collect();
+    docs.sort_unstable();
+    for (d, i) in docs {
+        paint(d, i);
+    }
+    out
+}
+
 /// How many nodes [`extract`] visits between two looks at the clock.
 const DEADLINE_STRIDE: u32 = 4_096;
 

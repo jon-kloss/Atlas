@@ -12,10 +12,14 @@ const showMeAround = (page: Page) => page.getByRole("button", { name: /Show me a
 async function keepSearch(page: Page) {
   await page.keyboard.press("Control+K");
   await page.keyboard.type("store");
-  await expect(page.getByRole("group", { name: "Strong matches" }).getByRole("option").first()).toBeVisible();
+  // "store" is the Data storage topic; the briefing files match it Likely or better (#521 mock).
+  await expect(page.getByRole("group", { name: /^(Strong|Likely) matches$/ }).getByRole("option").first()).toBeVisible();
   await page.keyboard.press("Shift+Enter");
   await expect(lit(page)).toContainText("store (topic)");
+  return (await legendLit(page).textContent()) ?? "";
 }
+
+const legendLit = (page: Page) => page.getByRole("group", { name: "Legend" }).getByText(/^Lit: \d+ files?/).first();
 
 async function toStop(page: Page, n: number) {
   for (let i = 1; i < n; i++) await card(page).getByRole("button", { name: "Next" }).click();
@@ -37,7 +41,7 @@ for (const how of ["Close tour", "Escape", "Finish"] as const) {
   test(`the kept search set comes back after the tour closes by ${how}`, async ({ page, open }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await open("briefing");
-    await keepSearch(page);
+    const kept = await keepSearch(page);
     await showMeAround(page).click();
     await toStop(page, 2);
     await expect(lit(page)).toContainText("Tour: The front door");
@@ -48,7 +52,7 @@ for (const how of ["Close tour", "Escape", "Finish"] as const) {
     } else await card(page).getByRole("button", { name: how }).click();
     await expect(card(page)).toHaveCount(0);
     await expect(lit(page)).toContainText("store (topic)");
-    await expect(page.getByRole("group", { name: "Legend" })).toContainText("Lit: 3 files");
+    await expect(legendLit(page)).toHaveText(kept);
   });
 }
 

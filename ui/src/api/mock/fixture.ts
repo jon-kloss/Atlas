@@ -16,6 +16,7 @@ import type {
 } from "../bindings.ts";
 import { EMPTY_SNAPSHOT } from "../../state/reduce.ts";
 import { INSPECTOR_NODES, SYMBOL_NODES } from "./overview.ts";
+import type { MockSearchOptions } from "./search.ts";
 import { BRIEFING_NODES, FIRST_OPEN_UNSEEN, MOCK_BRIEFING, MOCK_BRIEFING_EMPTY, MOCK_BRIEFING_NO_LINKS } from "./briefing.ts";
 
 export interface Scenario {
@@ -37,6 +38,8 @@ export interface Scenario {
   recent?: RecentEntry[];
   /** A highlight set lit from the start (#348): its label and node ids. */
   highlight?: { label: string; nodes: NodeId[] };
+  /** How the mock search answers (#521); the plain mock when left out. */
+  search?: MockSearchOptions;
   /** The briefing `getBriefing` answers (#367); none (`notFound`) by default. */
   briefing?: Briefing;
   /** What the user has seen of the first open (#367); already seen by default. */
@@ -297,6 +300,26 @@ const indexing = (stage: IndexStage, done: number, total: number | null): Envelo
   type: "indexChanged",
   index: { ...INDEXING, stage, done, total },
 });
+
+/**
+ * The search scenario's files (#521): a workspace of eight crates, each with
+ * source folders and a tests folder, and a few configuration files, about
+ * 3,100 files in all, so a topic has groups of realistic size (over a
+ * thousand Strong for Tests). Invented names; repository text.
+ */
+export const SEARCH_NODES: NodeRef[] = (() => {
+  const crates = ["core", "walk", "printer", "matcher", "searcher", "store", "cli", "glob"];
+  const modules = ["walk", "parse", "query", "cache", "error", "config", "log", "search", "store", "db",
+    "flags", "args", "print", "color", "line", "buffer", "path", "glob", "sink", "stats"];
+  const folders = ["", "util", "impl", "io", "fmt", "text", "sys", "api", "model", "types", "engine"];
+  const kinds = ["test", "tests", "spec", "regression", "it", "matched", "fixtures", "cases", "misc", "binary"];
+  const paths: string[] = ["Cargo.toml", ".cargo/config.toml", ".github/workflows/ci.yml", "README.md", "tests/util.rs"];
+  for (const c of crates) {
+    for (const f of folders) for (const m of modules) paths.push(`crates/${c}/src/${f === "" ? "" : `${f}/`}${m}.rs`);
+    for (const m of modules) for (const k of kinds) paths.push(`crates/${c}/tests/${m}_${k}.rs`);
+  }
+  return paths.map((p, i) => file(0x1000 + i, p.split("/").pop()!, p));
+})();
 
 /** The highlight scenario's files (#348): 18 files over the 3 mock districts. */
 export const HIGHLIGHT_NODES: NodeRef[] = Array.from({ length: 18 }, (_, i) =>
@@ -714,6 +737,33 @@ export const scenarios: Record<string, Scenario> = {
     script: [],
     nodes: SMALL_NODES,
     lensUnits: MANY_UNITS,
+  },
+  // Search results shaped like the real back end's (#521): symbols in every
+  // file, a slow topic answer (the waiting line shows), and big groups.
+  search: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 5,
+      repo: repo("search"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: SEARCH_NODES.length },
+    },
+    script: [],
+    nodes: SEARCH_NODES,
+    units: 8,
+    search: { generatedSymbols: true, topicPauseMs: 500 },
+  },
+  // The same before its full-text table is built (#521): `text:` says so.
+  "text-not-ready": {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 5,
+      repo: repo("search"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: SEARCH_NODES.length },
+    },
+    script: [],
+    nodes: SEARCH_NODES,
+    units: 8,
+    search: { generatedSymbols: true, topicPauseMs: 500, textIndex: false },
   },
   // Connections measured and current (#492): the empty search box lists
   // Landmarks.

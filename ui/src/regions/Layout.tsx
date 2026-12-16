@@ -13,7 +13,7 @@ import { InputSurface } from "../input/InputSurface";
 import { closeTool, setLayout } from "../state/store";
 import { useLayoutState, useOpenTool, useRepo, useSearchOpen } from "../state/selectors";
 import { SearchBox, SearchKey } from "../search/SearchBox";
-import { searchPlace } from "../search/model";
+import { listBottom, searchPlace } from "../search/model";
 import { FirstLaunch } from "./first/FirstLaunch";
 import { Inspector } from "../inspector/Inspector";
 import { HoverCard } from "./HoverCard";
@@ -92,6 +92,28 @@ function useIdentityRight(): number {
   return right;
 }
 
+/** The map corner's box (minimap and legend), followed as it changes size (#521). */
+function useCornerRect(): { top: number; left: number; right: number } | null {
+  const [rect, setRect] = useState<{ top: number; left: number; right: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = document.querySelector('[data-region="map-corner"]');
+    if (!el) return;
+    const read = () => {
+      const r = el.getBoundingClientRect();
+      setRect((old) => (old && old.top === r.top && old.left === r.left && old.right === r.right ? old : { top: r.top, left: r.left, right: r.right }));
+    };
+    read();
+    window.addEventListener("resize", read);
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(read);
+    watch?.observe(el);
+    return () => {
+      window.removeEventListener("resize", read);
+      watch?.disconnect();
+    };
+  }, []);
+  return rect;
+}
+
 export function Layout() {
   const windowWidth = useWindowWidth();
   const { inspectorWidth, inspectorCollapsed } = useLayoutState();
@@ -101,8 +123,17 @@ export function Layout() {
   // drop target alone (SDD 17.3).
   const hasRepo = useRepo() != null;
   const identityRight = useIdentityRight();
+  const corner = useCornerRect();
   const width = clampWidth(inspectorWidth, windowWidth);
   useMapInsets(mapInsets(windowWidth, inspectorWidth, inspectorCollapsed));
+  const place = searchPlace(
+    windowWidth,
+    identityRight,
+    inspectorCollapsed ? COLLAPSED_INSPECTOR : width,
+    REGION_GAP,
+    searchOpen,
+    openTool != null ? TOOL_PANEL_RIGHT : 0,
+  );
 
   return (
     <main
@@ -116,14 +147,8 @@ export function Layout() {
         {hasRepo && (
           <SearchRegion
             open={searchOpen}
-            place={searchPlace(
-              windowWidth,
-              identityRight,
-              inspectorCollapsed ? COLLAPSED_INSPECTOR : width,
-              REGION_GAP,
-              searchOpen,
-              openTool != null ? TOOL_PANEL_RIGHT : 0,
-            )}
+            place={place}
+            listBottom={listBottom(place, corner, REGION_GAP)}
           >
             <SearchBox />
           </SearchRegion>
