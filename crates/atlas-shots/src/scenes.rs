@@ -183,6 +183,9 @@ pub enum View {
     Whole,
     /// A district-sized area at an angle.
     District,
+    /// Closer over the district view's centre, so the district there
+    /// fills enough of the frame for the Modules zoom level (#604).
+    Modules,
     /// Street level among buildings.
     Street,
     /// The whole city as the flat 2D map (#115): orthographic, straight
@@ -797,12 +800,38 @@ pub const SCENES: &[Scene] = &[
         city: City::Marked,
         theme: ThemeId::Night,
         lens: None,
-        view: View::District,
+        view: View::Modules,
         labels: true,
         moment: Moment::Settled,
         ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.3,
+    },
+    Scene {
+        name: "night-landmarks-highways",
+        title: "Marked city, whole (Systems level), district highways under the landmark names and hub marks, Night",
+        city: City::Marked,
+        theme: ThemeId::Night,
+        lens: None,
+        view: View::Whole,
+        labels: true,
+        moment: Moment::Settled,
+        ribbons: Ribbons::Highways,
+        rung: QualityLevel::Full,
+        min_cover: 0.15,
+    },
+    Scene {
+        name: "blueprint-landmarks-whole",
+        title: "Marked city, whole (Systems level): landmark names and hub marks, Blueprint",
+        city: City::Marked,
+        theme: ThemeId::Blueprint,
+        lens: None,
+        view: View::Whole,
+        labels: true,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.15,
     },
 ];
 
@@ -854,6 +883,8 @@ pub struct Shot {
 
 const DIST_WHOLE: f64 = 0.8;
 const DIST_STREET: f64 = 40.0;
+/// Distance of the Modules view, as a share of the city's longer side.
+const DIST_MODULES: f64 = 0.18;
 /// Camera distance over the tower's plot side in the Building view.
 const DIST_BUILDING: f64 = 1.2;
 /// Camera distance over the city's larger side in the Focus view.
@@ -937,6 +968,12 @@ pub fn camera(view: View, source: &SceneSource) -> MapCamera {
         View::District => {
             c.target = centre + DVec2::new(w * 0.1, h * 0.05);
             c.distance = w.max(h) * 0.25;
+            c.heading = 0.7;
+            c.tilt = 0.9;
+        }
+        View::Modules => {
+            c.target = centre + DVec2::new(w * 0.1, h * 0.05);
+            c.distance = w.max(h) * DIST_MODULES;
             c.heading = 0.7;
             c.tilt = 0.9;
         }
@@ -1319,8 +1356,11 @@ pub fn shoot(mut renderer: Renderer, scenes: &[Scene]) -> Result<(Vec<Shot>, Ren
         let floors = synthetic_floors(&mut built, SEED);
         let batches = built.batches.into_iter().chain(floors);
         renderer.set_theme(&theme);
-        // No text left over from the scene before.
+        // No text left over from the scene before, and no ribbon pulses: a
+        // focus scene turns them on in the renderer, which every later
+        // scene shares (#604: the highways after it drew with pulses).
         renderer.draw_text(&[]);
+        renderer.set_ribbon_pulses(false);
         let mut map = MapRenderer::new(renderer);
         if scene.labels {
             // The label pass (#111) with made-up names.

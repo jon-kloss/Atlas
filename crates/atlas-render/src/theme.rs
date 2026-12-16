@@ -103,6 +103,12 @@ pub struct Theme {
     pub used_by: [u8; 3],
     /// Handled, and good.
     pub handled: [u8; 3],
+    /// Label colour of a landmark's name (SDD 10) and of a hub's mark (6.3).
+    /// Not SDD 4.4 tokens: the implementer's choice (#557, #604), gold and
+    /// coral at Night, dark amber and rust on Blueprint's light ground, each
+    /// at least 4.5:1 against the ground.
+    pub landmark_text: [u8; 3],
+    pub hub_text: [u8; 3],
     pub style: MapStyle,
     /// Glass: how much of the lens colour a building body keeps, 0 to 1
     /// (lower is darker glass). Ink: unused.
@@ -143,6 +149,8 @@ impl Theme {
             depends_on: [0x5C, 0xC8, 0xFF],
             used_by: [0xFF, 0x7A, 0x6B],
             handled: [0x3F, 0xD0, 0xB0],
+            landmark_text: [0xFF, 0xD1, 0x66],
+            hub_text: [0xFF, 0x9F, 0x6B],
             style: MapStyle::Glass,
             glass: 0.35,
             rim: 0.6,
@@ -166,6 +174,8 @@ impl Theme {
             depends_on: [0x00, 0x72, 0xB2],
             used_by: [0xD5, 0x5E, 0x00],
             handled: [0x00, 0x9E, 0x73],
+            landmark_text: [0x8A, 0x4B, 0x00],
+            hub_text: [0xA8, 0x3A, 0x12],
             style: MapStyle::Ink,
             glass: 1.0,
             rim: 0.0,
@@ -396,6 +406,28 @@ mod tests {
                 assert!(r >= 3.0, "{:?} {k:?}: contrast {r:.2}", t.id);
             }
         }
+    }
+
+    #[test]
+    fn landmark_and_hub_labels_read_against_the_ground() {
+        // #604: at least 4.5:1 (WCAG AA for text) on each theme's ground,
+        // and told apart from the theme's plain label ink.
+        for t in [Theme::night(), Theme::blueprint()] {
+            for (what, c) in [("landmark", t.landmark_text), ("hub", t.hub_text)] {
+                let r = contrast(c, t.ground);
+                assert!(r >= 4.5, "{:?} {what}: contrast {r:.2}", t.id);
+                assert_ne!(c, t.text, "{:?} {what}", t.id);
+            }
+            assert_ne!(t.landmark_text, t.hub_text);
+        }
+        let b = Theme::blueprint();
+        eprintln!(
+            "Blueprint landmark {:.2}:1, hub {:.2}:1; Night landmark {:.2}:1, hub {:.2}:1",
+            contrast(b.landmark_text, b.ground),
+            contrast(b.hub_text, b.ground),
+            contrast(Theme::night().landmark_text, Theme::night().ground),
+            contrast(Theme::night().hub_text, Theme::night().ground),
+        );
     }
 
     #[test]

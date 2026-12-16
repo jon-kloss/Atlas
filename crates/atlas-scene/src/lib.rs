@@ -81,8 +81,9 @@ pub use input::{
 };
 pub use labels::{
     BUDGET_US as BUDGET_US_LABELS, Budget, DrawnFloors, FADE_MS as LABEL_FADE_MS, Floor, Focus,
-    LabelFace, LabelFrame, LabelKey, LabelKind, LabelParams, LabelSource, LabelStats, LabelTarget,
-    Labeler, PlacedLabel, Slot as LabelSlot, SyntheticLabels, TextMeasure, floors_from_strip,
+    LABEL_PRIORITY, LabelFace, LabelFrame, LabelKey, LabelKind, LabelParams, LabelSource,
+    LabelStats, LabelTarget, Labeler, PlacedLabel, Slot as LabelSlot, SyntheticLabels, TextMeasure,
+    floors_from_strip,
 };
 pub use lens::{
     ChunkLens, ClassColour, ClassDef, ColourDef, ColourSource, CustomRow, CustomValues, DEFS,

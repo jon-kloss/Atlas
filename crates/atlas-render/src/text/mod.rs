@@ -55,6 +55,10 @@ pub struct TextItem {
     /// A dark outline for legibility over buildings, sRGB with straight
     /// alpha; `None` for no halo.
     pub halo: Option<[u8; 4]>,
+    /// A box behind the whole line, sRGB with straight alpha, reaching
+    /// [`BACKING_PAD_EM`] beyond the text on every side; `None` for none.
+    /// It keeps a label readable over bright, busy ribbons (#604).
+    pub backing: Option<[u8; 4]>,
 }
 
 impl TextItem {
@@ -70,9 +74,17 @@ impl TextItem {
             offset_px: Vec2::ZERO,
             color: [0xF2, 0xF4, 0xF8, 0xFF],
             halo: Some(DEFAULT_HALO),
+            backing: None,
         }
     }
 }
+
+/// How far a [`TextItem::backing`] reaches beyond the text, in ems.
+pub const BACKING_PAD_EM: f32 = 0.15;
+
+/// The texture coordinates of a backing box: off the page, which the text
+/// shader reads as "fill the quad".
+pub(crate) const BACKING_UV: [f32; 4] = [-1.0, -1.0, -1.0, -1.0];
 
 /// The default halo: the night ground colour, nearly opaque.
 pub const DEFAULT_HALO: [u8; 4] = [0x07, 0x0B, 0x18, 0xE0];
@@ -135,6 +147,24 @@ pub(crate) fn place(items: &[TextItem]) -> PlacedText {
         let halo = item.halo.map_or(0, pack);
         let color = pack(item.color);
         let out = &mut placed.faces[item.face.index()];
+        if let Some(backing) = item.backing {
+            // Drawn before the glyphs of the line, so they go over it.
+            let pad = BACKING_PAD_EM * item.size_px;
+            let top = font.ascender.max(0.0) * item.size_px + pad;
+            let bottom = (-font.descender).max(0.0) * item.size_px + pad;
+            out.push(PlacedGlyph {
+                anchor: item.anchor,
+                rect: [
+                    shift + item.offset_px.x - pad,
+                    item.offset_px.y - top,
+                    line.width + 2.0 * pad,
+                    top + bottom,
+                ],
+                uv: BACKING_UV,
+                color: pack(backing),
+                halo: 0,
+            });
+        }
         out.extend(line.quads.iter().map(|q| PlacedGlyph {
             anchor: item.anchor,
             rect: [
@@ -173,6 +203,7 @@ mod tests {
         let unaligned = layout(Font::get(FontFace::Sans), "ab", 20.0)[0];
         assert!((first.rect[0] - (unaligned.offset[0] - width)).abs() < 1e-4);
         assert_eq!(placed.faces[1][0].halo, 0);
+        assert!(placed.faces.iter().flatten().all(|g| g.uv != BACKING_UV));
         assert_ne!(first.halo, 0);
     }
 
@@ -186,5 +217,25 @@ mod tests {
         bad4.size_px = f32::NAN;
         bad3.face = FontFace::Mono;
         assert_eq!(place(&[bad, bad2, bad3, bad4]).glyphs(), 0);
+    }
+
+    #[test]
+    fn a_backing_box_goes_first_and_covers_the_line() {
+        let mut a = TextItem::new("hub", TextAnchor::Screen(Vec2::new(10.0, 40.0)), 20.0);
+        let plain = place(std::slice::from_ref(&a));
+        a.backing = Some([1, 2, 3, 200]);
+        let backed = place(std::slice::from_ref(&a));
+        let (p, b) = (&plain.faces[0], &backed.faces[0]);
+        assert_eq!(b.len(), p.len() + 1);
+        assert_eq!(&b[1..], &p[..]);
+        let bx = b[0];
+        assert_eq!(bx.uv, BACKING_UV);
+        assert_eq!(bx.color, u32::from_le_bytes([1, 2, 3, 200]));
+        assert_eq!(bx.halo, 0);
+        for g in p {
+            let r = g.rect;
+            assert!(r[0] >= bx.rect[0] && r[0] + r[2] <= bx.rect[0] + bx.rect[2] + 1.0);
+            assert!(r[1] >= bx.rect[1] - 1.0 && r[1] + r[3] <= bx.rect[1] + bx.rect[3] + 1.0);
+        }
     }
 }

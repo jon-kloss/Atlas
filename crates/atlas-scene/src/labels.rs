@@ -27,6 +27,10 @@
 //!   [`Slot`]s around its anchor, tested against the rectangles placed so
 //!   far through a uniform grid of [`GRID_CELL_PX`] cells. Anchors behind
 //!   the camera or off the screen are dropped before anything is measured.
+//!   A landmark or hub that finds no free slot tries again once every
+//!   candidate has had its turn, on a line of a column above, below and
+//!   beside its anchor ([`LabelKind::stack_slots`], #604): the ten
+//!   landmarks often sit in one district a few pixels apart.
 //! - **Cross-fades** (#112): labels follow the incoming form. They read
 //!   the target cut ([`Selection::cut`]), never the outgoing forms in
 //!   [`Selection::fades`]; a label of the old form fades out at its slot
@@ -202,26 +206,44 @@ impl LabelKind {
             LabelKind::File | LabelKind::Landmark => {
                 &[Slot::Above, Slot::Right, Slot::Below, Slot::Left]
             }
-            LabelKind::Badge | LabelKind::Hub | LabelKind::Symbol | LabelKind::Signature => {
+            LabelKind::Hub => &[Slot::Right, Slot::Left, Slot::Above, Slot::Below],
+            LabelKind::Badge | LabelKind::Symbol | LabelKind::Signature => {
                 &[Slot::Right, Slot::Left, Slot::Above, Slot::Below]
             }
             LabelKind::LineNumber => &[Slot::Left, Slot::Right, Slot::Above, Slot::Below],
         }
     }
 
-    /// Priority group: lower goes first. A badge sorts with its file.
-    const fn group(self) -> u8 {
+    /// Slots tried in a second round, once every candidate has tried its
+    /// [`LabelKind::slots`], for a label that found none free. Landmarks
+    /// keep their labels at every level (SDD 10) and hubs carry a mark
+    /// (6.3), but they crowd: the ten landmarks often sit in one district a
+    /// few pixels apart at Systems. So after the names have their places, a
+    /// crowded landmark or hub takes a free line in a column above or below
+    /// its anchor. Other kinds have none.
+    #[must_use]
+    pub const fn stack_slots(self) -> &'static [Slot] {
         match self {
-            // Landmarks first (SDD 10): they keep their labels at every
-            // level, and a name that collides with one finds another slot.
-            LabelKind::Landmark => 0,
-            LabelKind::Region => 1,
-            LabelKind::District => 2,
-            LabelKind::Hub => 3,
-            LabelKind::Module => 4,
-            LabelKind::File | LabelKind::Badge => 5,
-            LabelKind::Symbol | LabelKind::Signature | LabelKind::LineNumber => 6,
+            LabelKind::Landmark | LabelKind::Hub => &LANDMARK_STACK,
+            _ => &[],
         }
+    }
+
+    /// Priority group: lower goes first, the index in [`LABEL_PRIORITY`].
+    const fn group(self) -> u8 {
+        let mut g = 0;
+        while g < LABEL_PRIORITY.len() {
+            let kinds = LABEL_PRIORITY[g];
+            let mut i = 0;
+            while i < kinds.len() {
+                if kinds[i] as u8 == self as u8 {
+                    return g as u8;
+                }
+                i += 1;
+            }
+            g += 1;
+        }
+        LABEL_PRIORITY.len() as u8
     }
 
     const fn is_floor(self) -> bool {
@@ -231,6 +253,52 @@ impl LabelKind {
         )
     }
 }
+
+/// The order kinds are placed in when the screen cannot hold every label,
+/// first group first (after the selected, hovered and already shown ones).
+/// Landmarks first (SDD 10: they keep their labels at every level), then
+/// region and district names (SDD 10: always visible at levels 1 and 2),
+/// then hub marks (6.3), then module, file and floor names. A badge sorts
+/// with its file. The SDD does not say whether landmarks or district names
+/// win when both cannot fit: this order is the orchestrator's working
+/// default (#604), asked of Jon as QUESTIONS 62; his answer changes only
+/// this list.
+pub const LABEL_PRIORITY: [&[LabelKind]; 7] = [
+    &[LabelKind::Landmark],
+    &[LabelKind::Region],
+    &[LabelKind::District],
+    &[LabelKind::Hub],
+    &[LabelKind::Module],
+    &[LabelKind::File, LabelKind::Badge],
+    &[
+        LabelKind::Symbol,
+        LabelKind::Signature,
+        LabelKind::LineNumber,
+    ],
+];
+
+/// Lines a landmark's column reaches above and below its anchor.
+const STACK_LINES: i8 = 8;
+
+/// A landmark's second-round slots, nearest first: for each step out, the
+/// centred line `k` up and down, then the lines `k - 1` up and down on
+/// either side.
+const LANDMARK_STACK: [Slot; 6 * (STACK_LINES as usize - 1)] = {
+    let mut out = [Slot::Centre; 6 * (STACK_LINES as usize - 1)];
+    let mut k = 2;
+    let mut i = 0;
+    while k <= STACK_LINES {
+        out[i] = Slot::Stack(-k);
+        out[i + 1] = Slot::Stack(k);
+        out[i + 2] = Slot::StackLeft(-(k - 1));
+        out[i + 3] = Slot::StackLeft(k - 1);
+        out[i + 4] = Slot::StackRight(-(k - 1));
+        out[i + 5] = Slot::StackRight(k - 1);
+        k += 1;
+        i += 6;
+    }
+    out
+};
 
 /// Which font a label is set in. The renderer maps it to its own faces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -247,6 +315,16 @@ pub enum Slot {
     Right,
     Below,
     Left,
+    /// Centred on the anchor, `n` lines above it (`n` < 0) or below it
+    /// (`n` > 0): `Stack(-1)` is where `Above` is and `Stack(1)` where
+    /// `Below` is. Each line is the text's height plus the gap.
+    Stack(i8),
+    /// Ending left of the anchor, like `Left`, `n` lines up (`n` < 0) or
+    /// down (`n` > 0); `StackLeft(0)` is `Left`.
+    StackLeft(i8),
+    /// Starting right of the anchor, like `Right`, `n` lines up or down;
+    /// `StackRight(0)` is `Right`.
+    StackRight(i8),
 }
 
 /// What a label is about, by array index: the index in the city's regions,
@@ -638,6 +716,10 @@ pub struct Labeler {
     cands: Vec<Cand>,
     seen: Vec<Seen>,
     landmark_files: Vec<u32>,
+    retry: Vec<u32>,
+    slot_buf: Vec<Slot>,
+    /// Screen boxes of the landmarks' and hubs' buildings this frame.
+    marks: Vec<Mark>,
     plates: Vec<u32>,
     floors: Vec<Floor>,
     grid: Grid,
@@ -751,7 +833,28 @@ impl Labeler {
         let pad = p.gap_px * p.scale;
         let mut tried = 0usize;
         let mut ci = 0;
-        while ci < self.cands.len() && self.out.len() < p.max_labels {
+        // Candidates that found no slot and have stack slots, for the
+        // second round, by index in `cands`.
+        self.retry.clear();
+        let mut ri = 0;
+        while self.out.len() < p.max_labels {
+            // The columns are tried once the groups up to the hubs have had
+            // their turn, before module, file and floor names, so those can
+            // never fill the 60 ahead of a crowded landmark (SDD 10).
+            let retry_now = ri < self.retry.len()
+                && self
+                    .cands
+                    .get(ci)
+                    .is_none_or(|c| c.key.kind.group() > LabelKind::Hub.group());
+            let (cand, second) = if !retry_now && ci < self.cands.len() {
+                ci += 1;
+                (ci - 1, false)
+            } else if retry_now {
+                ri += 1;
+                (self.retry[ri - 1] as usize, true)
+            } else {
+                break;
+            };
             let over = match budget {
                 Budget::Clock { now_us, limit_us } => {
                     tried >= MIN_TRIES && now_us().saturating_sub(start) > limit_us
@@ -763,8 +866,7 @@ impl Labeler {
                 break;
             }
             tried += 1;
-            let c = self.cands[ci];
-            ci += 1;
+            let c = self.cands[cand];
             let kind = c.key.kind;
             let size_px = kind.size_px() * p.scale;
             // Text and width: cached for a kept label.
@@ -808,21 +910,59 @@ impl Labeler {
                 descent: desc * size_px,
                 gap: pad,
             };
-            let slots = prev_slot.into_iter().chain(
-                kind.slots()
-                    .iter()
-                    .copied()
-                    .filter(|&s| Some(s) != prev_slot),
-            );
+            // A landmark's or hub's label keeps off the other landmarks'
+            // and hubs' buildings while any free slot does, so a label in a
+            // column is never read as naming the building under it: the
+            // first round and the columns keep off them; only then, as a
+            // last resort, any free slot at all, nearest first.
+            let marked = matches!(kind, LabelKind::Landmark | LabelKind::Hub);
+            self.slot_buf.clear();
+            // A kept label tries its slot first, in the round its slot
+            // belongs to: one in a column is tried again only after the
+            // slots beside its anchor, so it comes back when one frees.
+            let prev_slot = prev_slot.filter(|p| second == kind.stack_slots().contains(p));
+            if second {
+                self.slot_buf.extend(prev_slot);
+                self.slot_buf.extend(
+                    kind.stack_slots()
+                        .iter()
+                        .copied()
+                        .filter(|&s| Some(s) != prev_slot),
+                );
+            } else {
+                self.slot_buf.extend(prev_slot);
+                self.slot_buf.extend(
+                    kind.slots()
+                        .iter()
+                        .copied()
+                        .filter(|&s| Some(s) != prev_slot),
+                );
+            }
             let mut placed = None;
-            for slot in slots {
+            for &slot in &self.slot_buf {
                 let r = boxed.rect(c.anchor, slot);
-                if inside(r, size) && !self.grid.hits(padded(r, pad)) {
+                if inside(r, size)
+                    && !self.grid.hits(padded(r, pad))
+                    && !(marked && covers_other(&self.marks, r, c.anchor))
+                {
                     placed = Some((slot, r));
                     break;
                 }
             }
+            if placed.is_none() && second {
+                let all = kind.slots().iter().chain(kind.stack_slots());
+                for &slot in all {
+                    let r = boxed.rect(c.anchor, slot);
+                    if inside(r, size) && !self.grid.hits(padded(r, pad)) {
+                        placed = Some((slot, r));
+                        break;
+                    }
+                }
+            }
             let Some((slot, rect)) = placed else {
+                if !second && !kind.stack_slots().is_empty() {
+                    self.retry.push(cand as u32);
+                }
                 continue;
             };
             self.grid.insert(rect);
@@ -1023,6 +1163,7 @@ impl Labeler {
         }
         // Landmarks and hubs at every level, from where their plots are.
         self.landmark_files.clear();
+        self.marks.clear();
         let mut hubs: Vec<Cand> = Vec::new();
         for s in scene.spots.iter() {
             let top = [s.centre[0], s.centre[1], f64::from(s.height)];
@@ -1031,6 +1172,16 @@ impl Labeler {
             };
             let px = f64::from(s.footprint) * frame.view.px_per_cell(frame.view.distance_to(top));
             let id = source.id(LabelKind::File, s.file);
+            let half = (px as f32 * 0.5).max(MARK_MIN_HALF_PX * p.scale);
+            self.marks.push(Mark {
+                anchor: [sc[0] as f32, sc[1] as f32],
+                rect: [
+                    sc[0] as f32 - half,
+                    sc[1] as f32 - half,
+                    sc[0] as f32 + half,
+                    sc[1] as f32 + half,
+                ],
+            });
             for (flag, kind) in [
                 (BuildingFlags::LANDMARK, LabelKind::Landmark),
                 (BuildingFlags::HUB, LabelKind::Hub),
@@ -1298,9 +1449,39 @@ impl TextBox {
             Slot::Below => (a[0] - w * 0.5, a[1] + g),
             Slot::Right => (a[0] + g, a[1] - h * 0.5),
             Slot::Left => (a[0] - g - w, a[1] - h * 0.5),
+            Slot::Stack(n) => {
+                let lines = f32::from(n.unsigned_abs().max(1) - 1) * (h + g);
+                if n < 0 {
+                    (a[0] - w * 0.5, a[1] - g - h - lines)
+                } else {
+                    (a[0] - w * 0.5, a[1] + g + lines)
+                }
+            }
+            Slot::StackLeft(n) => (a[0] - g - w, a[1] - h * 0.5 + f32::from(n) * (h + g)),
+            Slot::StackRight(n) => (a[0] + g, a[1] - h * 0.5 + f32::from(n) * (h + g)),
         };
         [x0, y0, x0 + w, y0 + h]
     }
+}
+
+/// Half the side of the smallest box kept clear around a landmark's or
+/// hub's building, px before the scale: at Systems a building can be under
+/// a pixel across.
+const MARK_MIN_HALF_PX: f32 = 3.0;
+
+/// A landmark's or hub's building on screen.
+#[derive(Clone, Copy, Debug)]
+struct Mark {
+    anchor: [f32; 2],
+    rect: [f32; 4],
+}
+
+/// Whether `r` covers a marked building other than the one at `own`.
+fn covers_other(marks: &[Mark], r: [f32; 4], own: [f32; 2]) -> bool {
+    marks.iter().any(|m| {
+        let o = m.rect;
+        m.anchor != own && r[0] < o[2] && o[0] < r[2] && r[1] < o[3] && o[1] < r[3]
+    })
 }
 
 fn padded(r: [f32; 4], pad: f32) -> [f32; 4] {
@@ -1419,6 +1600,14 @@ mod tests {
         assert_eq!(b.rect(a, Slot::Below), [80.0, 103.0, 120.0, 113.0]);
         assert_eq!(b.rect(a, Slot::Right), [103.0, 95.0, 143.0, 105.0]);
         assert_eq!(b.rect(a, Slot::Left), [57.0, 95.0, 97.0, 105.0]);
+        assert_eq!(b.rect(a, Slot::Stack(-1)), b.rect(a, Slot::Above));
+        assert_eq!(b.rect(a, Slot::Stack(1)), b.rect(a, Slot::Below));
+        assert_eq!(b.rect(a, Slot::Stack(-2)), [80.0, 74.0, 120.0, 84.0]);
+        assert_eq!(b.rect(a, Slot::Stack(3)), [80.0, 129.0, 120.0, 139.0]);
+        assert_eq!(b.rect(a, Slot::StackLeft(0)), b.rect(a, Slot::Left));
+        assert_eq!(b.rect(a, Slot::StackRight(0)), b.rect(a, Slot::Right));
+        assert_eq!(b.rect(a, Slot::StackLeft(-1)), [57.0, 82.0, 97.0, 92.0]);
+        assert_eq!(b.rect(a, Slot::StackRight(2)), [103.0, 121.0, 143.0, 131.0]);
         assert!(inside(b.rect(a, Slot::Left), [200.0, 200.0]));
         assert!(!inside(b.rect([10.0, 10.0], Slot::Left), [200.0, 200.0]));
     }
