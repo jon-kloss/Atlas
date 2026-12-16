@@ -132,12 +132,33 @@ test("the frame rate shows only when the shell sends it", async () => {
 test("a SCIP index in use has its own line, with where the numbers come from (#457)", async () => {
   await open("scip");
   const scip = screen.getByTestId("status-scip");
-  expect(scip.textContent).toBe("SCIP: 38 of 40 documents used, 2 stale; 1 file changed since, found by static analysis");
-  expect(scip.getAttribute("title")).toMatch(/^index\.scip: exact connections/);
+  // Stale and empty documents are named in plain words (bug #565).
+  expect(scip.textContent).toBe(
+    "SCIP: 38 of 40 documents used, 2 skipped because the file changed after the index was made, 1 read but gave no exact connection; 1 file changed since, found by static analysis",
+  );
+  expect(scip.textContent).not.toMatch(/stale/);
+  // No hover needed: no title, and the line is a tab stop for the keyboard.
+  expect(scip.hasAttribute("title")).toBe(false);
+  expect(scip.getAttribute("tabindex")).toBe("0");
+  // The ready line and the file count stay whole, in a row of their own.
+  expect(screen.getByTestId("status-text").textContent).toBe("Ready: 3 files");
   await act(async () => {
     await held.api.useScipIndex(null);
   });
   await waitFor(() => expect(screen.queryByTestId("status-scip")).toBeNull());
+});
+
+test("a refused SCIP index shows its whole reason, reachable by the keyboard (bug #565)", async () => {
+  await open("scip");
+  await act(async () => {
+    await held.api.useScipIndex("/elsewhere/other.idx");
+  });
+  const scip = await screen.findByTestId("status-scip");
+  expect(scip.textContent).toBe("SCIP not used: the SCIP index is refused: it was made for another repository");
+  expect(scip.hasAttribute("title")).toBe(false);
+  scip.focus();
+  expect(document.activeElement).toBe(scip);
+  expect(screen.getByTestId("status-text").textContent).toBe("Ready: 3 files");
 });
 
 test("no SCIP line without an index", async () => {

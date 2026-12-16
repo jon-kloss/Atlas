@@ -105,6 +105,19 @@ test("without colours, the legend says why for the state of the index (#542)", (
   expect(screen.queryByText("Colours appear when the index is ready.")).toBeNull();
 });
 
+// #522: a lit line adds height to a card of fixed height. The card scrolls, so
+// everything it holds must still be there, in order, to scroll to. Layout is
+// not drawn in jsdom: the clipping itself is covered by e2e/legend-clip.spec.ts.
+test("lit: the line comes first and the lens, unit list and Shapes row are all still drawn", () => {
+  const { container } = render(<LegendView lens={structure} active="structure" highlight={lit()} />);
+  const legend = container.querySelector(".legend")!;
+  const kids = [...legend.children];
+  expect(kids[0].getAttribute("data-testid")).toBe("legend-highlight");
+  expect(within(legend as HTMLElement).getByText("Structure")).toBeTruthy();
+  expect(legend.querySelector(".legend-chips")).toBeTruthy();
+  expect(legend.querySelector(".shape-key")).toBeTruthy();
+});
+
 const links = (phase: Links["phase"], measuresCurrent: boolean): Links => ({
   phase,
   measuresCurrent,

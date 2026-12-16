@@ -14,6 +14,7 @@ import type {
   CodeRequest,
   DiskChange,
   DropState,
+  FocusLinks,
   Highlight,
   IndexState,
   LensId,
@@ -28,6 +29,7 @@ import type {
   RepoInfo,
   Snapshot,
   Theme,
+  TimeWindow,
 } from "../api/client.ts";
 import type { ShellConfig } from "../shell.ts";
 import { EMPTY_SNAPSHOT } from "./reduce.ts";
@@ -51,6 +53,7 @@ const pick = {
   location: field("location"),
   camera: field("camera"),
   lens: field("lens"),
+  timeWindow: field("timeWindow"),
   mode: field("mode"),
   theme: field("theme"),
   index: field("index"),
@@ -61,6 +64,7 @@ const pick = {
   changedFiles: field("changedFiles"),
   layoutGeneration: field("layoutGeneration"),
   highlight: field("highlight"),
+  focusLinks: field("focusLinks"),
   liveUpdates: field("liveUpdates"),
   links: field("links"),
   history: field("history"),
@@ -86,6 +90,8 @@ export const useLocation = (store: AtlasStore = atlasStore): Location =>
 export const useCamera = (store: AtlasStore = atlasStore): CameraSummary =>
   useStore(store, pick.camera);
 export const useLens = (store: AtlasStore = atlasStore): LensId => useStore(store, pick.lens);
+/** The time window of the windowed Git lenses (#558). */
+export const useTimeWindow = (store: AtlasStore = atlasStore): TimeWindow => useStore(store, pick.timeWindow);
 export const useMode = (store: AtlasStore = atlasStore): MapMode => useStore(store, pick.mode);
 export const useTheme = (store: AtlasStore = atlasStore): Theme => useStore(store, pick.theme);
 /**
@@ -111,6 +117,11 @@ export const useChangedFiles = (store: AtlasStore = atlasStore): ChangedFiles =>
 /** What is lit on the map (#348): the legend's first line and the minimap marks; null when nothing is. */
 export const useHighlight = (store: AtlasStore = atlasStore): Highlight | null =>
   useStore(store, pick.highlight) ?? null;
+/** The focus (#536): what the selection lights, and the Possible toggle. */
+/** An older shell sends no focus: nothing lit, Possible off. */
+const NO_FOCUS: FocusLinks = { includePossible: false, lit: null };
+export const useFocusLinks = (store: AtlasStore = atlasStore): FocusLinks =>
+  useStore(store, pick.focusLinks) ?? NO_FOCUS;
 /** Moves when plots are added, removed or moved: the minimap fetches again. */
 export const useLayoutGeneration = (store: AtlasStore = atlasStore): number =>
   useStore(store, pick.layoutGeneration);

@@ -5,6 +5,7 @@
 use atlas_api::{
     ApiEvent, CameraSummary, ChangedFiles, DockedSizes, DropState, History, IndexState, LensId,
     Links, LiveUpdates, Location, MapInsets, MapMode, NodeId, NodeRef, RepoInfo, Snapshot, Theme,
+    TimeWindow,
 };
 
 /// The session state, owned by the main thread. Its fields are the
@@ -67,6 +68,7 @@ impl SessionState {
         set_camera, camera: CameraSummary, CameraChanged
     );
     setter!(set_lens, lens: LensId, LensChanged);
+    setter!(set_time_window, time_window: TimeWindow, TimeWindowChanged);
     setter!(set_mode, mode: MapMode, ModeChanged);
     setter!(set_theme, theme: Theme, ThemeChanged);
     setter!(set_low_power, low_power: bool, LowPowerChanged);
@@ -103,6 +105,10 @@ impl SessionState {
     setter!(
         /// What is lit on the map (#348).
         set_highlight, highlight: Option<atlas_api::Highlight>, HighlightChanged
+    );
+    setter!(
+        /// The focus and its Possible toggle (#536).
+        set_focus_links, focus_links: atlas_api::FocusLinks, FocusLinksChanged
     );
 
     /// A request to show code at a line (#528). Always an event: `seq`
@@ -178,6 +184,7 @@ mod tests {
             Some(RepoInfo {
                 name: "r".into(),
                 branch: None,
+                detached_at: None,
                 root_label: "r".into(),
                 levels: RepoInfo::all_levels(),
                 git: atlas_api::GitState::Full,

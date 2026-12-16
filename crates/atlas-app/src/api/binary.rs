@@ -185,7 +185,7 @@ pub trait NodePaths: Send + Sync {
     /// how many files it has (#139).
     fn ranked_files(
         &self,
-        _container: atlas_core::NodeId,
+        _container: Option<atlas_core::NodeId>,
         _lens: atlas_api::LensId,
     ) -> Result<(Vec<crate::repo::overview::containers::Ranked>, u32), ApiError> {
         Err(ApiError::new(ErrorCode::NotFound, "the index is not ready"))
@@ -203,6 +203,14 @@ pub trait NodePaths: Send + Sync {
         &self,
         _query: &crate::repo::queries::Query,
     ) -> Result<crate::repo::queries::Answer, ApiError> {
+        Err(ApiError::new(ErrorCode::NotFound, "the index is not ready"))
+    }
+    /// The History tab's data for a file, symbol, module, unit or region
+    /// (#503); `notFound` until an index is ready.
+    fn history(
+        &self,
+        _node: atlas_core::NodeId,
+    ) -> Result<atlas_api::history::HistoryInfo, ApiError> {
         Err(ApiError::new(ErrorCode::NotFound, "the index is not ready"))
     }
     /// The briefing and first tour (#367); `notFound` until an index is
@@ -436,10 +444,10 @@ fn ranked_frame(
 #[tauri::command]
 pub async fn list_ranked_files<R: Runtime>(
     app: tauri::AppHandle<R>,
-    container: NodeId,
+    container: Option<NodeId>,
     lens: atlas_api::LensId,
 ) -> Result<Response, ApiError> {
-    let id = container.parse()?;
+    let id = container.map(|c| c.parse()).transpose()?;
     let paths = node_paths(&app)?;
     let bytes = tauri::async_runtime::spawn_blocking(move || {
         let (rows, total) = paths.ranked_files(id, lens)?;

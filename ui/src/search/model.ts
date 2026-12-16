@@ -1,7 +1,7 @@
 // The search box's list as data: groups, their rows, the "show all" row, and
 // moving through them with the keys. Pure, so Node can test it.
 
-import type { NameHit, TextHit, TopicHit } from "../api/bindings.ts";
+import type { NameHit, Strength, StrengthCounts, TextHit, TopicHit } from "../api/bindings.ts";
 import type { Command } from "./commands.ts";
 
 /** Rows shown per group before "show all" (plan default; the SDD sets none). */
@@ -142,6 +142,55 @@ export function moveActive(current: number, count: number, move: Move): number {
   }
 }
 
+/**
+ * A number of matches for the status line (#521): what the back end found,
+ * never the rows listed. `capped`: there may be more.
+ */
+export interface Count {
+  n: number;
+  capped: boolean;
+}
+
+export const NO_COUNT: Count = { n: 0, capped: false };
+
+export function addCounts(...parts: readonly Count[]): Count {
+  return { n: parts.reduce((a, p) => a + p.n, 0), capped: parts.some((p) => p.capped) };
+}
+
+/** An answer's own count, never fewer than the hits it sent. */
+export function answerCount(a: { hits: readonly unknown[]; total: number; totalCapped: boolean }): Count {
+  return { n: Math.max(a.total, a.hits.length), capped: a.totalCapped };
+}
+
+/**
+ * Text matches after the kind chips: the back end's count with no chip
+ * pressed; otherwise the hits left, and more may exist when it sent fewer
+ * than it found.
+ */
+export function textCount(
+  a: { hits: readonly unknown[]; total: number; totalCapped: boolean; truncated: boolean },
+  shown: number,
+  filtered: boolean,
+): Count {
+  return filtered ? { n: shown, capped: a.truncated } : answerCount(a);
+}
+
+/**
+ * Topic matches after the strength chips (#521): the back end's count with
+ * no chip pressed; otherwise the matches listed, and more may exist when the
+ * back end counted more of those strengths than it sent.
+ */
+export function topicCount(
+  a: { hits: readonly unknown[]; total: number; totalCapped: boolean; counts: StrengthCounts },
+  chips: ReadonlySet<Strength>,
+  shown: number,
+): Count {
+  if (chips.size === 0) return answerCount(a);
+  let found = 0;
+  for (const s of chips) found += a.counts[s];
+  return { n: shown, capped: found > shown };
+}
+
 /** The node a row stands for, if any: what the map previews. */
 export function rowNode(row: Row | undefined): NameHit | null {
   return row?.type === "node" ? row.hit : null;
@@ -155,17 +204,33 @@ export function rowTarget(row: Row | undefined): string | null {
 }
 
 /**
+ * How far down the overlay box's open list may reach (#521): above the map
+ * corner (minimap and legend) when the box is over it side to side, with
+ * `gap` between; null when the corner is not under the box. CSS pixels.
+ */
+export function listBottom(
+  place: { left: number; width: number },
+  corner: { top: number; left: number; right: number } | null,
+  gap: number,
+): number | null {
+  if (corner == null || corner.right <= corner.left) return null;
+  const clear = place.left >= corner.right + gap || place.left + place.width <= corner.left - gap;
+  return clear ? null : Math.max(0, corner.top - gap);
+}
+
+/**
  * The closed box's width and the open box's, CSS pixels. The same, so the
  * field does not jump sideways when it opens.
  */
-export const BOX_WIDTH = { closed: 520, open: 520, min: 200 } as const;
+export const BOX_WIDTH = { closed: 520, open: 520, min: 140 } as const;
 
 /**
  * Where the overlay box goes (SDD 17.1, top centre): centred in the window
  * when it fits between the identity bar's right edge and the inspector's
  * left edge (each with `gap`), otherwise as near the centre as that span
- * allows, narrowed to it but never under `BOX_WIDTH.min`. `left` and
- * `width` in CSS pixels.
+ * allows, narrowed to it but never under `BOX_WIDTH.min`. An open tool
+ * panel (`panelRight`, its right edge, 0 when none) clears the left side too.
+ * `left` and `width` in CSS pixels.
  */
 export function searchPlace(
   windowWidth: number,
@@ -173,12 +238,16 @@ export function searchPlace(
   inspectorWidth: number,
   gap: number,
   open: boolean,
+  panelRight = 0,
 ): { left: number; width: number } {
-  const from = identityRight + gap;
   const to = windowWidth - inspectorWidth - gap;
+  let from = Math.max(identityRight, panelRight) + gap;
+  // Too narrow to clear the panel: overlay it rather than push the box under the inspector.
+  if (to - from < BOX_WIDTH.min) from = identityRight + gap;
   const wanted = open ? BOX_WIDTH.open : BOX_WIDTH.closed;
   const width = Math.max(BOX_WIDTH.min, Math.min(wanted, to - from));
   const centred = windowWidth / 2 - width / 2;
-  const left = Math.max(from, Math.min(centred, to - width));
+  // The right edge never runs under the inspector, even when that pulls the left edge back.
+  const left = Math.min(Math.max(from, Math.min(centred, to - width)), to - width);
   return { left: Math.round(left), width: Math.round(width) };
 }

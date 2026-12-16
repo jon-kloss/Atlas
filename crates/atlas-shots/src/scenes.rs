@@ -183,6 +183,9 @@ pub enum View {
     Whole,
     /// A district-sized area at an angle.
     District,
+    /// Closer over the district view's centre, so the district there
+    /// fills enough of the frame for the Modules zoom level (#604).
+    Modules,
     /// Street level among buildings.
     Street,
     /// The whole city as the flat 2D map (#115): orthographic, straight
@@ -427,6 +430,71 @@ pub const SCENES: &[Scene] = &[
         city: City::Demo,
         theme: ThemeId::Night,
         lens: Some(LensId::Unused),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
+        name: "night-churn-district",
+        title: "Demo city, district, Night, Churn lens (synthetic commits)",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: Some(LensId::Churn),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
+        name: "blueprint-owners-district",
+        title: "Demo city, district, Blueprint, Owners lens (synthetic owners, no names)",
+        city: City::Demo,
+        theme: ThemeId::Blueprint,
+        lens: Some(LensId::Owners),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
+        name: "night-age-district",
+        title: "Demo city, district, Night, Age lens (synthetic ages)",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: Some(LensId::Age),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
+        name: "blueprint-knowledge-risk-district",
+        title: "Demo city, district, Blueprint, Knowledge risk lens (synthetic shares)",
+        city: City::Demo,
+        theme: ThemeId::Blueprint,
+        lens: Some(LensId::KnowledgeRisk),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
+        name: "night-custom-district",
+        title: "Demo city, district, Night, Custom lens (synthetic values and heights from a pattern, as a lens file would give)",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: Some(LensId::Custom),
         view: View::District,
         labels: false,
         moment: Moment::Settled,
@@ -732,12 +800,38 @@ pub const SCENES: &[Scene] = &[
         city: City::Marked,
         theme: ThemeId::Night,
         lens: None,
-        view: View::District,
+        view: View::Modules,
         labels: true,
         moment: Moment::Settled,
         ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.3,
+    },
+    Scene {
+        name: "night-landmarks-highways",
+        title: "Marked city, whole (Systems level), district highways under the landmark names and hub marks, Night",
+        city: City::Marked,
+        theme: ThemeId::Night,
+        lens: None,
+        view: View::Whole,
+        labels: true,
+        moment: Moment::Settled,
+        ribbons: Ribbons::Highways,
+        rung: QualityLevel::Full,
+        min_cover: 0.15,
+    },
+    Scene {
+        name: "blueprint-landmarks-whole",
+        title: "Marked city, whole (Systems level): landmark names and hub marks, Blueprint",
+        city: City::Marked,
+        theme: ThemeId::Blueprint,
+        lens: None,
+        view: View::Whole,
+        labels: true,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.15,
     },
 ];
 
@@ -789,6 +883,8 @@ pub struct Shot {
 
 const DIST_WHOLE: f64 = 0.8;
 const DIST_STREET: f64 = 40.0;
+/// Distance of the Modules view, as a share of the city's longer side.
+const DIST_MODULES: f64 = 0.18;
 /// Camera distance over the tower's plot side in the Building view.
 const DIST_BUILDING: f64 = 1.2;
 /// Camera distance over the city's larger side in the Focus view.
@@ -875,6 +971,12 @@ pub fn camera(view: View, source: &SceneSource) -> MapCamera {
             c.heading = 0.7;
             c.tilt = 0.9;
         }
+        View::Modules => {
+            c.target = centre + DVec2::new(w * 0.1, h * 0.05);
+            c.distance = w.max(h) * DIST_MODULES;
+            c.heading = 0.7;
+            c.tilt = 0.9;
+        }
         View::Street => {
             c.target = centre - DVec2::new(w * 0.15, 0.0);
             c.distance = DIST_STREET;
@@ -940,6 +1042,22 @@ fn lens_input(source: &SceneSource, id: LensId) -> LensInput {
                 ),
             )
         }
+        // A lens file that names most files: values and heights from a
+        // pattern, and every ninth file left out (0).
+        LensId::Custom => {
+            let named = |i: usize| i % 9 != 4;
+            (
+                b.iter()
+                    .enumerate()
+                    .map(|(i, _)| if named(i) { (i % 13) as f32 * 3.0 } else { 0.0 })
+                    .collect(),
+                LensColour::Sequential(
+                    (0..b.len())
+                        .map(|i| if named(i) { ((i * 7) % 31) as f32 } else { 0.0 })
+                        .collect(),
+                ),
+            )
+        }
         LensId::Unused => {
             let class = |i: usize| match i % 11 {
                 0 => 2u8,
@@ -957,6 +1075,42 @@ fn lens_input(source: &SceneSource, id: LensId) -> LensInput {
                 ),
             )
         }
+        // Git lenses (#558): synthetic commits, ages, owners by module and
+        // shares; no real history and no names.
+        LensId::Churn => (
+            height,
+            LensColour::Sequential(
+                b.iter()
+                    .enumerate()
+                    .map(|(i, _)| ((i * 7) % 19) as f32)
+                    .collect(),
+            ),
+        ),
+        LensId::Age => (
+            height,
+            // Most files changed lately, every sixth long settled.
+            LensColour::Sequential(
+                (0..b.len())
+                    .map(|i| if i % 6 == 0 { 900.0 } else { (i % 5) as f32 })
+                    .collect(),
+            ),
+        ),
+        LensId::Owners => (
+            b.iter().map(|b| 1.0 + (b.module % 6) as f32).collect(),
+            LensColour::Classes(
+                b.iter().map(|b| (b.module % 10) as u8).collect(),
+                &atlas_scene::lens::git::OWNER_CLASSES,
+            ),
+        ),
+        LensId::KnowledgeRisk => (
+            height,
+            // Most files shared; every fourth written by one person.
+            LensColour::TwoHue(
+                (0..b.len())
+                    .map(|i| if i % 4 == 0 { 100.0 } else { (i % 9) as f32 })
+                    .collect(),
+            ),
+        ),
     };
     LensInput { id, height, colour }
 }
@@ -1202,8 +1356,11 @@ pub fn shoot(mut renderer: Renderer, scenes: &[Scene]) -> Result<(Vec<Shot>, Ren
         let floors = synthetic_floors(&mut built, SEED);
         let batches = built.batches.into_iter().chain(floors);
         renderer.set_theme(&theme);
-        // No text left over from the scene before.
+        // No text left over from the scene before, and no ribbon pulses: a
+        // focus scene turns them on in the renderer, which every later
+        // scene shares (#604: the highways after it drew with pulses).
         renderer.draw_text(&[]);
+        renderer.set_ribbon_pulses(false);
         let mut map = MapRenderer::new(renderer);
         if scene.labels {
             // The label pass (#111) with made-up names.
@@ -1251,7 +1408,7 @@ mod tests {
 
     #[test]
     fn names_are_unique_and_file_safe() {
-        assert!(!SCENES.is_empty() && SCENES.len() <= 36, "36 at most");
+        assert!(!SCENES.is_empty() && SCENES.len() <= 44, "44 at most");
         for (i, s) in SCENES.iter().enumerate() {
             assert!(
                 s.name

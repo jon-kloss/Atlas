@@ -8,7 +8,7 @@ import { createApi, type Api } from "../api/client";
 import { createMockBackend } from "../api/mock/index";
 import { applyEvent } from "../state/reduce";
 import { atlasStore, createAtlasStore } from "../state/store";
-import { SearchBox, SearchKey } from "./SearchBox";
+import { forgetLastQuery, SearchBox, SearchKey } from "./SearchBox";
 import { getKeptLabel, setKeptLabel } from "./kept";
 import type { KeyValue } from "./recent";
 
@@ -67,6 +67,7 @@ function key(k: string, init: KeyboardEventInit = {}) {
 const highlight = () => atlasStore.getState().mirror?.highlight ?? null;
 
 beforeEach(() => {
+  forgetLastQuery();
   atlasStore.setState(createAtlasStore().getState());
   (globalThis as { __atlasPreviewCalls?: unknown[] }).__atlasPreviewCalls = [];
   setKeptLabel(null);
@@ -75,8 +76,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function openBox() {
-  const r = await open();
+async function openBox(scenario = "small") {
+  const r = await open(scenario);
   fireEvent.focus(field());
   await settle();
   return r;
@@ -89,27 +90,31 @@ test("text: lists hits with their lines under a Text group, and chips narrow the
   expect(groupNames()).toEqual(["Text"]);
   const rows = options();
   expect(rows.length).toBeGreaterThan(0);
-  expect(rows[0].textContent).toMatch(/line 3/);
-  // Chips: Strings only; the mock's hits are comments, so none are left.
+  expect(rows[0].textContent).toMatch(/line \d+/);
+  // Chips: Strings only leaves the hits with a string, fewer than all.
   fireEvent.click(screen.getByRole("button", { name: "Strings" }));
   await settle();
-  expect(options()).toHaveLength(0);
+  expect(options().length).toBeGreaterThan(0);
+  expect(options().length).toBeLessThan(rows.length);
+  // No chip pressed lists them all again.
   fireEvent.click(screen.getByRole("button", { name: "Strings" }));
-  fireEvent.click(screen.getByRole("button", { name: "Comments" }));
   await settle();
   expect(options().length).toBe(rows.length);
 });
 
 test("text: rows say how many more lines match only when there are more than are shown", async () => {
-  await openBox();
-  await type("text:the mock line");
-  await settle(200);
-  const rows = options();
-  const texts = rows.map((r) => r.textContent ?? "");
-  expect(texts.some((t) => /2 more lines/.test(t))).toBe(true);
-  expect(texts.some((t) => /1 more line$/.test(t))).toBe(true);
-  expect(texts.some((t) => /1 more lines/.test(t))).toBe(false);
-  expect(texts.some((t) => !/more line/.test(t))).toBe(true);
+  // The search mock: a symbol has four lines with "config", a file one.
+  await openBox("search");
+  await type("text:config");
+  await settle(250);
+  expect(options().some((r) => /1 more line$/.test(r.textContent ?? ""))).toBe(true);
+  // One line more is said in the singular (#562).
+  expect(options().some((r) => /1 more lines/.test(r.textContent ?? ""))).toBe(false);
+  // "reads" is on one line of each file: no row says more.
+  await type("text:reads");
+  await settle(250);
+  expect(options().length).toBeGreaterThan(0);
+  expect(options().every((r) => !/more line/.test(r.textContent ?? ""))).toBe(true);
 });
 
 test("text: with no words says what to type, and a text index that is not ready is said plainly", async () => {
@@ -121,20 +126,28 @@ test("text: with no words says what to type, and a text index that is not ready 
   expect(screen.getByText(/Text search is ready when the text index is/)).toBeTruthy();
 });
 
-test("a plain word lists topic matches grouped Strong, Likely, Mentioned, each with why", async () => {
-  await openBox();
-  await type("main");
-  await settle(250);
+test("a topic lists matches grouped Strong, Likely, Mentioned, each with why", async () => {
+  await openBox("search");
+  await type("tests");
+  await settle(700);
   const names = groupNames();
   expect(names).toContain("Strong matches");
   const strong = within(list()).getByRole("group", { name: "Strong matches" });
-  expect(strong.textContent).toMatch(/imports main/);
-  expect(strong.textContent).toMatch(/line 1/);
+  expect(strong.textContent).toMatch(/test file/);
+  expect(strong.textContent).toMatch(/folder tests\//);
+  expect(strong.textContent).toMatch(/\d+ more reasons?/);
+
+  expect(screen.getByText("Topic: Tests")).toBeTruthy();
   // Level 3 note once, under the first topic group.
   expect(screen.getAllByText(/say how sure each match is/)).toHaveLength(1);
   // Strong comes before Likely and Mentioned.
   const order = names.filter((n) => /matches|Mentioned/.test(n ?? ""));
   expect(order[0]).toBe("Strong matches");
+  // Fewer Strong matches than the cap: Likely ones follow, their reasons with lines.
+  await type("config");
+  await settle(700);
+  const likely = within(list()).getByRole("group", { name: "Likely matches" });
+  expect(likely.textContent).toMatch(/line \d+/);
   // Short words and paths are names only.
   await type("ma");
   expect(groupNames()).not.toContain("Strong matches");
@@ -143,21 +156,42 @@ test("a plain word lists topic matches grouped Strong, Likely, Mentioned, each w
 });
 
 test("Shift+Enter keeps the topic set lit with a tier per strength, and closes the box", async () => {
-  const { api } = await openBox();
+  const { api } = await openBox("search");
   const set = vi.spyOn(api, "setHighlight");
-  await type("main");
-  await settle(250);
+  await type("tests");
+  await settle(700);
   key("Enter", { shiftKey: true });
   await settle(50);
   expect(set).toHaveBeenCalledTimes(1);
   const [label, nodes, tiers] = set.mock.calls[0];
-  expect(label).toBe("main (topic)");
+  expect(label).toBe("tests (topic)");
   expect(nodes.length).toBeGreaterThan(0);
   expect(tiers).toHaveLength(nodes.length);
   expect(tiers![0]).toBe(0);
-  expect(highlight()?.label).toBe("main (topic)");
-  expect(getKeptLabel()).toBe("main (topic)");
+  expect(highlight()?.label).toBe("tests (topic)");
+  expect(getKeptLabel()).toBe("tests (topic)");
   expect(atlasStore.getState().local.searchOpen).toBe(false);
+  // The pill shows the query while its results are lit (#492)...
+  expect((field() as HTMLInputElement).value).toBe("tests");
+  // ...and the placeholder once they are put out.
+  await api.clearHighlight();
+  await settle(50);
+  expect((field() as HTMLInputElement).value).toBe("");
+});
+
+test("Esc and Enter on a result leave the placeholder, not the old query (#492)", async () => {
+  await openBox();
+  await type("ma");
+  await settle(100);
+  key("Escape");
+  await settle(50);
+  expect((field() as HTMLInputElement).value).toBe("");
+  await type("ma");
+  await settle(100);
+  key("ArrowDown");
+  key("Enter");
+  await settle(50);
+  expect((field() as HTMLInputElement).value).toBe("");
 });
 
 test("Shift+Enter on text: keeps the files of the hits at one tier", async () => {
@@ -222,20 +256,20 @@ test("the query's HTML stays text in the kept label and the rows", async () => {
 });
 
 test("an older topic answer never replaces a newer one", async () => {
-  const { api } = await openBox();
+  const { api } = await openBox("search");
   const real = api.searchTopic.bind(api);
   vi.spyOn(api, "searchTopic").mockImplementation(async (q, l) => {
-    if (q !== "database") return real(q, l);
-    await new Promise((r) => setTimeout(r, 400));
-    const late = await real("main", l);
-    return { ...late, query: q, hits: late.hits.map((h) => ({ ...h, reasons: h.reasons.map((r) => ({ ...r, text: "imports database" })) })) };
+    if (q !== "config") return real(q, l);
+    // The older answer comes back after the newer one, as if it were slow.
+    await new Promise((r) => setTimeout(r, 1500));
+    return { ...(await real("config", l)), cancelled: false };
   });
-  await type("database");
-  await type("main");
-  await settle(700);
+  await type("config");
+  await type("tests");
+  await settle(1800);
   const strong = within(list()).getByRole("group", { name: "Strong matches" });
-  expect(strong.textContent).toMatch(/imports main/);
-  expect(strong.textContent).not.toMatch(/imports database/);
+  expect(strong.textContent).toMatch(/test file/);
+  expect(strong.textContent).not.toMatch(/configuration file/);
 });
 
 test("Esc that closes the box does not also clear a kept set", async () => {
@@ -269,13 +303,14 @@ test("Enter and a click on a text hit ask for its code at the first matching lin
   await type("text:main");
   await settle(200);
   const first = options()[0];
-  expect(first.textContent).toMatch(/line 3/);
+  // The search mock's first hit is main's symbol: its first matching line is 10 (#521).
+  expect(first.textContent).toMatch(/line 10/);
   key("Enter");
   await settle(50);
   expect(show).toHaveBeenCalledTimes(1);
-  expect(show.mock.calls[0][1]).toBe(3);
+  expect(show.mock.calls[0][1]).toBe(10);
   const asked = atlasStore.getState().mirror?.codeRequest;
-  expect(asked?.line).toBe(3);
+  expect(asked?.line).toBe(10);
   expect(asked?.seq).toBe(1);
   // The same hit again: a new seq, so the code opens again.
   fireEvent.focus(field());

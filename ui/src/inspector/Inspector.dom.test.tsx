@@ -57,6 +57,29 @@ test("nothing selected shows the repository's Shape once the index is ready", as
   expect(document.body.textContent).not.toMatch(/archetype|entry points|bridges|owners|summary/i);
 });
 
+test("nothing selected: the top list is a section under the facts, at most 20 rows that fly to their file", async () => {
+  await open();
+  const shape = await screen.findByTestId("repo-overview");
+  const list = await within(shape).findByRole("region", { name: /ranked by the/ });
+  expect(within(list).getByRole("heading").textContent).toBe("Top files by Structure");
+  await waitFor(() => expect(within(list).getAllByTestId("ranked-row").length).toBeGreaterThan(0));
+  expect(within(list).getAllByTestId("ranked-row").length).toBeLessThanOrEqual(20);
+  // Under the facts, not above them.
+  const facts = within(shape).getByLabelText("File facts");
+  expect(facts.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const fly = vi.spyOn(held.api, "flyTo");
+  fireEvent.click(within(list).getAllByTestId("ranked-row")[0]);
+  await waitFor(() => expect(fly).toHaveBeenCalled());
+});
+
+test("nothing selected: the top list follows the lens, in its unit", async () => {
+  const api = await open();
+  await api.setLens("size");
+  const list = await screen.findByTestId("ranked-list");
+  await waitFor(() => expect(within(list).getAllByTestId("ranked-row")[0].getAttribute("aria-label")).toMatch(/lines/));
+  expect(screen.getByRole("heading", { name: "Top files by Size" })).toBeTruthy();
+});
+
 test("nothing selected shows nothing while the repository is still indexing", async () => {
   await open();
   await screen.findByTestId("repo-overview");
@@ -97,7 +120,7 @@ test("a file shows its facts, badges-free, and its symbols with methods indented
   expect(rows[3].className).toContain("is-group-start");
   // Nothing for later milestones: the Overview and Code tabs only.
   expect(document.body.textContent).not.toMatch(/risk|summary/i);
-  expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Overview", "Code", "Connections"]);
+  expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Overview", "Code", "Connections", "History"]);
 });
 
 test("a file with no symbols says so; an asset has size and no lines", async () => {

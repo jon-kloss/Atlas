@@ -11,6 +11,7 @@ import { PathBetween } from "./PathBetween";
 import { UnusedTool } from "./UnusedTool";
 import { cyclesTool, unusedTool } from "../strings/cycles";
 import { pathTool } from "../strings/path";
+import { takeStartTool } from "./startWith";
 import "./tools.css";
 
 type ToolKind = "blast" | "path" | "cycles" | "unused";
@@ -24,7 +25,7 @@ const KINDS: { id: ToolKind; label: string }[] = [
 
 export function ToolsPanel() {
   // No tool is picked when the panel opens: a tool runs when the user picks it (#542).
-  const [tool, setTool] = useState<ToolKind | null>(null);
+  const [tool, setTool] = useState<ToolKind | null>(() => takeStartTool());
   return (
     <div className="tool-panel-body" id="tool-panel-tools">
       <h2 className="tool-panel-title">{text.tools.panel}</h2>

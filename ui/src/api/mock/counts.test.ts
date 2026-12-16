@@ -8,12 +8,16 @@ import { createMockBackend, scenarios } from "./index.ts";
 
 const settled = (name: string) => createMockBackend(name, (run) => run());
 
+/** Scenarios that model a search index with no file nodes of their own: the Overview has no files to count. */
+const NO_FILE_NODES = new Set(["search", "text-not-ready"]);
+
 test("the status file count is the Overview's file count in every scenario with a ready index", async () => {
   for (const name of Object.keys(scenarios)) {
     const b = settled(name);
     const snap = await b.getSnapshot();
     if (snap.repo == null) continue;
     if (snap.index.phase !== "ready" && snap.index.phase !== "updating") continue;
+    if (NO_FILE_NODES.has(name)) continue;
     const overview = await b.getRepoOverview();
     assert.equal(overview.kind, "repo");
     if (overview.kind !== "repo") continue;

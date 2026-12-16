@@ -31,7 +31,9 @@ for (const width of [1024, 2560]) {
     await shot(`identity-${width}`);
 
     // A segment flies; a rung jumps. The small project skips Systems and Modules.
-    await bar(page).getByRole("button", { name: "Zoom to unit small" }).click();
+    // The root unit is named like the repository, so only the badge says it (#489).
+    await expect(bar(page).getByRole("button", { name: "Zoom to unit small" })).toHaveCount(0);
+    await bar(page).getByRole("button", { name: "Show the whole repository small" }).click();
     await expect(bar(page).getByRole("button", { name: /^Level 2, Modules: not available/ })).toBeDisabled();
     await bar(page).getByRole("button", { name: "Jump to Code level" }).click();
     await expect(bar(page).getByRole("button", { name: "Jump to Code level" })).toHaveAttribute("aria-current", "step");
@@ -43,7 +45,7 @@ test("Tab reaches the buttons and shows focus", async ({ page, open }) => {
   await call(page, `await api.flyTo({ node: "0000000000000001", level: null });`);
   await bar(page).getByRole("button", { name: "Show the whole repository small" }).focus();
   await page.keyboard.press("Tab");
-  await expect(page.locator(":focus")).toHaveAttribute("aria-label", /^Zoom to unit/);
+  await expect(page.locator(":focus")).toHaveAttribute("aria-label", /^Zoom to module/);
   const outline = await page.locator(":focus").evaluate((el) => getComputedStyle(el).outlineStyle);
   expect(outline).not.toBe("none");
 });

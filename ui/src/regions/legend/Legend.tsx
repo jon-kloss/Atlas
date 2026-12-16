@@ -4,96 +4,36 @@
 // The lens words come from Rust as it words them. While a set is lit
 // (#348) a first line says what is lit and what is dimmed. A lens whose
 // values come from the connections (#444) says when they are missing or
-// from before the last change (`Snapshot.links`).
+// from before the last change (`Snapshot.links`). A Git lens (#558) says
+// when there is no history, while it is read, and how far back a shallow
+// clone goes.
 
-import { api, type Highlight, type LensInfo, type LensScale, type Links } from "../../api/client";
+import type { ReactNode } from "react";
 import type { IndexPhase } from "../../api/bindings.ts";
-import { categoryColour } from "../../theme";
-import { useHighlight, useIndex, useLens, useLinks } from "../../state/selectors";
+import { api, type GitState, type Highlight, type History, type LensInfo, type Links } from "../../api/client";
+import {
+  useFocusLinks,
+  useHighlight,
+  useHistory,
+  useIndex,
+  useLens,
+  useLinks,
+  useRepo,
+  useSelection,
+  useTimeWindow,
+} from "../../state/selectors";
+import { noteLit } from "../../state/litSet";
 import * as text from "../../strings";
-import { legendNoValuesStrings } from "../../strings/wording.ts";
 import { useLensInfos } from "../lensInfo";
+import { FocusLine } from "./FocusLine";
+import { ScaleView, MAX_CHIPS } from "./Scale";
 import { ShapeKey } from "./ShapeKey";
+import { WindowControl, type WindowChoice } from "./WindowControl";
+import { historyNote } from "./historyNote";
 
-/** Category chips shown before "and N more". */
-export const MAX_CHIPS = 8;
+export { MAX_CHIPS };
 
 const number = new Intl.NumberFormat("en-US");
-
-function noValuesText(phase: IndexPhase): string {
-  if (phase === "noRepo") return legendNoValuesStrings.noRepo;
-  if (phase === "error") return legendNoValuesStrings.error;
-  return text.legend.noValues;
-}
-
-function ScaleView({ scale, lens, phase }: { scale: LensScale; lens: LensInfo; phase: IndexPhase }) {
-  switch (scale.kind) {
-    case "none":
-      return <p className="quiet legend-note">{noValuesText(phase)}</p>;
-    case "sequential":
-    case "twoHue": {
-      const range = text.legend.range(
-        scale.min == null ? "?" : number.format(scale.min),
-        scale.max == null ? "?" : number.format(scale.max),
-        scale.unit,
-      );
-      const two = scale.kind === "twoHue";
-      return (
-        <div className="legend-scale">
-          <div
-            className={`legend-bar${two ? " is-two-hue" : ""}`}
-            role="img"
-            aria-label={two ? text.legend.twoHueLabel(scale.unit) : text.legend.barLabel(scale.unit)}
-          />
-          <div className="legend-bar-ends quiet" aria-hidden="true">
-            <span>{text.legend.scaleLow}</span>
-            <span>{text.legend.scaleHigh}</span>
-          </div>
-          <p className="legend-range" data-testid="legend-range">
-            {range}
-          </p>
-        </div>
-      );
-    }
-    case "classes":
-      // Every class carries its name and count: never colour alone.
-      return (
-        <ul className="legend-chips legend-classes" aria-label={text.legend.classList} data-lens={lens.id}>
-          {scale.classes.map((c) => (
-            <li key={c.name} className="legend-chip">
-              <span
-                className="legend-swatch"
-                style={{ background: c.colour ?? "var(--ramp-low)" }}
-                aria-hidden="true"
-              />
-              <span className="legend-chip-name">{c.name}</span>
-              <span className="quiet">{text.legend.classFiles(number.format(c.files), c.files)}</span>
-            </li>
-          ))}
-        </ul>
-      );
-    case "categorical": {
-      const shown = scale.entries.slice(0, MAX_CHIPS);
-      const more = scale.entries.length - shown.length + scale.more;
-      return (
-        <ul className="legend-chips" aria-label={text.legend.unitList} data-lens={lens.id}>
-          {shown.map((entry, i) => (
-            <li key={i} className="legend-chip">
-              <span
-                className="legend-swatch"
-                style={{ background: categoryColour(i).colour }}
-                aria-hidden="true"
-              />
-              {/* Repository text: inserted as text, never as markup. */}
-              <span className="legend-chip-name">{entry.name}</span>
-            </li>
-          ))}
-          {more > 0 && <li className="legend-more quiet">{text.legend.more(more)}</li>}
-        </ul>
-      );
-    }
-  }
-}
 
 /**
  * What the legend says about a lens's connections (#444): `null` when its
@@ -151,7 +91,15 @@ function HighlightLine({ highlight, onClear }: { highlight: Highlight | null; on
   );
 }
 
+function setWindow(window: WindowChoice) {
+  api.setTimeWindow(window).catch((e: unknown) => {
+    console.error("atlas: could not set the time window", e);
+  });
+}
+
 function clearHighlight() {
+  // Clear means clear: no writer puts a kept set back afterwards (#609).
+  noteLit(null);
   api.clearHighlight().catch((e: unknown) => {
     console.error("atlas: could not clear the highlight", e);
   });
@@ -164,21 +112,35 @@ export function LegendView({
   highlight = null,
   phase = "ready",
   links,
+  history,
+  git = null,
   onClearHighlight = clearHighlight,
+  focus = null,
+  timeWindow = null,
 }: {
   lens: LensInfo | undefined;
   active: string;
   highlight?: Highlight | null;
-  /** The index state: it says why there are no colours. */
+  /** The index state: it says why there are no colours (#542). */
   phase?: IndexPhase;
   /** The connections' state; without it no connection note is shown. */
   links?: Links;
+  /** The git history's state (#558); without it no history note is shown. */
+  history?: History;
+  git?: GitState | null;
   onClearHighlight?: () => void;
+  /** A focus lit (#536) takes the first line's place. */
+  focus?: ReactNode;
+  /** The window choice, for a lens that uses one (story 15); `null` hides the control. */
+  timeWindow?: { value: WindowChoice; onChange: (next: WindowChoice) => void } | null;
 }) {
   const connections = lens ? connectionsNote(lens, links) : null;
+  const historyLine = lens ? historyNote(lens, history, git) : null;
   return (
     <div className="legend" aria-label={text.legend.label} role="group">
-      <HighlightLine highlight={highlight} onClear={onClearHighlight} />
+      {/* A focus lit (#536) says what it lights itself; the set's live region stays, empty. */}
+      <HighlightLine highlight={focus ? null : highlight} onClear={onClearHighlight} />
+      {focus}
       {lens ? (
         <>
           <p className="legend-title">
@@ -193,7 +155,13 @@ export function LegendView({
               {connections}
             </p>
           )}
+          {historyLine != null && (
+            <p className="quiet legend-note" data-testid="legend-history">
+              {historyLine}
+            </p>
+          )}
           <ScaleView scale={lens.scale} lens={lens} phase={phase} />
+          {timeWindow != null && <WindowControl value={timeWindow.value} onChange={timeWindow.onChange} />}
         </>
       ) : (
         <p className="legend-title">
@@ -209,16 +177,31 @@ export function LegendView({
 export function Legend() {
   const active = useLens();
   const highlight = useHighlight();
-  const phase = useIndex().phase;
   const links = useLinks();
+  const history = useHistory();
+  const git = useRepo()?.git ?? null;
+  const phase = useIndex().phase;
+  const focusLinks = useFocusLinks();
+  const selection = useSelection();
+  const timeWindow = useTimeWindow();
   const { lenses } = useLensInfos();
+  const lens = lenses.find((l) => l.id === active);
+  const focus = focusLinks.lit ? <FocusLine focus={focusLinks} selection={selection} /> : null;
   return (
     <LegendView
-      lens={lenses.find((l) => l.id === active)}
+      lens={lens}
       active={active}
       highlight={highlight}
       phase={phase}
       links={links}
+      history={history}
+      git={git}
+      focus={focus}
+      timeWindow={
+        lens?.history === "window"
+          ? { value: timeWindow, onChange: setWindow }
+          : null
+      }
     />
   );
 }

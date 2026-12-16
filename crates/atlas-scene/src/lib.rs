@@ -81,15 +81,16 @@ pub use input::{
 };
 pub use labels::{
     BUDGET_US as BUDGET_US_LABELS, Budget, DrawnFloors, FADE_MS as LABEL_FADE_MS, Floor, Focus,
-    LabelFace, LabelFrame, LabelKey, LabelKind, LabelParams, LabelSource, LabelStats, LabelTarget,
-    Labeler, PlacedLabel, Slot as LabelSlot, SyntheticLabels, TextMeasure, floors_from_strip,
+    LABEL_PRIORITY, LabelFace, LabelFrame, LabelKey, LabelKind, LabelParams, LabelSource,
+    LabelStats, LabelTarget, Labeler, PlacedLabel, Slot as LabelSlot, SyntheticLabels, TextMeasure,
+    floors_from_strip,
 };
 pub use lens::{
-    ChunkLens, ClassColour, ClassDef, ColourDef, ColourSource, DEFS, DIM_SATURATION,
-    DIM_TOWARD_GROUND, HIGHLIGHT_TIERS, Hues, Legend, LegendClass, LegendScale, LensDef, LensError,
-    LensId, LensPlan, LensSet, LensValues, MAX_CLASSES, Reuse, TIER_DIM, ThemeRamps, TopLens,
-    build_lens_set, dim_colour, height_for, legend, p99, rebuild_lens_set, rebuild_lens_set_lit,
-    rebuild_lens_set_tiered, tier_colour,
+    ChunkLens, ClassColour, ClassDef, ColourDef, ColourSource, CustomRow, CustomValues, DEFS,
+    DIM_SATURATION, DIM_TOWARD_GROUND, HIGHLIGHT_TIERS, Hues, Legend, LegendClass, LegendScale,
+    LensDef, LensError, LensId, LensPlan, LensSet, LensValues, MAX_CLASSES, Reuse, TIER_DIM,
+    ThemeRamps, TopLens, build_lens_set, dim_colour, height_for, legend, p99, rebuild_lens_set,
+    rebuild_lens_set_lit, rebuild_lens_set_tiered, tier_colour,
 };
 pub use paged::Paged;
 pub use pick::{PickKind, PickNodes};

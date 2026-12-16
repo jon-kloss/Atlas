@@ -188,3 +188,17 @@ test("every button is a tab stop with a name", () => {
     expect(b.tabIndex).toBe(0);
   }
 });
+
+test("a detached HEAD shows the short commit id where the branch goes (#587)", () => {
+  show(full, { branch: null, detachedAt: "3a1b2c4" });
+  render(<IdentityBar />);
+  expect(screen.getByLabelText("detached at 3a1b2c4")).toBeTruthy();
+  expect(screen.queryByLabelText(/^Branch /)).toBeNull();
+});
+
+test("no chip with no branch and no commit id (no Git)", () => {
+  show(full, { branch: null, detachedAt: null });
+  render(<IdentityBar />);
+  expect(screen.queryByLabelText(/^Branch /)).toBeNull();
+  expect(screen.queryByLabelText(/^detached at/)).toBeNull();
+});

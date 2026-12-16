@@ -235,32 +235,58 @@ pub struct Ranked {
     pub value: f32,
 }
 
-/// The files below the container `id`, most valuable first for `lens`,
+/// Rows kept for the whole-repository list (the interface shows 20).
+pub const TOP_LIST_MAX: usize = 20;
+
+/// The files below the container `id` (every file when `None`), most valuable first for `lens`,
 /// ties by path; at most [`RANKED_MAX`] rows, and the number of files there
 /// are. The value is the lens's height value from the lens table (#444): a
 /// measure the graph does not hold yet counts 0, and so does an asset under
 /// the Size lens, which has no lines.
 pub fn ranked_files(
     g: &Graph,
-    id: atlas_core::NodeId,
+    id: Option<atlas_core::NodeId>,
     lens: LensId,
 ) -> Result<(Vec<Ranked>, u32), ApiError> {
-    let root = g
-        .ix(id)
-        .filter(|ix| ix & SYMBOL_BIT == 0 && is_container(g.kind(*ix)))
-        .ok_or_else(not_found)?;
+    ranked_files_with(g, id, lens, None)
+}
+
+/// [`ranked_files`] with the Git values of the open repository (#558).
+pub fn ranked_files_with(
+    g: &Graph,
+    id: Option<atlas_core::NodeId>,
+    lens: LensId,
+    git: Option<&atlas_scene::lens::GitValues>,
+) -> Result<(Vec<Ranked>, u32), ApiError> {
+    let value = |c: Ix| {
+        atlas_scene::from_graph::file_value_with(
+            g,
+            c,
+            crate::repo::scene_lens(lens),
+            atlas_scene::from_graph::LensExtras { git, custom: None },
+        )
+    };
     let mut files: Vec<(f32, Ix)> = Vec::new();
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        for &c in g.children(n) {
-            match g.kind(c) {
-                NodeKind::File => {
-                    let v =
-                        atlas_scene::from_graph::file_value(g, c, crate::repo::scene_lens(lens));
-                    files.push((v, c));
+    if let Some(id) = id {
+        let root = g
+            .ix(id)
+            .filter(|ix| ix & SYMBOL_BIT == 0 && is_container(g.kind(*ix)))
+            .ok_or_else(not_found)?;
+        let mut stack = vec![root];
+        while let Some(n) = stack.pop() {
+            for &c in g.children(n) {
+                match g.kind(c) {
+                    NodeKind::File => files.push((value(c), c)),
+                    k if is_container(k) => stack.push(c),
+                    _ => {}
                 }
-                k if is_container(k) => stack.push(c),
-                _ => {}
+            }
+        }
+    } else {
+        // No container: every file of the repository.
+        for ix in g.nodes() {
+            if g.kind(ix) == NodeKind::File {
+                files.push((value(ix), ix));
             }
         }
     }
@@ -270,9 +296,16 @@ pub fn ranked_files(
             .then_with(|| g.path(a.1).cmp(g.path(b.1)))
             .then_with(|| g.id(a.1).0.cmp(&g.id(b.1).0))
     };
-    if files.len() > RANKED_MAX {
-        files.select_nth_unstable_by(RANKED_MAX, order);
-        files.truncate(RANKED_MAX);
+    // The whole-repository list is a top list: keep only its rows, so a save
+    // on a huge index does not sort and send thousands of discarded rows.
+    let cap = if id.is_none() {
+        TOP_LIST_MAX
+    } else {
+        RANKED_MAX
+    };
+    if files.len() > cap {
+        files.select_nth_unstable_by(cap, order);
+        files.truncate(cap);
     }
     files.sort_by(order);
     let rows = files

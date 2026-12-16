@@ -788,6 +788,68 @@ class S:
     assert_eq!(lines.len(), 2, "{e:#?}");
 }
 
+/// Issue #502: a field typed in `setUp`, `setUpTestData` (through `cls`)
+/// or any other method gives calls through it a target, also from a
+/// subclass; two methods that disagree, an untyped assignment in another
+/// method, or a value with no known class leave it unknown, and a field a
+/// subclass sets does not type the base class's.
+#[test]
+fn fields_set_in_set_up_and_other_methods() {
+    let src = "\
+from m import A, B, make
+
+
+class Base:
+    def setUp(self):
+        self.a = A()
+        self.two = A()
+        self.reset = A()
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.b = B()
+
+    def other(self):
+        self.two = B()
+
+    def close(self):
+        self.reset = None
+        self.made = make()
+
+    def uses_sub(self):
+        self.sub.get()
+
+
+class T(Base):
+    def setUp(self):
+        self.sub = A()
+
+    def test(self):
+        self.a.get()
+        self.b.get()
+        self.two.get()
+        self.reset.get()
+        self.made.get()
+";
+    let e = edges_of(&[("m.py", TWO_GETS), ("t.py", src)]);
+    assert!(resolved(&e, "t.py#T.test", "m.py#A.get"), "{e:#?}");
+    assert!(resolved(&e, "t.py#T.test", "m.py#B.get"), "{e:#?}");
+    // `self.two` (typed twice, disagreeing), `self.reset` (typed, then
+    // untyped in another method) and `self.made` (no known class) are
+    // unknown: no more Resolved edges.
+    let lines: Vec<&String> = e
+        .iter()
+        .filter(|l| l.starts_with("Calls Resolved t.py#T.test"))
+        .collect();
+    assert_eq!(lines.len(), 2, "{e:#?}");
+    // A field a subclass sets does not type the base class's field.
+    assert!(
+        !e.iter()
+            .any(|l| l.starts_with("Calls Resolved t.py#Base.uses_sub")),
+        "{e:#?}"
+    );
+}
+
 #[test]
 fn chains_through_return_annotations_and_constructors() {
     let src = "\

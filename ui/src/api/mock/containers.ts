@@ -107,15 +107,14 @@ export function mockContainerOverview(all: readonly NodeRef[], node: NodeRef): O
 }
 
 /** The facts about the whole mock repository. */
-/** `units` is the districts the minimap and the legend count, so all three agree (#542). */
-export function mockRepoOverview(all: readonly NodeRef[], name: string, units: number): Overview {
+export function mockRepoOverview(all: readonly NodeRef[], name: string, units?: number): Overview {
   const files = filesOf(all, SMALL_REGION);
   return {
     kind: "repo",
     name,
     files: files.length,
     lines: String(sum(files)),
-    units,
+    units: units ?? all.filter((n) => n.kind === "unit").length,
     languages: languages(files),
     kinds: files.length > 0 ? [{ kind: "source", files: files.length }] : [],
   };
@@ -128,14 +127,20 @@ const HEIGHT_UNIT: Record<LensId, string> = {
   dependencies: "files that need it",
   cycles: "files in the cycle",
   unused: "lines that could be removed",
+  churn: "lines changed",
+  age: "days since added",
+  owners: "authors",
+  knowledgeRisk: "lines by one person",
+  custom: "your units",
 };
 
 /**
  * Rows as Rust sends them: most lines first for Size, ties by path. The mock
  * has no connections, so the graph lenses' values are 0.
  */
-export function mockRankedFiles(all: readonly NodeRef[], node: NodeRef, lens: LensId): NodeListFrame {
-  const files = filesOf(all, node)
+export function mockRankedFiles(all: readonly NodeRef[], node: NodeRef | null, lens: LensId): NodeListFrame {
+  // No container: every file of the repository, as the repository overview counts them.
+  const files = filesOf(all, node ?? SMALL_REGION)
     .map((f) => ({ ...f, value: lens === "size" ? f.lines : 0 }))
     .sort((a, b) => b.value - a.value || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return {

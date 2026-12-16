@@ -67,10 +67,9 @@ test("Show code has the panel's gap and the confidence tags have no underline", 
   await shot("overview-gap-and-tags");
 });
 
-test("the error scenario's legend, Overview and notice agree that there is no index yet", async ({ page, open }) => {
+test("the error scenario's Overview and notice agree that there is no index yet", async ({ page, open }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open("error");
-  await expect(page.getByRole("group", { name: "Legend" })).toContainText("No colours: indexing stopped");
   await expect(page.getByTestId("inspector-empty")).toHaveText(/before an index was ready/);
   await expect(page.getByRole("alert")).toContainText("If an earlier index exists");
 });

@@ -45,9 +45,19 @@ export function TextChips({
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => onToggle(c)}
         >
+          <ChipCheck />
           {text.chip[c]}
         </button>
       ))}
     </div>
+  );
+}
+
+/** The check mark of a chip that is on: the state is not shown by colour alone (#521). */
+export function ChipCheck(): ReactNode {
+  return (
+    <svg className="search-chip-check" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+      <path d="M1.5 5.2l2.3 2.3 4.7-5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }
