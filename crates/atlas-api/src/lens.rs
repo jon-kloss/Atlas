@@ -60,6 +60,15 @@ pub enum LensScale {
     None,
 }
 
+/// The smallest and largest height value of a lens, in `unit` (#564).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HeightRange {
+    pub min: f64,
+    pub max: f64,
+    pub unit: String,
+}
+
 /// How a lens uses the Git history (#558): what the legend says while
 /// there is none, and whether the time window applies.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -88,6 +97,8 @@ pub struct LensInfo {
     pub colour_means: String,
     /// One sentence: what height means.
     pub height_means: String,
+    /// The range of the heights, once there are values.
+    pub height_range: Option<HeightRange>,
     /// A caveat to show under the legend, when the lens has one.
     pub note: Option<String>,
     /// The values come from the connections between files: missing while
@@ -123,6 +134,11 @@ mod tests {
             name: "Size".into(),
             colour_means: "c".into(),
             height_means: "h".into(),
+            height_range: Some(HeightRange {
+                min: 1.0,
+                max: 900.0,
+                unit: "lines".into(),
+            }),
             note: None,
             uses_connections: false,
             history: LensHistory::None,
@@ -136,6 +152,7 @@ mod tests {
         assert_eq!(
             v,
             json!({"id": "size", "name": "Size", "colourMeans": "c", "heightMeans": "h",
+                   "heightRange": {"min": 1.0, "max": 900.0, "unit": "lines"},
                    "note": null, "usesConnections": false, "history": "none",
                    "scale": {"kind": "sequential", "min": 1.0, "max": 900.0, "unit": "lines"}})
         );

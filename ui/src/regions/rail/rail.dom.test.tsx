@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "../../App";
-import { api, type LensId } from "../../api/client";
+import { api, type LensId, type Links } from "../../api/client";
 import { MANY_UNITS, mockLenses } from "../../api/mock/fixture";
 import { atlasStore, connect, setLocal } from "../../state/store";
 import { DEFAULT_CONFIG } from "../../shell";
@@ -63,6 +65,9 @@ test("the panel is a radio group that marks the active lens and follows lensChan
     "age",
     "owners",
     "knowledgeRisk",
+    "complexity",
+    "language",
+    "publicApi",
     "custom",
   ]);
   expect(within(group).getByRole("radio", { name: /Structure/ })).toHaveProperty("checked", true);
@@ -140,17 +145,69 @@ test("each graph lens is one click away and its legend explains its scale (#444)
   const legend = screen.getByRole("group", { name: "Legend" });
   fireEvent.click(await within(group).findByRole("radio", { name: /Dependencies/ }));
   await waitFor(() => expect(atlasStore.getState().mirror?.lens).toBe("dependencies"));
-  await within(legend).findByText("Height shows how many files need a file.");
+  await within(legend).findByText("Height shows how many files depend on a file.");
   expect(within(legend).getByRole("img", { name: /few \(good\) to many \(bad\)/ })).toBeTruthy();
-  expect(within(legend).getByTestId("legend-range").textContent).toBe("0 to 14 files it needs");
+  expect(within(legend).getByTestId("legend-range").textContent).toBe("0 to 0 files it depends on");
   fireEvent.click(within(group).getByRole("radio", { name: /Cycles/ }));
   await within(legend).findByText("Height shows how many files are in its cycle.");
   const classes = within(legend).getByRole("list", { name: "Classes" });
   expect(within(classes).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-    "Not in a cycle112 files",
-    "In a cycle8 files",
+    // The small scenario has no connections: no counts to contradict the note (#564).
+    "Not in a cycle",
+    "In a cycle",
   ]);
   fireEvent.click(within(group).getByRole("radio", { name: /Unused/ }));
   await within(legend).findByText("Provisional until entry points exist (M3).");
   expect(within(legend).getByText("Possibly unused")).toBeTruthy();
+});
+
+const LINKS_READY: Links = { phase: "ready", measuresCurrent: true, generation: 1, nodes: [], more: false };
+
+test("the legend gives the range of the height beside what height means (#564)", () => {
+  const dependencies = mockLenses({ names: [], minLines: 1, maxLines: 9 })[2];
+  render(<LegendView lens={dependencies} active="dependencies" links={LINKS_READY} />);
+  expect(screen.getByTestId("legend-height-range").textContent).toBe("Range: 0 to 21 files that depend on it.");
+  // The colour range keeps its own line.
+  expect(screen.getByTestId("legend-range").textContent).toBe("0 to 14 files it depends on");
+});
+
+test("Size gives no second range: its height is its colour (#564)", () => {
+  const [, size] = mockLenses({ names: [], minLines: 1, maxLines: 9 });
+  render(<LegendView lens={size} active="size" links={LINKS_READY} />);
+  expect(screen.queryByTestId("legend-height-range")).toBeNull();
+  expect(screen.getByTestId("legend-range").textContent).toBe("1 to 9 lines");
+});
+
+test("the wording says which way a dependency points (#564)", () => {
+  const [, , dependencies] = mockLenses({ names: [], minLines: 1, maxLines: 9 });
+  render(<LegendView lens={dependencies} active="dependencies" links={LINKS_READY} />);
+  expect(screen.getByText("Colour shows how many files a file depends on, from few to many.")).toBeTruthy();
+  expect(screen.getByText(/Height shows how many files depend on a file\./)).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/\bneeds?\b/);
+});
+
+test("without the connections a class legend gives no counts that would contradict its note (#564)", () => {
+  const units = { names: [], minLines: 1, maxLines: 9 };
+  const unused = mockLenses(units, false)[4];
+  const off: Links = { phase: "off", measuresCurrent: false, generation: 0, nodes: [], more: false };
+  const { container, unmount } = render(<LegendView lens={unused} active="unused" links={off} />);
+  expect(screen.getByTestId("legend-connections").textContent).toMatch(/every file shows 0/);
+  expect(container.querySelector(".legend-classes")?.textContent).toBe("In usePossibly unusedUnused");
+  expect(screen.queryByTestId("legend-height-range")).toBeNull();
+  unmount();
+  const ready = mockLenses(units, true)[4];
+  const again = render(<LegendView lens={ready} active="unused" links={LINKS_READY} />);
+  expect(again.container.querySelector(".legend-classes")?.textContent).toBe(
+    "In use109 filesPossibly unused7 filesUnused4 files",
+  );
+});
+
+test("the Lenses panel scrolls inside its box and keeps room for the focus ring (#564)", () => {
+  const css = readFileSync(resolve(__dirname, "../layout.css"), "utf8");
+  const rule = /\.region-tool-panel \{[^}]*\}/.exec(css)?.[0] ?? "";
+  expect(rule).toMatch(/overflow:\s*auto/);
+  expect(rule).toMatch(/scroll-padding-block:/);
+  // Both ends bound by the corner and the identity bar, so a tall panel scrolls.
+  expect(rule).toMatch(/top:/);
+  expect(rule).toMatch(/bottom:/);
 });

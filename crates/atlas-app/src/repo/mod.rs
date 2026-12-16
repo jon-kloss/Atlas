@@ -113,6 +113,9 @@ pub fn scene_lens(lens: LensId) -> atlas_scene::LensId {
         LensId::Age => atlas_scene::LensId::Age,
         LensId::Owners => atlas_scene::LensId::Owners,
         LensId::KnowledgeRisk => atlas_scene::LensId::KnowledgeRisk,
+        LensId::Complexity => atlas_scene::LensId::Complexity,
+        LensId::Language => atlas_scene::LensId::Language,
+        LensId::PublicApi => atlas_scene::LensId::PublicApi,
         LensId::Custom => atlas_scene::LensId::Custom,
     }
 }

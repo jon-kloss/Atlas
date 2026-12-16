@@ -347,6 +347,44 @@ fn custom_lens_matches_files_by_path() {
 }
 
 #[test]
+fn parser_lenses_read_the_graph() {
+    let mut f = fixture();
+    let ids: Vec<NodeId> = f.files.iter().map(|x| x.0).collect();
+    let (a, b) = (ids[0], ids[3]);
+    f.store
+        .write(|w| {
+            w.set_metrics(&[
+                (a, MetricKey::FileComplexity, 30.0),
+                (a, MetricKey::MaxComplexity, 12.0),
+                (a, MetricKey::ExportedCount, 4.0),
+                (b, MetricKey::ExportedCount, 0.0),
+            ])
+        })
+        .unwrap();
+    let g = Graph::load(&f.store, Load::Structure).unwrap();
+    let out = scene_input(&g, &f.layout);
+    let at = |id: NodeId| out.source.files.iter().position(|x| x.node == id).unwrap();
+    let cx = lens_values(&g, &out, LensId::Complexity);
+    assert_eq!((cx.height[at(a)], cx.height[at(b)]), (12.0, 0.0));
+    let LensColour::TwoHue(v) = &cx.colour else {
+        panic!("{:?}", cx.colour)
+    };
+    assert_eq!((v[at(a)], v[at(b)]), (30.0, 0.0));
+    let api = lens_values(&g, &out, LensId::PublicApi);
+    assert_eq!((api.height[at(a)], api.height[at(b)]), (4.0, 0.0));
+    let LensColour::Classes(c, _) = &api.colour else {
+        panic!("{:?}", api.colour)
+    };
+    assert_eq!((c[at(a)], c[at(b)]), (1, 0));
+    // The fixture's files are all Rust: the language class is Rust's.
+    let lang = lens_values(&g, &out, LensId::Language);
+    let LensColour::Classes(c, _) = &lang.colour else {
+        panic!("{:?}", lang.colour)
+    };
+    assert_eq!(c[at(a)], 0);
+}
+
+#[test]
 fn lens_values_and_names() {
     let f = fixture();
     let out = scene_input(&f.graph, &f.layout);

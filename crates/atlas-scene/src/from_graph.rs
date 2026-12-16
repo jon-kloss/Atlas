@@ -336,6 +336,10 @@ impl FileMetrics for OverlayFile<'_> {
         self.file.metric(key)
     }
 
+    fn lang(&self) -> atlas_core::Lang {
+        self.file.lang()
+    }
+
     fn git(&self, value: GitValue) -> Option<f64> {
         self.extras
             .git?
@@ -353,6 +357,10 @@ pub struct GraphFile<'a>(pub &'a Graph, pub Ix);
 impl FileMetrics for GraphFile<'_> {
     fn metric(&self, key: MetricKey) -> Option<f64> {
         self.0.metric(key, self.1)
+    }
+
+    fn lang(&self) -> atlas_core::Lang {
+        self.0.lang(self.1)
     }
 }
 

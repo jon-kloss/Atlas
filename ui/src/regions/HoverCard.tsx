@@ -64,7 +64,7 @@ function overMap(target: EventTarget | null): boolean {
 }
 
 /** Lenses that colour by class (#444): the card names the class too. */
-const CLASS_LENSES: readonly LensId[] = ["cycles", "unused"];
+const CLASS_LENSES: readonly LensId[] = ["cycles", "unused", "language", "publicApi"];
 /** How long the pointer rests on a file before its class is asked for. */
 export const CLASS_DELAY_MS = 120;
 

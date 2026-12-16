@@ -588,6 +588,9 @@ pub enum LensId {
     Owners,
     /// Share of lines by one person, and lines at risk (#558).
     KnowledgeRisk,
+    Complexity,
+    Language,
+    PublicApi,
     /// Values from a file the user loads (#561).
     Custom,
 }

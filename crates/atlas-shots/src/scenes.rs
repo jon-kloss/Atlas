@@ -400,7 +400,7 @@ pub const SCENES: &[Scene] = &[
     },
     Scene {
         name: "night-dependencies-district",
-        title: "Demo city, district, Night, Dependencies lens (synthetic fan-in and fan-out)",
+        title: "Demo city, district, Night, Dependencies lens (synthetic fan-out, mostly 0 with a tail)",
         city: City::Demo,
         theme: ThemeId::Night,
         lens: Some(LensId::Dependencies),
@@ -482,6 +482,45 @@ pub const SCENES: &[Scene] = &[
         city: City::Demo,
         theme: ThemeId::Blueprint,
         lens: Some(LensId::KnowledgeRisk),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
+        name: "night-complexity-district",
+        title: "Demo city, district, Night, Complexity lens (synthetic values)",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: Some(LensId::Complexity),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
+        name: "blueprint-language-district",
+        title: "Demo city, district, Blueprint, Language lens (synthetic languages)",
+        city: City::Demo,
+        theme: ThemeId::Blueprint,
+        lens: Some(LensId::Language),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
+        name: "night-public-api-district",
+        title: "Demo city, district, Night, Public API lens (synthetic exports)",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: Some(LensId::PublicApi),
         view: View::District,
         labels: false,
         moment: Moment::Settled,
@@ -1008,6 +1047,19 @@ pub fn camera(view: View, source: &SceneSource) -> MapCamera {
     c
 }
 
+/// A fan-out shaped like a real repository's (ripgrep: 141 of 231 files at
+/// 0, a tail to 25): about 61 in 100 files at 0, the rest rising slowly
+/// with few at the top. A fixed hash of the file number, so the shot is
+/// deterministic (#564).
+fn skewed_fan_out(i: usize) -> f32 {
+    let h = (i as u32).wrapping_mul(2_654_435_761) >> 8;
+    if h % 100 < 61 {
+        return 0.0;
+    }
+    let t = (h / 100) % 100;
+    (1 + t * t / 400) as f32
+}
+
 /// The lens `id` over `source`'s files. The synthetic city has no graph:
 /// heights are its own, and the graph lenses take values from a fixed
 /// pattern of building and module numbers.
@@ -1022,7 +1074,7 @@ fn lens_input(source: &SceneSource, id: LensId) -> LensInput {
         ),
         LensId::Dependencies => (
             height,
-            LensColour::TwoHue(b.iter().enumerate().map(|(i, _)| (i % 23) as f32).collect()),
+            LensColour::TwoHue((0..b.len()).map(skewed_fan_out).collect()),
         ),
         LensId::Cycles => {
             let member = |m: u32| m % 4 == 1;
@@ -1111,6 +1163,33 @@ fn lens_input(source: &SceneSource, id: LensId) -> LensInput {
                     .collect(),
             ),
         ),
+        LensId::Complexity => (
+            b.iter()
+                .enumerate()
+                .map(|(i, b)| b.height * (0.3 + (i % 5) as f32 * 0.15))
+                .collect(),
+            LensColour::TwoHue(b.iter().enumerate().map(|(i, _)| (i % 31) as f32).collect()),
+        ),
+        LensId::Language => (
+            height,
+            LensColour::Classes(
+                b.iter().map(|b| (b.module % 10) as u8).collect(),
+                &atlas_scene::lens::defs::LANGUAGE_CLASSES,
+            ),
+        ),
+        LensId::PublicApi => {
+            let class = |i: usize| u8::from(i.is_multiple_of(3));
+            (
+                b.iter()
+                    .enumerate()
+                    .map(|(i, b)| if class(i) > 0 { b.height } else { 0.0 })
+                    .collect(),
+                LensColour::Classes(
+                    (0..b.len()).map(class).collect(),
+                    &atlas_scene::lens::defs::PUBLIC_API_CLASSES,
+                ),
+            )
+        }
     };
     LensInput { id, height, colour }
 }
@@ -1408,7 +1487,7 @@ mod tests {
 
     #[test]
     fn names_are_unique_and_file_safe() {
-        assert!(!SCENES.is_empty() && SCENES.len() <= 44, "44 at most");
+        assert!(!SCENES.is_empty() && SCENES.len() <= 48, "48 at most");
         for (i, s) in SCENES.iter().enumerate() {
             assert!(
                 s.name

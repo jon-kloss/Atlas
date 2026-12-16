@@ -20,7 +20,19 @@ function noValuesText(phase: IndexPhase): string {
   return legendNoValuesStrings.indexing;
 }
 
-export function ScaleView({ scale, lens, phase = "ready" }: { scale: LensScale; lens: LensInfo; phase?: IndexPhase }) {
+export function ScaleView({
+  scale,
+  lens,
+  showCounts = true,
+  phase = "ready",
+}: {
+  scale: LensScale;
+  lens: LensInfo;
+  /** False while the connections are missing: counts would be zeros dressed as facts (#564). */
+  showCounts?: boolean;
+  /** The index state: it says why there are no colours (#542). */
+  phase?: IndexPhase;
+}) {
   switch (scale.kind) {
     case "none":
       return <p className="quiet legend-note">{noValuesText(phase)}</p>;
@@ -61,7 +73,7 @@ export function ScaleView({ scale, lens, phase = "ready" }: { scale: LensScale; 
                 aria-hidden="true"
               />
               <span className="legend-chip-name">{c.name}</span>
-              <span className="quiet">{text.legend.classFiles(number.format(c.files), c.files)}</span>
+              {showCounts && <span className="quiet">{text.legend.classFiles(number.format(c.files), c.files)}</span>}
             </li>
           ))}
         </ul>
