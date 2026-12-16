@@ -60,6 +60,7 @@ for (const size of sizes) {
     await open("links");
     await page.getByRole("navigation", { name: "Tool rail" }).getByRole("button", { name: "Tools" }).click();
     const panel = page.getByLabel("Tool panel");
+    await panel.getByRole("radio", { name: "Blast radius" }).check();
     await page.evaluate(`(async () => { await import("/e2eApi.js"); await window.__atlasApi.select("0000000000000001"); })()`);
     await panel.getByRole("checkbox", { name: "Include Possible connections" }).check();
     await expect(panel.getByTestId("blast-answer")).toBeVisible();
@@ -106,6 +107,7 @@ for (const size of [{ width: 1280, height: 800 }, { width: 1024, height: 640 }] 
     await open("links");
     await page.getByRole("navigation", { name: "Tool rail" }).getByRole("button", { name: "Tools" }).click();
     const panel = page.getByLabel("Tool panel");
+    await panel.getByRole("radio", { name: "Blast radius" }).check();
     await page.evaluate(`(async () => { await import("/e2eApi.js"); await window.__atlasApi.select("0000000000000001"); })()`);
     await panel.getByRole("checkbox", { name: "Include Possible connections" }).check();
     await expect(panel.getByTestId("blast-answer")).toBeVisible();

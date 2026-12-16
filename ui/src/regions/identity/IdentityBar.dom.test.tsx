@@ -85,15 +85,29 @@ test("levels the project skips are disabled", () => {
   show({ level: "files" }, { levels: ["files", "symbols", "code"] });
   render(<IdentityBar />);
   for (const [name, disabled] of [
-    ["Jump to Systems level", true],
-    ["Jump to Modules level", true],
+    [/^Level 1, Systems: not available/, true],
+    [/^Level 2, Modules: not available/, true],
     ["Jump to Files level", false],
     ["Jump to Code level", false],
   ] as const) {
     expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(disabled);
   }
-  fireEvent.click(screen.getByRole("button", { name: "Jump to Systems level" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Level 1, Systems: not available/ }));
   expect(api.jumpToLevel).not.toHaveBeenCalled();
+});
+
+test("every level button has a plain tooltip, and a skipped one says why it is not available (#542)", () => {
+  show({ level: "files" }, { levels: ["files", "symbols", "code"] });
+  render(<IdentityBar />);
+  const rungs = screen.getByRole("list", { name: "Zoom level" }).querySelectorAll("button");
+  expect([...rungs].map((b) => b.title)).toEqual([
+    "Level 1, Systems: not available. This project is small, so it starts below this level.",
+    "Level 2, Modules: not available. This project is small, so it starts below this level.",
+    "Level 3, Files: one building for each file",
+    "Level 4, Symbols: the functions and types inside a file",
+    "Level 5, Code: the source text itself",
+  ]);
+  for (const b of rungs) expect(b.getAttribute("aria-label")).toBeTruthy();
 });
 
 test("missing segments are absent and no branch means no branch badge", () => {

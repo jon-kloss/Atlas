@@ -17,7 +17,7 @@ const theme = async (page: Page, name: "night" | "blueprint") => {
 async function whole(page: Page) {
   const ready = page.getByTestId("status-text");
   const scip = page.getByTestId("status-scip");
-  await expect(ready).toHaveText("Ready: 120 files");
+  await expect(ready).toHaveText("Ready: 3 files");
   const r = await ready.evaluate((e) => e.scrollWidth <= e.clientWidth);
   const text = await scip.evaluate((e) => e.scrollHeight <= e.clientHeight && e.scrollWidth <= e.clientWidth);
   expect(r, "the ready line is not cut").toBe(true);
@@ -36,7 +36,7 @@ test("the status area says what the SCIP index gave", async ({ page, open }) => 
   await expect(scip).toHaveText(
     "SCIP: 38 of 40 documents used, 2 skipped because the file changed after the index was made, 1 read but gave no exact connection; 1 file changed since, found by static analysis",
   );
-  await expect(page.getByTestId("status-text")).toHaveText("Ready: 120 files");
+  await expect(page.getByTestId("status-text")).toHaveText("Ready: 3 files");
   await whole(page);
 
   // Another file: refused, with the reason.

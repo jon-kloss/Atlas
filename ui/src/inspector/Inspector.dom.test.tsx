@@ -415,6 +415,10 @@ test("a file lists what it imports and what uses it; a row selects and flies (#4
   expect(rows.length).toBeGreaterThan(0);
   // Confidence is a word, not colour alone.
   expect(document.body.textContent).toMatch(/resolved|likely|exact|possible/);
+  // The tags use the Connections tab's style, with no line that could look clickable (#542).
+  const tags = [...document.querySelectorAll(".connections-confidence[data-confidence]")];
+  expect(tags.length).toBeGreaterThan(0);
+  expect(document.querySelector(".edge-confidence, [data-line]")).toBeNull();
   expect(rows.length).toBeLessThanOrEqual(40);
   fireEvent.click(rows[0]);
   await waitFor(() => expect(fly).toHaveBeenCalled());

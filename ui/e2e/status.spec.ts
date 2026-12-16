@@ -18,7 +18,7 @@ test("ready shows the file count and the parse-problem count; no AI state or age
 
 test("the indexing scenario ends at ready with the file count", async ({ page, open }) => {
   await open("indexing");
-  await expect(page.getByTestId("status-text")).toHaveText("Ready: 120 files");
+  await expect(page.getByTestId("status-text")).toHaveText("Ready: 3 files");
 });
 
 test("a list of 50,000 parse problems draws under 100 rows, scrolls, and a row selects its file", async ({
@@ -60,7 +60,7 @@ test("a folder that is not a git repository shows the notice, and it can be dism
   await shot("notice-not-git");
   await page.getByRole("button", { name: "Dismiss" }).click();
   await expect(notice).toHaveCount(0);
-  await expect(page.getByTestId("status-text")).toHaveText("Ready: 12 files");
+  await expect(page.getByTestId("status-text")).toHaveText("Ready: 3 files");
 });
 
 test("low-power mode shows its notice", async ({ page, open }) => {

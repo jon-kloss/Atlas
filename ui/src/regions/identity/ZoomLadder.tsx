@@ -4,7 +4,8 @@
 
 import { api } from "../../api/client";
 import { useLocation, useRepo } from "../../state/selectors";
-import { LEVELS, levelName, rungName } from "./crumbs";
+import { levelTitle } from "../../strings/wording.ts";
+import { LEVELS, rungName } from "./crumbs";
 
 export function ZoomLadder() {
   const active = useLocation().level;
@@ -22,10 +23,10 @@ export function ZoomLadder() {
             <button
               type="button"
               className={`identity-button identity-rung${current ? " is-active" : ""}`}
-              aria-label={rungName(level)}
+              aria-label={disabled ? levelTitle(level, i + 1, false) : rungName(level)}
               aria-current={current ? "step" : undefined}
               disabled={disabled}
-              title={disabled ? `${levelName(level)}: not used by this project` : levelName(level)}
+              title={levelTitle(level, i + 1, !disabled)}
               onClick={() =>
                 void api.jumpToLevel(level).catch((e: unknown) => console.error("atlas: jump to level failed", e))
               }

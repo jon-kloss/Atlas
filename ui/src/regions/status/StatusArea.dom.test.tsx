@@ -41,8 +41,8 @@ afterEach(cleanup);
 
 test("indexing names a stage and a count, and ends at ready with the file count", async () => {
   await open("indexing");
-  // The script ran to its end: ready, 120 files, 2 problems.
-  expect(screen.getByTestId("status-text").textContent).toBe("Ready: 120 files");
+  // The script ran to its end: ready, 3 files, 2 problems.
+  expect(screen.getByTestId("status-text").textContent).toBe("Ready: 3 files");
   expect(screen.getByRole("button", { name: "2 parse problems" })).toBeTruthy();
   // Nothing for AI state or agents: absent, not placeholders.
   expect(document.body.textContent).not.toMatch(/\bAI\b|agent/i);
@@ -54,7 +54,7 @@ test("the line changes as events arrive", async () => {
   await feed(held.api);
   render(<StatusRegion />);
   expect(screen.getByTestId("status-text").textContent).toMatch(/^Indexing/);
-  await waitFor(() => expect(screen.getByTestId("status-text").textContent).toBe("Ready: 120 files"));
+  await waitFor(() => expect(screen.getByTestId("status-text").textContent).toBe("Ready: 3 files"));
 });
 
 test("the updating state says so", async () => {
@@ -67,7 +67,7 @@ test("a non-git folder shows the notice once, and it can be dismissed", async ()
   expect(screen.getAllByText(/Not a git repository/)).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
   expect(screen.queryByText(/Not a git repository/)).toBeNull();
-  expect(screen.getByTestId("status-text").textContent).toBe("Ready: 12 files");
+  expect(screen.getByTestId("status-text").textContent).toBe("Ready: 3 files");
 });
 
 test("low-power mode shows its notice", async () => {
@@ -141,7 +141,7 @@ test("a SCIP index in use has its own line, with where the numbers come from (#4
   expect(scip.hasAttribute("title")).toBe(false);
   expect(scip.getAttribute("tabindex")).toBe("0");
   // The ready line and the file count stay whole, in a row of their own.
-  expect(screen.getByTestId("status-text").textContent).toBe("Ready: 120 files");
+  expect(screen.getByTestId("status-text").textContent).toBe("Ready: 3 files");
   await act(async () => {
     await held.api.useScipIndex(null);
   });
@@ -158,7 +158,7 @@ test("a refused SCIP index shows its whole reason, reachable by the keyboard (bu
   expect(scip.hasAttribute("title")).toBe(false);
   scip.focus();
   expect(document.activeElement).toBe(scip);
-  expect(screen.getByTestId("status-text").textContent).toBe("Ready: 120 files");
+  expect(screen.getByTestId("status-text").textContent).toBe("Ready: 3 files");
 });
 
 test("no SCIP line without an index", async () => {

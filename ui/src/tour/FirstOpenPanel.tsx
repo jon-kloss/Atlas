@@ -13,6 +13,7 @@
 //   the briefing then offers to return to the same stop. Close, Skip and
 //   Finish clear what the tour lit.
 
+import { startToolsWith } from "../tools/startWith";
 import { useEffect, useRef } from "react";
 import { useStore } from "zustand";
 import { ApiFailure, api, type FirstOpen, type Handoff, type NodeRef, type TourStop } from "../api/client.ts";
@@ -107,6 +108,7 @@ function handoff(h: Handoff) {
         tourStore.setState({ wantFocus: null });
         warn("could not select the file")(e);
       });
+      startToolsWith("blast");
       atlasStore.setState((s) => ({ local: { ...s.local, openTool: "tools" } }));
       return;
     case "search":

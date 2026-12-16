@@ -9,11 +9,13 @@
 // clone goes.
 
 import type { ReactNode } from "react";
+import type { IndexPhase } from "../../api/bindings.ts";
 import { api, type GitState, type Highlight, type History, type LensInfo, type Links } from "../../api/client";
 import {
   useFocusLinks,
   useHighlight,
   useHistory,
+  useIndex,
   useLens,
   useLinks,
   useRepo,
@@ -115,6 +117,7 @@ export function LegendView({
   lens,
   active,
   highlight = null,
+  phase = "ready",
   links,
   history,
   git = null,
@@ -125,6 +128,8 @@ export function LegendView({
   lens: LensInfo | undefined;
   active: string;
   highlight?: Highlight | null;
+  /** The index state: it says why there are no colours (#542). */
+  phase?: IndexPhase;
   /** The connections' state; without it no connection note is shown. */
   links?: Links;
   /** The git history's state (#558); without it no history note is shown. */
@@ -179,7 +184,7 @@ export function LegendView({
             </p>
           )}
           {/* Counts that come from missing connections would be zeros dressed as facts (#564). */}
-          <ScaleView scale={lens.scale} lens={lens} showCounts={measured} />
+          <ScaleView scale={lens.scale} lens={lens} showCounts={measured} phase={phase} />
           {timeWindow != null && <WindowControl value={timeWindow.value} onChange={timeWindow.onChange} />}
         </>
       ) : (
@@ -199,6 +204,7 @@ export function Legend() {
   const links = useLinks();
   const history = useHistory();
   const git = useRepo()?.git ?? null;
+  const phase = useIndex().phase;
   const focusLinks = useFocusLinks();
   const selection = useSelection();
   const timeWindow = useTimeWindow();
@@ -210,6 +216,7 @@ export function Legend() {
       lens={lens}
       active={active}
       highlight={highlight}
+      phase={phase}
       links={links}
       history={history}
       git={git}

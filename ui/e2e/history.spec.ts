@@ -10,7 +10,7 @@ test("ready says that history is being read, and a short history says how far ba
 }) => {
   await open("history");
   await expect(page.getByTestId("status-text")).toHaveText(
-    "Ready: 120 files, reading history: blame 30 of 90 files",
+    "Ready: 3 files, reading history: blame 30 of 90 files",
   );
   // Completeness is unknown until the run ends: no notice yet.
   await expect(page.locator('[data-notice="short-history"]')).toHaveCount(0);

@@ -2,28 +2,40 @@
 // sequential or two-hue bar with its real range and unit, named classes with
 // counts, or unit chips. Nothing is told by colour alone.
 
+import type { IndexPhase } from "../../api/bindings.ts";
 import type { LensInfo, LensScale } from "../../api/client";
 import { categoryColour } from "../../theme";
 import * as text from "../../strings";
+import { legendNoValuesStrings } from "../../strings/wording.ts";
 
 /** Category chips shown before "and N more". */
 export const MAX_CHIPS = 8;
 
 const number = new Intl.NumberFormat("en-US");
 
+/** Why there are no colours, by the state of the index (#542). */
+function noValuesText(phase: IndexPhase): string {
+  if (phase === "noRepo") return legendNoValuesStrings.noRepo;
+  if (phase === "error") return legendNoValuesStrings.error;
+  return legendNoValuesStrings.indexing;
+}
+
 export function ScaleView({
   scale,
   lens,
   showCounts = true,
+  phase = "ready",
 }: {
   scale: LensScale;
   lens: LensInfo;
   /** False while the connections are missing: counts would be zeros dressed as facts (#564). */
   showCounts?: boolean;
+  /** The index state: it says why there are no colours (#542). */
+  phase?: IndexPhase;
 }) {
   switch (scale.kind) {
     case "none":
-      return <p className="quiet legend-note">{text.legend.noValues}</p>;
+      return <p className="quiet legend-note">{noValuesText(phase)}</p>;
     case "sequential":
     case "twoHue": {
       const range = text.legend.range(

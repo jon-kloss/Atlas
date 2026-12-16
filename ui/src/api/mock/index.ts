@@ -527,7 +527,7 @@ export function createMockBackend(
       };
       publish({ type: "repoChanged", repo });
       publish({ type: "indexChanged", index: { ...INDEXING } });
-      publish({ type: "indexChanged", index: { ...INDEXING, phase: "ready", stage: null, done: 120 } });
+      publish({ type: "indexChanged", index: { ...INDEXING, phase: "ready", stage: null, done: 3 } });
       touchRecent(path);
     },
     async listRecent() {

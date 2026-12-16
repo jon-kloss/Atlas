@@ -34,7 +34,7 @@ for (const width of [1024, 2560]) {
     // The root unit is named like the repository, so only the badge says it (#489).
     await expect(bar(page).getByRole("button", { name: "Zoom to unit small" })).toHaveCount(0);
     await bar(page).getByRole("button", { name: "Show the whole repository small" }).click();
-    await expect(bar(page).getByRole("button", { name: "Jump to Modules level" })).toBeDisabled();
+    await expect(bar(page).getByRole("button", { name: /^Level 2, Modules: not available/ })).toBeDisabled();
     await bar(page).getByRole("button", { name: "Jump to Code level" }).click();
     await expect(bar(page).getByRole("button", { name: "Jump to Code level" })).toHaveAttribute("aria-current", "step");
   });
