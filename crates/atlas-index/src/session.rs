@@ -317,6 +317,7 @@ impl IndexSession {
             .ok_or_else(|| AtlasError::Store("the index could not be opened".into()))?;
         let mut updater = Updater::load(&root, threads, opts.parse_cache, store)?;
         let scip: ScipShared = Arc::default();
+        let cancel = Arc::new(AtomicBool::new(false));
         if opts.links {
             let state = LinkState::new(
                 &root,
@@ -324,6 +325,7 @@ impl IndexSession {
                 opts.parse_cache,
                 atlas_resolve::lang::all,
                 opts.link_check,
+                Arc::clone(&cancel),
             )?;
             updater.link_state = Some(match &opts.scip {
                 Some(path) => state.with_scip(path.clone(), Arc::clone(&scip)),
@@ -334,7 +336,6 @@ impl IndexSession {
         if opts.links {
             graph.load_edges(store)?;
         }
-        let cancel = Arc::new(AtomicBool::new(false));
         store.cancel_on(Arc::clone(&cancel))?;
         let shared = Arc::new(Shared {
             #[cfg(test)]
@@ -764,7 +765,7 @@ impl Shared {
             let diff = rows.diff(&crate::measure::stored_measures(&reader)?);
             drop(reader);
             crate::cold::check(&self.cancel)?;
-            let change = measure_change(&g, rows.rows());
+            let change = metrics_change(&g, &crate::measure::KEYS, rows.rows(), &self.cancel)?;
             drop(g);
             let mut inner = self.lock_inner();
             let held = Instant::now();
@@ -798,6 +799,7 @@ impl Shared {
             sources.dedup();
             let mut delta = atlas_graph::EdgeDelta::default();
             for f in sources {
+                crate::cold::check(&self.cancel)?;
                 delta.files.push((f, store.file_edges_from(f)?));
             }
             let edges = (!delta.files.is_empty()).then_some(&delta);
@@ -870,7 +872,7 @@ impl Shared {
                         shared.block_writer("links");
                         let step =
                             state
-                                .step(store, STEP_MAX_FILES, &waiting, &shared.cancel)
+                                .step(store, STEP_MAX_FILES, &waiting)
                                 .and_then(|o| match o {
                                     Some(o) => {
                                         let delta = edge_delta(store, &o.written)?;
@@ -1223,7 +1225,8 @@ impl Shared {
             MetricKey::BlameLines,
             MetricKey::TopAuthorLines,
         ];
-        let reader = Store::open_read_only(&self.index_file)?;
+        let mut reader = Store::open_read_only(&self.index_file)?;
+        reader.cancel_on(Arc::clone(&self.cancel))?;
         let mut rows = Vec::new();
         for key in KEYS {
             rows.extend(reader.metrics(key)?.into_iter().map(|(id, v)| (id, key, v)));
@@ -1233,7 +1236,7 @@ impl Shared {
         let store = inner.store()?;
         let change = {
             let g = self.graph.read().unwrap_or_else(|e| e.into_inner());
-            metrics_change(&g, &KEYS, &rows)
+            metrics_change(&g, &KEYS, &rows, &self.cancel)?
         };
         apply_or_reload(&self.graph, store, &change, None, self.links)?;
         Ok(())
@@ -1314,26 +1317,20 @@ fn edge_delta(store: &Store, files: &[atlas_core::NodeId]) -> Result<atlas_graph
     Ok(delta)
 }
 
-/// The measure metrics set or cleared on the structure nodes of `g` where
-/// `rows` (a measure run's values) differ from what `g` holds. Symbols'
+/// The metrics set or cleared on the structure nodes of `g` where
+/// `rows` differ from what `g` holds. Symbols'
 /// values stay in the store (the graph does not hold symbol metrics).
-fn measure_change(
-    g: &Graph,
-    rows: &[(atlas_core::NodeId, atlas_core::MetricKey, f64)],
-) -> atlas_graph::GraphChange {
-    metrics_change(g, &crate::measure::KEYS, rows)
-}
-
-/// The same for any `keys` (the history metrics, story #443).
 fn metrics_change(
     g: &Graph,
     keys: &[atlas_core::MetricKey],
     rows: &[(atlas_core::NodeId, atlas_core::MetricKey, f64)],
-) -> atlas_graph::GraphChange {
+    cancel: &AtomicBool,
+) -> Result<atlas_graph::GraphChange> {
     let mut change = atlas_graph::GraphChange::default();
     for &key in keys {
         let mut new: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
         for &(id, k, v) in rows {
+            crate::cold::check(cancel)?;
             if k == key
                 && let Some(ix) = g.ix(id)
                 && ix & atlas_graph::memory::SYMBOL_BIT == 0
@@ -1342,6 +1339,7 @@ fn metrics_change(
             }
         }
         for ix in g.nodes() {
+            crate::cold::check(cancel)?;
             let old = g.metric(key, ix);
             let now = new.remove(&ix);
             if old.map(f64::to_bits) != now.map(f64::to_bits) {
@@ -1352,7 +1350,7 @@ fn metrics_change(
             change.metrics.push((g.id(ix), key, Some(v)));
         }
     }
-    change
+    Ok(change)
 }
 
 /// The ids of every node `sources` have an edge to in `g`.
@@ -1480,7 +1478,10 @@ mod tests {
             let start = Instant::now();
             session.shutdown();
             let elapsed = start.elapsed();
-            assert!(elapsed < Duration::from_millis(1500), "{stage}: {elapsed:?}");
+            assert!(
+                elapsed < Duration::from_millis(1500),
+                "{stage}: {elapsed:?}"
+            );
             if stage == "finish" {
                 assert!(!crate::text::complete(&blocker).unwrap());
             }

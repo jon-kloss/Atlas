@@ -203,3 +203,40 @@ impl Store {
         &self.conn
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    #[test]
+    fn progress_interrupts_an_active_text_merge() {
+        let mut store = Store::in_memory().unwrap();
+        // Small pages and separate commits give optimize enough segment
+        // writes to reach the progress callback without a competing writer.
+        store
+            .conn
+            .execute_batch("INSERT INTO text_index(text_index, rank) VALUES ('pgsz', 128)")
+            .unwrap();
+        for _ in 0..3 {
+            store
+                .conn
+                .execute_batch(
+                    "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<4096)
+                     INSERT INTO text_index(ident) SELECT 'term' || i FROM n",
+                )
+                .unwrap();
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        store.cancel_on(Arc::clone(&stop)).unwrap();
+        // Only the SQLite callback sees this flag, after execution begins.
+        stop.store(true, Ordering::Relaxed);
+        let err = store.optimize_text().unwrap_err();
+        assert!(err.to_string().contains("interrupted"), "{err}");
+        stop.store(false, Ordering::Relaxed);
+        store.optimize_text().unwrap();
+        assert_eq!(store.text_rows().unwrap(), 3 * 4096);
+    }
+}
