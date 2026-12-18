@@ -18,7 +18,9 @@ import type { LinksFrame } from "../api/frame";
 import { useHighlight, useLinks } from "../state/selectors";
 import { cyclesTool as text } from "../strings/cycles";
 import { LinksNote, failureText, fly, notePhase, number } from "./common";
-import { LIST_ROWS, cycleLight, cycleStart, cyclesOf, type Cycle } from "./cycles";
+import { LIST_ROWS, cycleLight, cycleStart, cyclesOf, membersTable, ringsTable, type Cycle } from "./cycles";
+import { ExportButton } from "../components/ExportButton";
+import { exporting } from "../strings";
 
 type Answer =
   | { status: "loading"; frame: LinksFrame | null }
@@ -175,6 +177,10 @@ export function CyclesTool() {
           {cycles.length > 0 && (
             <>
               <h4 className="tool-subtitle">{text.list}</h4>
+              {answer.status === "ok" && (
+                <ExportButton key={`${modules}/${possible}/${links.generation}`} table={() => ringsTable(cycles)}
+                  note={answer.frame.meta.total > answer.frame.rows.length ? exporting.limited : null} />
+              )}
               <ul className="count-list cycle-list" aria-label={text.list}>
                 {(all ? cycles : cycles.slice(0, LIST_ROWS)).map((c) => (
                   <li key={c.key} className={`cycle-row${c.key === chosen ? " is-chosen" : ""}`}>
@@ -199,6 +205,7 @@ export function CyclesTool() {
               )}
               {current && (
                 <Members
+                  ready={answer.status === "ok"}
                   cycle={current}
                   lit={highlight !== null && highlight.label === lit.current ? highlight.lit : current.members.length}
                   all={allMembers}
@@ -207,7 +214,6 @@ export function CyclesTool() {
                 />
               )}
               <p className="quiet tool-note">{text.staticAnalysis}</p>
-              {/* Export buttons for this list arrive with story 28. */}
             </>
           )}
         </div>
@@ -226,13 +232,15 @@ function CycleSummary({ cycles, modules }: { cycles: Cycle[]; modules: boolean }
   );
 }
 
-function Members({ cycle, lit, all, notOnMap, onAll }: { cycle: Cycle; lit: number; all: boolean; notOnMap: number; onAll: () => void }) {
+function Members({ cycle, lit, all, notOnMap, onAll, ready }: { cycle: Cycle; lit: number; all: boolean; notOnMap: number; onAll: () => void; ready: boolean }) {
   const onLoop = cycle.members.filter((m) => m.count > 0);
   const shown = all ? cycle.members : cycle.members.slice(0, LIST_ROWS);
   return (
     <div className="cycle-members" data-testid="cycle-members">
       <p className="quiet tool-note" data-testid="cycle-lit">{text.onMap(number.format(lit), lit)}{lit === 0 && notOnMap > 0 && ` ${text.noneLit(number.format(notOnMap))}`}</p>
       <h4 className="tool-subtitle">{text.members}</h4>
+      {ready && <ExportButton key={cycle.key} table={() => membersTable(cycle)}
+        note={cycle.members.length < cycle.size ? exporting.limited : null} />}
       <ol className="file-list" aria-label={text.members}>
         {shown.map((m, i) => (
           <li key={m.id}>

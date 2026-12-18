@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, type NodeListFrame } from "../../api/client.ts";
+import { ExportButton } from "../../components/ExportButton";
 import { statusStrings as t } from "../../strings.ts";
 import { formatCount, visibleWindow } from "./status.ts";
 import { goToNode } from "./goto.ts";
@@ -71,6 +72,14 @@ export function ParseProblems({ count, generation, onClose }: Props) {
       </header>
       {failed && <p className="status-note">{t.problemsFailed}</p>}
       {list == null && !failed && <p className="status-note">{t.problemsLoading}</p>}
+      {!failed && rows.length > 0 && (
+        <ExportButton key={generation} table={() => ({
+          name: "parse-problems",
+          columns: ["path", "reason"],
+          // A parse-problems node list carries the full relative path in name.
+          rows: rows.map((r) => [r.name, t.problemReason]),
+        })} />
+      )}
       {list != null && (
         <div
           className="status-problems-list"

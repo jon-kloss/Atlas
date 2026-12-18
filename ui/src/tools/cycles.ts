@@ -1,7 +1,7 @@
 // What the Cycles and Unused tools (#509) make of an answer. Pure functions,
 // so the Node test runner can load them (type stripping only: no enums).
 
-import type { NodeId } from "../api/bindings.ts";
+import type { ExportTable, NodeId } from "../api/bindings.ts";
 import type { LinkRow, LinksFrame } from "../api/frame.ts";
 
 /** Rows a list shows before "Show all" (as the other lists). */
@@ -55,6 +55,31 @@ export function cycleLight(cycle: Cycle): { nodes: NodeId[]; tiers: number[] } {
 export function cycleStart(cycle: Cycle): NodeId | null {
   const first = cycle.members[0];
   return first && first.count > 0 ? first.id : null;
+}
+
+export function ringsTable(cycles: Cycle[]): ExportTable {
+  return {
+    name: "cycles",
+    columns: ["ring", "size", "kind", "firstPath", "listedMembers"],
+    rows: cycles.map(({ group, size, members }) =>
+      [group + 1, size, members[0].kind, members[0].path, members.length]),
+  };
+}
+
+export function membersTable({ group, members }: Cycle): ExportTable {
+  return {
+    name: "cycle-members",
+    columns: ["ring", "kind", "name", "path", "loopPosition"],
+    rows: members.map((m) => [group + 1, m.kind, m.name, m.path, m.count || ""]),
+  };
+}
+
+export function unusedTable(name: string, rows: LinkRow[]): ExportTable {
+  return {
+    name,
+    columns: ["level", "kind", "name", "path", "line", "lines"],
+    rows: rows.map((r) => [r.level ?? "", r.kind, r.name, r.path, r.line || "", r.kind === "file" ? r.count : ""]),
+  };
 }
 
 export interface UnusedLists {

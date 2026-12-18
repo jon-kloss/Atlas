@@ -118,6 +118,12 @@ test("a list of 50,000 rows draws fewer than 100 and follows the scroll", async 
   });
   expect(within(list).getAllByRole("listitem").length).toBeLessThan(100);
   expect(within(list).getByText("src/mod" + String(30_000 % 97).padStart(2, "0") + "/file-30000.rs")).toBeTruthy();
+  const save = vi.spyOn(held.api, "exportList");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Export CSV" })); });
+  const [table] = save.mock.calls[0];
+  expect(table.name).toBe("parse-problems");
+  expect(table.rows).toHaveLength(50_000);
+  expect(table.rows[0]).toEqual(["src/mod00/file-00000.rs", "syntax errors"]);
 });
 
 test("the frame rate shows only when the shell sends it", async () => {

@@ -214,9 +214,16 @@ test("a chip that lists nothing says so; Tab out and Shift+Tab back keeps the qu
   await shot("results-chip-empty");
   await page.getByRole("button", { name: "Likely", exact: true }).click();
 
-  // Tab through the chips and out, then back.
+  // Tab through the chips, the export controls and out, then back.
   await field(page).focus();
   for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+  await expect(page.getByRole("combobox", { name: "List to export" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Export CSV" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Export JSON" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(results(page)).toHaveCount(0);
   await page.keyboard.press("Shift+Tab");
   await expect(field(page)).toBeFocused();
   await expect(field(page)).toHaveValue("tests");
@@ -256,10 +263,14 @@ test("docked: Ctrl+End keeps the field's height; Tab out keeps the box; a chosen
   expect(box.y).toBeGreaterThanOrEqual(0);
   await shot("results-docked-ctrl-end");
 
-  // Tab past the last chip leaves the webview: the box and its results stay.
+  // Tab past the last chip and export controls leaves the webview: the box and its results stay.
   for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+  await expect(page.getByRole("combobox", { name: "List to export" })).toBeFocused();
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Tab");
   await expect(results(page).getByRole("group", { name: "Likely matches" })).toBeVisible();
   await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("button", { name: "Export JSON" })).toBeFocused();
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Shift+Tab");
   await expect(page.getByRole("button", { name: "Mentioned", exact: true })).toBeFocused();
 
   // Choose a row: the box closes; reopened, it holds the query again.

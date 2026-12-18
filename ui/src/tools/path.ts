@@ -2,7 +2,7 @@
 // of rows, and the files to light for one. Pure functions, so the Node test
 // runner can load them (type stripping only: no enums).
 
-import type { Confidence, NodeId } from "../api/bindings.ts";
+import type { Confidence, ExportTable, NodeId } from "../api/bindings.ts";
 import type { LinkRow, LinksFrame } from "../api/frame.ts";
 
 /** The most paths the tool asks for (open question Q15's default). */
@@ -11,6 +11,16 @@ export const MAX_PATHS = 20;
 /** One path: its files in order, the start first. */
 export interface PathChain {
   steps: LinkRow[];
+}
+
+/** Both Flows and Path between have the steps in dependency order.
+ * The first row's confidence describes the whole path, not an incoming edge. */
+export function pathTable(steps: readonly { path: string; confidence?: Confidence | null }[]): ExportTable {
+  return {
+    name: "path",
+    columns: ["step", "path", "incomingConfidence"],
+    rows: steps.map((s, i) => [i + 1, s.path, i === 0 ? "" : s.confidence ?? ""]),
+  };
 }
 
 /** The path parts of a frame's summary, or null for another query. */

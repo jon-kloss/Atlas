@@ -160,6 +160,12 @@ test("several paths: choosing one lights it; closing the panel clears the map", 
   fireEvent.click(within(group).getByRole("radio", { name: "Path 2, 3 files" }));
   await waitFor(() => expect(light).toHaveBeenLastCalledWith("Path: lib.rs to main.rs, path 2", [lib.id, bold.id, main.id], [0, 0, 0]));
   expect(within(panel).getByRole("list", { name: "Files on path 2" })).toBeTruthy();
+  const save = vi.spyOn(api, "exportList");
+  await act(async () => { fireEvent.click(within(panel).getByRole("button", { name: "Export JSON" })); });
+  expect(save.mock.calls[0][0]).toEqual({
+    name: "path", columns: ["step", "path", "incomingConfidence"],
+    rows: [[1, lib.path, ""], [2, "src/alt.rs", expect.any(String)], [3, main.path, expect.any(String)]],
+  });
   cleanup();
   await waitFor(() => expect(atlasStore.getState().mirror?.highlight ?? null).toBeNull());
 });

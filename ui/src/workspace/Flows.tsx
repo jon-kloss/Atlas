@@ -1,5 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { api } from "../api/client";
+import { ExportButton } from "../components/ExportButton";
+import { pathTable } from "../tools/path";
 import { blocks as t } from "../strings/blocks";
 import type { Item } from "./evidence";
 import { flowAnswer, pageSize } from "./flow";
@@ -115,6 +117,7 @@ export function Flows({ flow, city, selected }: FlowProps) {
       {slot("block-to", flow.to, flow.target, t.to, t.end)}
       <button className="bw-primary" onClick={flow.trace}>{t.tracePath}</button>
       <p role="status">{flow.message}</p>
+      {path.length > 0 && <ExportButton table={() => pathTable(path)} />}
       {path.length > pageSize && (
         <div className="bw-steps">
           <button disabled={!offset} onClick={() => visit(offset - pageSize)}>{t.previous}</button>

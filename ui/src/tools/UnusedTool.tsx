@@ -9,7 +9,8 @@ import type { LinkRow, LinksFrame } from "../api/frame";
 import { useLinks } from "../state/selectors";
 import { unusedTool as text } from "../strings/cycles";
 import { LinksNote, failureText, notePhase, number } from "./common";
-import { LIST_ROWS, unusedOf } from "./cycles";
+import { LIST_ROWS, unusedOf, unusedTable } from "./cycles";
+import { ExportButton } from "../components/ExportButton";
 
 type Answer =
   | { status: "loading"; frame: LinksFrame | null }
@@ -76,9 +77,10 @@ export function UnusedTool() {
                 : text.none
               : `${text.summary(number.format(lists.counts.files), lists.counts.files, number.format(lists.counts.symbols), lists.counts.symbols)}.`}
           </p>
-          <UnusedGroup title={text.filesTitle(number.format(lists.counts.files))} rows={lists.files} id="unused-files" />
-          <UnusedGroup title={text.symbolsTitle(number.format(lists.counts.symbols))} rows={lists.symbols} id="unused-symbols" />
+          <UnusedGroup title={text.filesTitle(number.format(lists.counts.files))} rows={lists.files} id="unused-files" ready={answer.status === "ok"} />
+          <UnusedGroup title={text.symbolsTitle(number.format(lists.counts.symbols))} rows={lists.symbols} id="unused-symbols" ready={answer.status === "ok"} />
           <UnusedGroup
+            ready={answer.status === "ok"}
             title={text.possiblyTitle(number.format(lists.counts.possibly))}
             hint={text.possiblyHint}
             rows={lists.possibly}
@@ -89,20 +91,20 @@ export function UnusedTool() {
               {text.cut(number.format(frame.rows.length), number.format(frame.meta.total))}
             </p>
           )}
-          {/* Export buttons for this list arrive with story 28. */}
         </div>
       )}
     </section>
   );
 }
 
-function UnusedGroup({ title, hint, rows, id }: { title: string; hint?: string; rows: LinkRow[]; id: string }) {
+function UnusedGroup({ title, hint, rows, id, ready }: { title: string; hint?: string; rows: LinkRow[]; id: string; ready: boolean }) {
   const [all, setAll] = useState(false);
   if (rows.length === 0) return null;
   return (
     <div className="unused-group" data-testid={id}>
       <h4 className="tool-subtitle">{title}</h4>
       {hint && <p className="quiet tool-note">{hint}</p>}
+      {ready && <ExportButton table={() => unusedTable(id, rows)} />}
       <ul className="file-list" aria-label={title}>
         {(all ? rows : rows.slice(0, LIST_ROWS)).map((r) => (
           <li key={r.id}>
