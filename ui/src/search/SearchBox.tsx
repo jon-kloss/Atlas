@@ -829,7 +829,10 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
             // Back from the next control with Shift+Tab: the query left by Tab comes back.
             const back = tabbedOut.current;
             tabbedOut.current = "";
-            if (!open && back !== "" && query === "" && from instanceof HTMLElement && !rootRef.current?.contains(from)) setQuery(back);
+            // The effect that clears the closed pill may have queued a state
+            // update without committing it yet. Always queue the restore after
+            // that clear, even if this render still sees the old query (#622).
+            if (!open && back !== "" && from instanceof HTMLElement && !rootRef.current?.contains(from)) setQuery(back);
             setSearchOpen(true, store);
           }}
           onKeyDown={onKeyDown}
