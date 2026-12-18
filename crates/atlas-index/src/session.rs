@@ -46,6 +46,8 @@ pub type HistoryListener = Arc<dyn Fn(&HistoryEvent) + Send + Sync>;
 /// How to open a session.
 #[derive(Clone)]
 pub struct SessionOptions {
+    #[cfg(test)]
+    block: Option<(&'static str, std::sync::mpsc::Sender<Store>)>,
     /// The repository folder.
     pub root: PathBuf,
     /// Parse and history workers; 0 means the core count minus one.
@@ -114,6 +116,8 @@ impl std::fmt::Debug for SessionOptions {
 impl SessionOptions {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         SessionOptions {
+            #[cfg(test)]
+            block: None,
             root: root.into(),
             threads: 0,
             cache_root: None,
@@ -165,6 +169,8 @@ impl Inner {
 
 /// Everything the watcher callback and the history threads share.
 struct Shared {
+    #[cfg(test)]
+    block: Option<(&'static str, std::sync::mpsc::Sender<Store>)>,
     inner: Mutex<Inner>,
     /// Apart from `inner`, so a reader holding the graph can ask for it.
     last: Mutex<UpdateStats>,
@@ -329,6 +335,8 @@ impl IndexSession {
             graph.load_edges(store)?;
         }
         let shared = Arc::new(Shared {
+            #[cfg(test)]
+            block: opts.block.clone(),
             inner: Mutex::new(Inner {
                 session,
                 updater,
@@ -631,6 +639,20 @@ impl Drop for IndexSession {
 }
 
 impl Shared {
+    #[cfg(test)]
+    fn block_writer(&self, stage: &str) {
+        if let Some((at, tx)) = &self.block
+            && *at == stage
+        {
+            let blocker = Store::open(&self.index_file).unwrap();
+            blocker
+                .raw_connection()
+                .execute_batch("BEGIN IMMEDIATE")
+                .unwrap();
+            tx.send(blocker).unwrap();
+        }
+    }
+
     /// Take the store; the background link pass gives way to every caller
     /// waiting here between its chunks.
     fn lock_inner(&self) -> MutexGuard<'_, Inner> {
@@ -745,6 +767,8 @@ impl Shared {
             }
             // A node gone since the read fails the write, which is undone:
             // computed again; the last error is the one reported.
+            #[cfg(test)]
+            self.block_writer("measure");
             summary.write_ms = match crate::measure::write_measure_diff(store, &diff, version) {
                 Ok(ms) => ms,
                 Err(e) => {
@@ -832,6 +856,8 @@ impl Shared {
                             shared.updates_waiting.load(Ordering::SeqCst) > 0
                                 || shared.cancel.load(Ordering::Relaxed)
                         };
+                        #[cfg(test)]
+                        shared.block_writer("links");
                         let step =
                             state
                                 .step(store, STEP_MAX_FILES, &waiting)
@@ -973,7 +999,11 @@ impl Shared {
                 .session
                 .current_mut()
                 .ok_or_else(|| AtlasError::Store("the index is not open".into()))?;
+            #[cfg(test)]
+            self.block_writer("list");
             let files = crate::text::fill_files(store)?;
+            #[cfg(test)]
+            self.block_writer("init");
             store.write(crate::text::fill_begin)?;
             inner.updater.set_text_fill(true, store)?;
             (files, inner.updater.queries(), inner.updater.max_parse())
@@ -1014,10 +1044,14 @@ impl Shared {
             if self.text_fail_after == Some(stats.batches) {
                 return Err(AtlasError::Store("database or disk is full".into()));
             }
+            #[cfg(test)]
+            self.block_writer("read");
             let (done, skip) = fill.read(&reader, &self.root, ids)?;
             skipped.extend(skip);
             let mut rows = 0;
             let Some(ms) = held(&mut |inner| {
+                #[cfg(test)]
+                self.block_writer("put");
                 rows = crate::text::fill_write(inner.store()?, &done)?;
                 Ok(())
             })?
@@ -1062,6 +1096,8 @@ impl Shared {
                 .session
                 .current_mut()
                 .ok_or_else(|| AtlasError::Store("the index is not open".into()))?;
+            #[cfg(test)]
+            self.block_writer("finish");
             merge_ms = crate::text::fill_finish(store)?;
             inner.updater.set_text_fill(false, store)
         })?
@@ -1401,5 +1437,45 @@ fn start_watcher(shared: &Arc<Shared>) -> Result<Watcher> {
         Err(WatchError::LimitReached) => start(WatchMode::Poll(atlas_walk::watch::POLL_INTERVAL))
             .map_err(|e| AtlasError::Invalid(e.to_string())),
         Err(e) => Err(AtlasError::Invalid(e.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shutdown_during_background_work() {
+        let mut times = Vec::new();
+        let fill = ["list", "init", "read", "put", "finish"];
+        for stage in fill.into_iter().chain(["measure", "links"]) {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path().join("repo");
+            std::fs::create_dir(&root).unwrap();
+            std::fs::write(root.join("main.py"), "def launch():\n    return 1\n").unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut opts = SessionOptions::new(root);
+            opts.cache_root = Some(tmp.path().join("cache"));
+            opts.threads = 2;
+            opts.watch = false;
+            opts.links = matches!(stage, "links" | "measure");
+            opts.text = !opts.links;
+            opts.block = Some((stage, tx));
+            let session = IndexSession::open(&opts, Box::new(|_| {})).unwrap();
+            if stage == "measure" {
+                session.wait_for_links();
+                session.measure_in_background(|_| {});
+            }
+            let blocker = rx
+                .recv_timeout(Duration::from_secs(30))
+                .unwrap_or_else(|e| panic!("{stage}: {e}"));
+            let start = Instant::now();
+            session.shutdown();
+            let elapsed = start.elapsed();
+            eprintln!("{stage}: {elapsed:?}");
+            times.push(elapsed);
+            drop(blocker);
+        }
+        assert!(times.iter().all(|&d| d < Duration::from_millis(1500)));
     }
 }
