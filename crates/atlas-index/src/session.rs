@@ -181,7 +181,7 @@ struct Shared {
     threads: usize,
     root: PathBuf,
     /// Set on shutdown: no new history walk starts.
-    cancel: AtomicBool,
+    cancel: Arc<AtomicBool>,
     /// The cancel flag of the newest history walk. A new `HEAD` sets the
     /// old walk's flag: its result is for a commit no longer checked out.
     walk_cancel: Mutex<Arc<AtomicBool>>,
@@ -334,6 +334,8 @@ impl IndexSession {
         if opts.links {
             graph.load_edges(store)?;
         }
+        let cancel = Arc::new(AtomicBool::new(false));
+        store.cancel_on(Arc::clone(&cancel))?;
         let shared = Arc::new(Shared {
             #[cfg(test)]
             block: opts.block.clone(),
@@ -348,7 +350,7 @@ impl IndexSession {
             events,
             threads,
             root: root.clone(),
-            cancel: AtomicBool::new(false),
+            cancel,
             walk_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
             history: Mutex::new(Vec::new()),
             links: opts.links,
@@ -503,6 +505,11 @@ impl IndexSession {
             .name("atlas-measure".into())
             .spawn(move || {
                 let r = shared.measure();
+                let r = if shared.cancel.load(Ordering::Relaxed) {
+                    Ok(None)
+                } else {
+                    r
+                };
                 drop(counted);
                 if let Some(f) = lock(&to_call).take() {
                     f(r);
@@ -746,14 +753,17 @@ impl Shared {
                 let g = Arc::clone(&self.graph.read().unwrap_or_else(|e| e.into_inner()));
                 (crate::measure::links_version(store)?, g)
             };
-            let reader = Store::open_read_only(&self.index_file)?;
-            let (rows, mut summary) = crate::measure::measure_rows(&reader, &g, self.threads)?;
+            let mut reader = Store::open_read_only(&self.index_file)?;
+            reader.cancel_on(Arc::clone(&self.cancel))?;
+            let (rows, mut summary) =
+                crate::measure::measure_live(&reader, &g, self.threads, &self.cancel)?;
             // Shutting down: the rest is not waited for.
             if self.cancel.load(Ordering::Relaxed) {
                 return Ok(None);
             }
             let diff = rows.diff(&crate::measure::stored_measures(&reader)?);
             drop(reader);
+            crate::cold::check(&self.cancel)?;
             let change = measure_change(&g, rows.rows());
             drop(g);
             let mut inner = self.lock_inner();
@@ -860,7 +870,7 @@ impl Shared {
                         shared.block_writer("links");
                         let step =
                             state
-                                .step(store, STEP_MAX_FILES, &waiting)
+                                .step(store, STEP_MAX_FILES, &waiting, &shared.cancel)
                                 .and_then(|o| match o {
                                     Some(o) => {
                                         let delta = edge_delta(store, &o.written)?;
@@ -881,6 +891,9 @@ impl Shared {
                         }
                         step
                     };
+                    if shared.cancel.load(Ordering::Relaxed) {
+                        return;
+                    }
                     match done {
                         Ok(Some((o, changed))) => shared.links_done(o, changed),
                         Ok(None) => {}
@@ -909,7 +922,7 @@ impl Shared {
         let due = (|| -> Result<bool> {
             let mut inner = this.lock_inner();
             let inner = &mut *inner;
-            if inner.text_started || inner.link_worker {
+            if this.cancel.load(Ordering::Relaxed) || inner.text_started || inner.link_worker {
                 return Ok(false);
             }
             let busy = inner
@@ -943,7 +956,8 @@ impl Shared {
             .name("atlas-text".into())
             .spawn(move || {
                 match shared.fill_text() {
-                    Ok(stats) => *lock(&shared.text_stats) = stats,
+                    Ok(stats) => *lock(&shared.text_stats) = Some(stats),
+                    Err(_) if shared.cancel.load(Ordering::Relaxed) => {}
                     // Not an index failure: the table stays incomplete
                     // (flag 0), search says so, and the next session fills
                     // it again.
@@ -969,16 +983,17 @@ impl Shared {
     /// fill comes after all of them (story #436).
     /// The quiet time is waited for at most [`TEXT_QUIET_MAX`] in a row,
     /// so files rewritten without pause do not hold the fill off for good.
-    fn give_way(&self) {
+    fn give_way(&self) -> Result<()> {
         let since = Instant::now();
-        while !self.cancel.load(Ordering::Relaxed) {
+        loop {
+            crate::cold::check(&self.cancel)?;
             let busy = self.updates_waiting.load(Ordering::SeqCst) > 0
                 || (lock(&self.last_update).elapsed() < TEXT_QUIET
                     && since.elapsed() < TEXT_QUIET_MAX)
                 || self.measuring.load(Ordering::SeqCst) > 0
                 || lock(&self.inner).link_worker;
             if !busy {
-                return;
+                return Ok(());
             }
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -987,13 +1002,13 @@ impl Shared {
     /// The body of the background text fill: the file list and the switch
     /// that makes updates write words under the store; then per batch the
     /// words read without it and written under it, saves going first.
-    /// `None` when cancelled: the table stays incomplete and the next
-    /// session fills it again.
-    fn fill_text(&self) -> Result<Option<crate::text::FillStats>> {
+    /// Cancellation leaves the table incomplete for the next session.
+    fn fill_text(&self) -> Result<crate::text::FillStats> {
         let started = Instant::now();
-        self.give_way();
+        self.give_way()?;
         let (files, queries, max_parse) = {
             let mut inner = self.lock_inner();
+            crate::cold::check(&self.cancel)?;
             let inner = &mut *inner;
             let store = inner
                 .session
@@ -1002,6 +1017,7 @@ impl Shared {
             #[cfg(test)]
             self.block_writer("list");
             let files = crate::text::fill_files(store)?;
+            crate::cold::check(&self.cancel)?;
             #[cfg(test)]
             self.block_writer("init");
             store.write(crate::text::fill_begin)?;
@@ -1015,7 +1031,8 @@ impl Shared {
             self.parse_cache,
             max_parse,
         )?;
-        let reader = Store::open_read_only(&self.index_file)?;
+        let mut reader = Store::open_read_only(&self.index_file)?;
+        reader.cancel_on(Arc::clone(&self.cancel))?;
         let mut stats = crate::text::FillStats {
             files: fill.files.len() as u64,
             ..Default::default()
@@ -1024,40 +1041,32 @@ impl Shared {
         // Files not readable as stored: read again at the end.
         let mut skipped = Vec::new();
         // Run `f` on the store once waiting saves have gone first. Returns
-        // how long it held the store, ms; `None` when cancelled.
-        let held = |f: &mut dyn FnMut(&mut Inner) -> Result<()>| -> Result<Option<f64>> {
-            self.give_way();
-            if self.cancel.load(Ordering::Relaxed) {
-                return Ok(None);
-            }
+        // how long it held the store, ms.
+        let held = |f: &mut dyn FnMut(&mut Inner) -> Result<()>| -> Result<f64> {
+            self.give_way()?;
             let mut inner = lock(&self.inner);
+            crate::cold::check(&self.cancel)?;
             let t = Instant::now();
             f(&mut inner)?;
             drop(inner);
-            Ok(Some(t.elapsed().as_secs_f64() * 1e3))
+            Ok(t.elapsed().as_secs_f64() * 1e3)
         };
         for ids in fill.files.chunks(crate::text::FILL_BATCH_FILES) {
-            if self.cancel.load(Ordering::Relaxed) {
-                return Ok(None);
-            }
-            self.give_way();
+            self.give_way()?;
             if self.text_fail_after == Some(stats.batches) {
                 return Err(AtlasError::Store("database or disk is full".into()));
             }
             #[cfg(test)]
             self.block_writer("read");
-            let (done, skip) = fill.read(&reader, &self.root, ids)?;
+            let (done, skip) = fill.read(&reader, &self.root, ids, &self.cancel)?;
             skipped.extend(skip);
             let mut rows = 0;
-            let Some(ms) = held(&mut |inner| {
+            let ms = held(&mut |inner| {
                 #[cfg(test)]
                 self.block_writer("put");
                 rows = crate::text::fill_write(inner.store()?, &done)?;
                 Ok(())
-            })?
-            else {
-                return Ok(None);
-            };
+            })?;
             locks.push(ms);
             stats.rows += rows;
             stats.batches += 1;
@@ -1068,18 +1077,15 @@ impl Shared {
         // event); the next session fills it again.
         if !skipped.is_empty() {
             let ids: Vec<atlas_core::NodeId> = skipped.iter().map(|s| s.file).collect();
-            self.give_way();
-            let (done, again) = fill.read(&reader, &self.root, &ids)?;
+            self.give_way()?;
+            let (done, again) = fill.read(&reader, &self.root, &ids, &self.cancel)?;
             let mut missing = Vec::new();
-            let Some(ms) = held(&mut |inner| {
+            let ms = held(&mut |inner| {
                 let store = inner.store()?;
                 stats.rows += crate::text::fill_write(store, &done)?;
                 missing = crate::text::still_missing(store, &again)?;
                 Ok(())
-            })?
-            else {
-                return Ok(None);
-            };
+            })?;
             locks.push(ms);
             if !missing.is_empty() {
                 return Err(AtlasError::Invalid(format!(
@@ -1090,7 +1096,7 @@ impl Shared {
         }
         drop(reader);
         let mut merge_ms = 0.0;
-        let Some(ms) = held(&mut |inner| {
+        let ms = held(&mut |inner| {
             let inner = &mut *inner;
             let store = inner
                 .session
@@ -1098,19 +1104,16 @@ impl Shared {
                 .ok_or_else(|| AtlasError::Store("the index is not open".into()))?;
             #[cfg(test)]
             self.block_writer("finish");
-            merge_ms = crate::text::fill_finish(store)?;
+            merge_ms = crate::text::fill_finish(store, &self.cancel)?;
             inner.updater.set_text_fill(false, store)
-        })?
-        else {
-            return Ok(None);
-        };
+        })?;
         stats.merge_ms = merge_ms;
         stats.finish_lock_ms = ms;
         locks.sort_by(f64::total_cmp);
         stats.lock_max_ms = locks.last().copied().unwrap_or(0.0);
         stats.lock_median_ms = locks.get(locks.len() / 2).copied().unwrap_or(0.0);
         stats.ms = started.elapsed().as_secs_f64() * 1e3;
-        Ok(Some(stats))
+        Ok(stats)
     }
 
     /// Store the git history and blame of the current `HEAD` on a new
@@ -1176,6 +1179,9 @@ impl Shared {
             Ok(s) => s,
             Err(e) => return say(&HistoryEvent::Failed(e)),
         };
+        if let Err(e) = store.cancel_on(Arc::clone(&self.cancel)) {
+            return say(&HistoryEvent::Failed(e));
+        }
         let opts = HistoryOptions {
             threads: (self.threads / 2).max(1),
             blame: BlameMode::All,
@@ -1184,7 +1190,7 @@ impl Shared {
         // failed and nothing after it is.
         let broke = std::cell::Cell::new(false);
         let events = |e: HistoryEvent| {
-            if broke.get() {
+            if broke.get() || stop() {
                 return;
             }
             match &e {
@@ -1446,7 +1452,9 @@ mod tests {
 
     #[test]
     fn shutdown_during_background_work() {
-        let mut times = Vec::new();
+        // Hold a second writer from the chosen stage until after shutdown.
+        // In particular, finish cannot publish the complete flag. Without
+        // cancellation, optimize waits out SQLite's whole busy timeout.
         let fill = ["list", "init", "read", "put", "finish"];
         for stage in fill.into_iter().chain(["measure", "links"]) {
             let tmp = tempfile::tempdir().unwrap();
@@ -1472,10 +1480,11 @@ mod tests {
             let start = Instant::now();
             session.shutdown();
             let elapsed = start.elapsed();
-            eprintln!("{stage}: {elapsed:?}");
-            times.push(elapsed);
+            assert!(elapsed < Duration::from_millis(1500), "{stage}: {elapsed:?}");
+            if stage == "finish" {
+                assert!(!crate::text::complete(&blocker).unwrap());
+            }
             drop(blocker);
         }
-        assert!(times.iter().all(|&d| d < Duration::from_millis(1500)));
     }
 }

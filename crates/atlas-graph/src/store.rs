@@ -17,6 +17,34 @@ const PRAGMAS: &str =
     "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;";
 
 impl Store {
+    /// Make a live session's connection interruptible during both long
+    /// statements (including FTS5 optimize) and waits for another writer.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn cancel_on(&mut self, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Result<()> {
+        use std::sync::atomic::Ordering;
+        use std::time::{Duration, Instant};
+
+        // Keep SQLite's five-second lock budget outside shutdown. A
+        // progress callback alone never runs while SQLite waits on a lock.
+        let busy = stop.clone();
+        let mut since = Instant::now();
+        self.conn
+            .busy_handler(Some(move |attempt| {
+                if attempt == 0 {
+                    since = Instant::now();
+                }
+                if busy.load(Ordering::Relaxed) || since.elapsed() >= Duration::from_secs(5) {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+                true
+            }))
+            .map_err(db_err)?;
+        self.conn
+            .progress_handler(1000, Some(move || stop.load(Ordering::Relaxed)))
+            .map_err(db_err)
+    }
+
     /// Create a new database at `path` (the file must not exist), with its
     /// folder `0700` and the file `0600` on Unix.
     pub fn create(path: &Path) -> Result<Store> {

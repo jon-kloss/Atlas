@@ -76,6 +76,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use atlas_core::refs::name_key;
@@ -775,7 +776,12 @@ impl LinkState {
 
     /// Read the inputs from the store: the resolve stage's first pass.
     /// Returns the files that own rows but are no longer in the store.
-    fn load(&mut self, store: &mut Store, stats: &mut LinkUpdateStats) -> Result<Vec<NodeId>> {
+    fn load(
+        &mut self,
+        store: &mut Store,
+        stats: &mut LinkUpdateStats,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<NodeId>> {
         let (files, units) = load_rows(store)?;
         let mut parent: HashMap<NodeId, (Option<NodeId>, NodeKind)> = HashMap::new();
         store.for_each_node(&[NodeKind::Unit, NodeKind::Module], |n| {
@@ -801,6 +807,7 @@ impl LinkState {
             .collect();
         let mut stored = Vec::with_capacity(files.len());
         for f in &files {
+            crate::cold::check(cancel)?;
             stored.push(
                 if f.hash.is_some() && f.flags.bits() & crate::links::UNPARSED.bits() == 0 {
                     store.symbols_of(f.id)?
@@ -820,6 +827,7 @@ impl LinkState {
             files
                 .par_iter()
                 .zip(stored)
+                .take_any_while(|_| !cancel.load(Ordering::Relaxed))
                 .map_init(
                     || self.new_ctx(),
                     |ctx, (f, mut stored)| {
@@ -865,6 +873,7 @@ impl LinkState {
                 )
                 .collect()
         });
+        crate::cold::check(cancel)?;
         let mut held = Vec::with_capacity(part.len());
         for (h, hit) in part {
             match hit {
@@ -1593,8 +1602,9 @@ impl LinkState {
         store: &mut Store,
         max_files: usize,
         stop: &dyn Fn() -> bool,
+        cancel: &AtomicBool,
     ) -> Result<Option<LinkOutcome>> {
-        let r = self.step_inner(store, max_files, stop);
+        let r = self.step_inner(store, max_files, stop, cancel);
         if r.is_err() {
             self.invalidate();
         }
@@ -1606,6 +1616,7 @@ impl LinkState {
         store: &mut Store,
         max_files: usize,
         stop: &dyn Fn() -> bool,
+        cancel: &AtomicBool,
     ) -> Result<Option<LinkOutcome>> {
         let started = Instant::now();
         let mut stats = LinkUpdateStats {
@@ -1615,7 +1626,7 @@ impl LinkState {
         let mut drop = Vec::new();
         if !self.loaded {
             let t = Instant::now();
-            drop = self.load(store, &mut stats)?;
+            drop = self.load(store, &mut stats, cancel)?;
             stats.reloaded = true;
             stats.plan_ms = ms(t);
         }
@@ -1645,6 +1656,7 @@ impl LinkState {
             store.write(|tx| plan.write(tx))?;
             drop = plan.drop;
         }
+        crate::cold::check(cancel)?;
         let mut pending = std::mem::take(&mut self.pending);
         let mut written: Vec<NodeId> = drop;
         let mut resolved: Vec<NodeId> = Vec::new();
@@ -1654,6 +1666,7 @@ impl LinkState {
             return Err(e);
         }
         let result = self.with_resolvers(&mut stats, |r, stats| {
+            crate::cold::check(cancel)?;
             let mut chunk = BTreeSet::new();
             while chunk.len() < STEP_FILES {
                 match pending.pop_first() {
