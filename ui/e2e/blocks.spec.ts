@@ -1,0 +1,67 @@
+import { test, expect } from "./fixtures";
+
+test("the idle map keeps file labels stable through a pointer press", async ({ page }) => {
+  await page.goto("/?mock=small&blocks");
+  const label = page.locator(".block-labels").getByRole("button", { name: "main.rs", exact: true });
+  await expect(label).toBeVisible();
+  await label.click({ delay: 100 });
+  await expect(page.locator(".bw-pane")).toContainText("src/main.rs");
+  await page.getByRole("button", { name: "Ask", exact: true }).click();
+  await page.getByRole("button", { name: "Explain this file" }).click();
+  await expect(page.locator(".bw-content [role=status]")).toContainText("src/main.rs");
+  await page.getByRole("button", { name: "Debug", exact: true }).click();
+  await page.getByLabel("Pasted evidence").fill("at run (src/main.rs:2:4)");
+  await page.getByRole("button", { name: "Locate files" }).click();
+  await expect(page.locator(".bw-row")).toContainText("src/main.rs · L2");
+});
+
+test("block map connects visible files, the inspector, local questions and a paused flow", async ({ page }) => {
+  await page.goto("/?mock=search&blocks");
+  const pane = page.locator(".bw-pane");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await expect(pane).toHaveCount(0);
+  await expect(page.locator(".bw footer")).toContainText("3,365 files");
+  const canvas = page.getByLabel("Interactive file blocks");
+  await expect(canvas).toBeVisible();
+  const ask = page.getByRole("textbox", { name: "Ask Atlas" });
+  expect((await ask.boundingBox())!.y).toBeLessThan((await canvas.boundingBox())!.y);
+  await page.keyboard.press("Control+f");
+  await page.getByLabel("Filter file paths").fill("crates/cli/tests/args_binary.rs");
+  await pane.locator(".bw-row").first().click();
+  await expect(pane).toContainText("args_binary.rs");
+  await expect(pane.getByRole("tab", { name: "History" })).toBeVisible();
+  await button("Notes").click();
+  await page.getByLabel("Note", { exact: true }).fill("Check the arguments");
+  await button("Pin note").click();
+  await expect(pane).toContainText("Check the arguments");
+  await ask.fill("Largest files");
+  await ask.press("Enter");
+  await expect(pane.locator(".bw-row")).toHaveCount(10);
+  await button("Flows").click();
+  await pane.getByLabel("From", { exact: true }).fill("Cargo.toml");
+  await pane.getByLabel("To", { exact: true }).fill(".github/workflows/ci.yml");
+  await button("Trace path").click();
+  await expect(pane.locator(".bw-row")).toHaveCount(3);
+  await pane.locator(".bw-row").nth(1).click();
+  await expect(button("Resume")).toBeVisible();
+  await button("Close panel").click();
+  await expect(pane).toHaveCount(0);
+  await button("Flows").click();
+  await expect(button("Resume")).toBeVisible();
+  await pane.getByLabel("From", { exact: true }).fill(".github/workflows/ci.yml");
+  await pane.getByLabel("To", { exact: true }).fill("Cargo.toml");
+  await button("Trace path").click();
+  // A likely call closes the fixture's cycle, so even the long return trip is forward.
+  await expect(pane).toContainText("Shortest path · From → To · 3363 stops");
+  await expect(pane.locator(".bw-row")).toHaveCount(8);
+  await button("Next stops").click();
+  await expect(pane.locator(".bw-row").first()).toHaveText(/^9\s/);
+  await button("Previous stops").click();
+  await expect(pane.locator(".bw-row").first()).toContainText(".github/workflows/ci.yml");
+  await button("2D").click();
+  await expect(button("3D")).toBeVisible();
+  await button("Lenses").click();
+  await expect(page.locator("#tool-panel-lenses")).toBeVisible();
+  await button("Tools").click();
+  await expect(page.locator(".region-tool-panel")).toBeVisible();
+});

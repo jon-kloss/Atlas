@@ -187,6 +187,7 @@ pub trait NodePaths: Send + Sync {
         &self,
         _container: Option<atlas_core::NodeId>,
         _lens: atlas_api::LensId,
+        _block_map: bool,
     ) -> Result<(Vec<crate::repo::overview::containers::Ranked>, u32), ApiError> {
         Err(ApiError::new(ErrorCode::NotFound, "the index is not ready"))
     }
@@ -446,11 +447,12 @@ pub async fn list_ranked_files<R: Runtime>(
     app: tauri::AppHandle<R>,
     container: Option<NodeId>,
     lens: atlas_api::LensId,
+    block_map: Option<bool>,
 ) -> Result<Response, ApiError> {
     let id = container.map(|c| c.parse()).transpose()?;
     let paths = node_paths(&app)?;
     let bytes = tauri::async_runtime::spawn_blocking(move || {
-        let (rows, total) = paths.ranked_files(id, lens)?;
+        let (rows, total) = paths.ranked_files(id, lens, block_map.unwrap_or_default())?;
         ranked_frame(&rows, total, lens)
     })
     .await

@@ -84,8 +84,8 @@ export const listSymbols = (file: NodeId) =>
  * value (0 under the Structure lens), most first, ties by path. At most 10,000
  * rows; `meta.total` is how many files there are.
  */
-export const listRankedFiles = (container: NodeId | null, lens: LensId) =>
-  call("list_ranked_files", { container, lens }, undefined, decodeNodeList) as Promise<Result<NodeListFrame>>;
+export const listRankedFiles = (container: NodeId | null, lens: LensId, blockMap = false) =>
+  call("list_ranked_files", blockMap ? { container, lens, blockMap } : { container, lens }, undefined, decodeNodeList) as Promise<Result<NodeListFrame>>;
 
 /** Debug builds only: a `nodeList` frame of `count` made-up rows. */
 export const debugNodeListFrame = (count: number) =>

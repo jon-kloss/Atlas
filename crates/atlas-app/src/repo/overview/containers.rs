@@ -258,6 +258,17 @@ pub fn ranked_files_with(
     lens: LensId,
     git: Option<&atlas_scene::lens::GitValues>,
 ) -> Result<(Vec<Ranked>, u32), ApiError> {
+    ranked_for_view(g, id, lens, git, false)
+}
+
+/// A map requests a bounded set of files without changing the top lists.
+pub fn ranked_for_view(
+    g: &Graph,
+    id: Option<atlas_core::NodeId>,
+    lens: LensId,
+    git: Option<&atlas_scene::lens::GitValues>,
+    block_map: bool,
+) -> Result<(Vec<Ranked>, u32), ApiError> {
     let value = |c: Ix| {
         atlas_scene::from_graph::file_value_with(
             g,
@@ -298,7 +309,9 @@ pub fn ranked_files_with(
     };
     // The whole-repository list is a top list: keep only its rows, so a save
     // on a huge index does not sort and send thousands of discarded rows.
-    let cap = if id.is_none() {
+    let cap = if block_map {
+        atlas_api::overview::BLOCK_MAP_MAX
+    } else if id.is_none() {
         TOP_LIST_MAX
     } else {
         RANKED_MAX

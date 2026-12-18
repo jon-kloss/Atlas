@@ -138,6 +138,10 @@ pub const CHILD_MODULES_MAX: usize = 50;
 /// many the container has.
 pub const RANKED_MAX: usize = 10_000;
 
+/// Maximum number of file instances in a requested block map. The frame
+/// still reports the full count if the repository is larger.
+pub const BLOCK_MAP_MAX: usize = 65_536;
+
 /// One language of a container: files and lines of code. Lines are text
 /// (`u64` never crosses the JSON boundary as a number, #121).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]

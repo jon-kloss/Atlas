@@ -43,10 +43,10 @@ function bigFiles(): MockFile[] {
   }));
 }
 
-function filesOf(all: readonly NodeRef[], container: NodeRef): MockFile[] {
+function filesOf(all: readonly NodeRef[], container: NodeRef, blockMap = false): MockFile[] {
   if (container.id === BIG_UNIT.id) return bigFiles();
   const mine = all
-    .filter((n) => n.kind === "file" && n.path != null && n.id !== "" && Number.parseInt(n.id, 16) < 0x1000)
+    .filter((n) => n.kind === "file" && n.path != null && n.id !== "" && (blockMap || Number.parseInt(n.id, 16) < 0x1000))
     .map((n, i) => ({ id: n.id, path: n.path as string, lines: linesOf(Number.parseInt(n.id, 16) + i), lang: lang(n.path as string) }));
   if (container.kind === "module") return mine.filter((f) => f.path.startsWith(`${container.path ?? ""}/`));
   return mine;
@@ -141,13 +141,13 @@ const HEIGHT_UNIT: Record<LensId, string> = {
  * Rows as Rust sends them: most lines first for Size, ties by path. The mock
  * has no connections, so the graph lenses' values are 0.
  */
-export function mockRankedFiles(all: readonly NodeRef[], node: NodeRef | null, lens: LensId): NodeListFrame {
+export function mockRankedFiles(all: readonly NodeRef[], node: NodeRef | null, lens: LensId, blockMap = false): NodeListFrame {
   // No container: every file of the repository, as the repository overview counts them.
-  const files = filesOf(all, node ?? SMALL_REGION)
+  const files = filesOf(all, node ?? SMALL_REGION, blockMap)
     .map((f) => ({ ...f, value: lens === "size" || lens === "language" ? f.lines : 0 }))
     .sort((a, b) => b.value - a.value || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return {
     meta: { total: files.length, valueUnit: HEIGHT_UNIT[lens] },
-    rows: files.slice(0, 10_000).map((f) => ({ id: f.id, kind: "file" as const, flags: 0, value: f.value, name: f.path })),
+    rows: files.slice(0, blockMap ? 65_536 : 10_000).map((f) => ({ id: f.id, kind: "file" as const, flags: 0, value: f.value, name: f.path })),
   };
 }

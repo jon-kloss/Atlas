@@ -480,6 +480,37 @@ mod containers_tests {
     }
 
     #[test]
+    fn block_map_includes_files_beyond_the_overview_without_changing_the_top_list() {
+        use crate::repo::overview::containers::{TOP_LIST_MAX, ranked_for_view};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::create(&dir.path().join("index.sqlite")).unwrap();
+        let mut nodes = vec![row(1, None, NodeKind::Unit, "app", "app")];
+        for i in 0..32 {
+            let name = format!("item-{i:02}.rs");
+            let mut file = row(
+                i + 2,
+                Some(1),
+                NodeKind::File,
+                &name,
+                &format!("app/{name}"),
+            );
+            file.subkind = Subkind::from(CoreFileKind::Source);
+            file.file = Some(file.id);
+            nodes.push(file);
+        }
+        store.write(|w| w.upsert_nodes(&nodes)).unwrap();
+        let graph = Graph::load(&store, Load::Everything).unwrap();
+        let (top, count) = ranked_files(&graph, None, LensId::Size).unwrap();
+        let (map, total) = ranked_for_view(&graph, None, LensId::Size, None, true).unwrap();
+        assert_eq!(top.len(), TOP_LIST_MAX);
+        assert_eq!(count, total);
+        assert_eq!(map.len(), 32);
+        assert_eq!(map[31].path, "app/item-31.rs");
+        assert!(map.windows(2).all(|pair| pair[0].path < pair[1].path));
+    }
+
+    #[test]
     fn ranked_without_a_container_covers_every_file() {
         let g = graph();
         let (rows, total) = ranked_files(&g, None, LensId::Size).unwrap();

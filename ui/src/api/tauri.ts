@@ -124,8 +124,8 @@ export function createTauriBackend(): ApiBackend {
     async getRepoOverview() {
       return unwrap(await commands.getRepoOverview());
     },
-    async listRankedFiles(container, lens) {
-      return unwrap(await listRankedFiles(container, lens));
+    async listRankedFiles(container, lens, blockMap) {
+      return unwrap(await listRankedFiles(container, lens, blockMap));
     },
     async searchNames(query, limit) {
       return unwrap(await commands.searchNames(query, limit));

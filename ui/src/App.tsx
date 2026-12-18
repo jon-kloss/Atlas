@@ -6,9 +6,12 @@
 //   (#12); the M0 sample panels instead when the shell asks for them;
 // - docked: this webview is one opaque region around the map: the top bar,
 //   the rail column or the inspector column (#128, SDD 17.1 and 18.8).
-// The map itself is never drawn here.
+// The docked and benchmark surfaces use the native map. The desktop
+// overlay can also draw interactive Three.js blocks from indexed files.
 
-import { useEffect, useLayoutEffect } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
+import { useRepo } from "./state/selectors";
+import { closeTool, setSearchOpen } from "./state/store";
 import { ApiProbe } from "./ApiProbe";
 import { CodeGuard } from "./code/CodeGuard";
 import { InputSurface } from "./input/InputSurface";
@@ -35,6 +38,35 @@ function useShellConfig(): ShellConfig {
   return config;
 }
 
+const Workspace = lazy(() => import("./workspace/Workspace"));
+
+function RepositorySurface() {
+  const repo = useRepo();
+  const [blocks, setBlocks] = useState(() => inShell() || new URLSearchParams(location.search).has("blocks"));
+  function switchView(next: boolean) {
+    closeTool();
+    setSearchOpen(false);
+    setBlocks(next);
+  }
+  if (repo && blocks) {
+    return (
+      <Suspense fallback={<div role="status">Opening workspace…</div>}>
+        <Workspace key={repo.rootLabel} repo={repo} native={() => switchView(false)} />
+      </Suspense>
+    );
+  }
+  return (
+    <>
+      <Layout />
+      {repo && (inShell() || new URLSearchParams(location.search).has("blocks")) && (
+        <button className="show-blocks" data-panel onClick={() => switchView(true)}>
+          Block map
+        </button>
+      )}
+    </>
+  );
+}
+
 export function App() {
   const config = useShellConfig();
   if (config.selfTest) {
@@ -57,13 +89,15 @@ export function App() {
   return (
     <>
       <OpenInEditorKey />
-      <Layout />
+      <RepositorySurface />
       {/* Mounted beside the regions, so a collapsed inspector still answers (#144). */}
       <CodeGuard />
       {/* One introduction at a time, the first time a feature is reached (#368). */}
       <IntroHost />
       {/* A plain browser with ?mock=...: show that the mock backend answers. */}
-      {!inShell() && new URLSearchParams(window.location.search).has("mock") && <ApiProbe />}
+      {!inShell() &&
+        new URLSearchParams(window.location.search).has("mock") &&
+        !new URLSearchParams(window.location.search).has("blocks") && <ApiProbe />}
     </>
   );
 }

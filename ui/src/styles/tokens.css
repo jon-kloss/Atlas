@@ -132,3 +132,27 @@
   --radius-md: 8px;
   --radius-lg: 10px;
 }
+
+/* Block workspace surfaces. Keep them local to this projection. */
+.bw {
+  --deck: #101419;
+  --sheet: #171c23;
+  --line: #2c333c;
+  --soft: #9eafc1;
+  --mint: #79e2c2;
+  --current: #1a302e;
+  --text: #e4eaf2;
+  --ground: #0b0f14;
+  --block-shadow: #03050944;
+}
+
+[data-theme="blueprint"] .bw {
+  --deck: #ecf2f8;
+  --sheet: #fff;
+  --line: #cdd9e4;
+  --soft: #455c77;
+  --text: #162435;
+  --mint: #006955;
+  --current: #d2f1ea;
+  --ground: #dfe9f4;
+}
