@@ -934,7 +934,7 @@ fn inner_cfg(n: Node<'_>, src: &[u8], file: &mut FileState) -> TestCfg {
         for a in n
             .named_children(&mut c)
             .filter(|i| i.kind() == "inner_attribute_item")
-            .filter_map(|i| i.named_child(0).filter(|a| a.kind() == "attribute"))
+            .filter_map(attribute)
         {
             read_attribute(a, src, &mut out);
         }
@@ -967,13 +967,11 @@ fn test_cfg(args: Node<'_>, src: &[u8]) -> TestCfg {
         _ => TestCfg::Either,
     };
     match tokens(args).as_slice() {
-        [id, list] if &src[id.byte_range()] == b"all" && opens(*list) == Some("(") => {
-            tokens(*list)
-                .split(|t| t.kind() == ",")
-                .map(predicate)
-                .max()
-                .unwrap_or_default()
-        }
+        [id, list] if &src[id.byte_range()] == b"all" && opens(*list) == Some("(") => tokens(*list)
+            .split(|t| t.kind() == ",")
+            .map(predicate)
+            .max()
+            .unwrap_or_default(),
         term => predicate(term),
     }
 }
@@ -985,6 +983,12 @@ struct Attrs {
     cfg: TestCfg,
 }
 
+/// A comment between `[` and the path is also a named child.
+fn attribute(n: Node<'_>) -> Option<Node<'_>> {
+    let mut c = n.walk();
+    n.named_children(&mut c).find(|a| a.kind() == "attribute")
+}
+
 /// The outer attributes written before `item`.
 fn attrs(item: Node<'_>, src: &[u8]) -> Attrs {
     let mut out = Attrs::default();
@@ -992,7 +996,7 @@ fn attrs(item: Node<'_>, src: &[u8]) -> Attrs {
     while let Some(n) = prev {
         match n.kind() {
             "attribute_item" => {
-                if let Some(a) = n.named_child(0).filter(|a| a.kind() == "attribute") {
+                if let Some(a) = attribute(n) {
                     read_attribute(a, src, &mut out);
                 }
             }
