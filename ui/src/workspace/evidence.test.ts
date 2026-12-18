@@ -22,6 +22,14 @@ test("diff headers resolve only complete repository paths after Git prefixes", (
     ["src/check args.ts", "src/main.ts"]);
 });
 
+test("a real folder named a or b in a plain unified diff is not a Git prefix", () => {
+  for (const name of ["a/main.ts", "b/main.ts"]) {
+    const paths = layoutCity([name, "main.ts"].map((path, id) => ({ path, id: String(id), value: 1 })));
+    const diff = "--- " + name + "\n+++ " + name;
+    assert.deepEqual(extractReferences(paths, diff, true, "/repo").map((r) => r.path), [name]);
+  }
+});
+
 test("diff content that resembles headers is ignored until the next file", () => {
   const diff = [
     "--- a/src/main.ts",

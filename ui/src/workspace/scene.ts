@@ -4,7 +4,7 @@ import { mapTakesTab } from "../input/tabRule";
 import { blockSceneStrings as strings } from "../strings/blocksScene";
 import type { Block, City, Plot } from "./geometry";
 import {
-  PRIORITY, routeStart, frameTiles, heightOf, MAX_BUILDINGS, MAX_LABELS, nearest, restoreView, ribbons, styleTree,
+  PRIORITY, routeStart, frameTiles, heightOf, metricHeight, MAX_BUILDINGS, MAX_LABELS, nearest, restoreView, ribbons, styleTree,
   tileTree, viewport, visibleIds, type Display, type MapView, type Point, type Projected, type Tile,
 } from "./scenePlan";
 import { attachMapInput } from "./mapInput";
@@ -77,6 +77,12 @@ export function createScene(
   let tiles: Tile[] = [];
   let projected: Projected[] = [];
   let focused: Tile | undefined;
+  let restoreKey: string | undefined;
+  const tileKey = (tile: Tile) => tile.children ? "group/" + tile.x + "/" + tile.z : tile.sample.id;
+  function focusKey() {
+    if (document.activeElement === canvas) return focused ? "canvas/" + tileKey(focused) : "canvas";
+    if (labels.contains(document.activeElement)) return (document.activeElement as HTMLElement).dataset.key;
+  }
   let drag = false;
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const events = new AbortController();
@@ -130,7 +136,6 @@ export function createScene(
   function submit() {
     const ground = new Set<Plot>();
     const dim = options.lit.size || options.incoming || options.outgoing;
-    const raised = options.flat ? { ...options, flat: false } : options;
     tiles.forEach((t, i) => {
       if (t.plot && ground.size + tiles.length < MAX_BUILDINGS) ground.add(t.plot);
       obj.position.set(t.x, t.height / 2, t.z);
@@ -140,7 +145,7 @@ export function createScene(
       const metric = options.metrics?.get(t.sample.id);
       if (metric) color.set(metric.color);
       else color.set(0x657084).lerp(high, t.sample.height / 5);
-      if (options.flat) color.multiplyScalar(0.36 + 0.64 * heightOf(t.sample, raised) / 5);
+      if (options.flat) color.multiplyScalar(0.36 + 0.64 * metricHeight(t.sample, options) / 5);
       if (t.priority === PRIORITY.selection) color.set(0xffc067);
       else if (t.priority === PRIORITY.preview) color.set(0xf3f9ff);
       else if (t.priority === PRIORITY.incoming) color.set(0x6fdcff);
@@ -180,17 +185,17 @@ export function createScene(
     center(t, Math.min(size / (goal.zoom * 1.5), Math.max(t.width, t.depth) + 2));
   }
   function drawLabels() {
-    const activeLabel = labels.contains(document.activeElement) ? (document.activeElement as HTMLButtonElement) : null;
+    const activeKey = labels.contains(document.activeElement) ? focusKey() : restoreKey;
     const occupied: number[][] = [];
     const fragment = document.createDocumentFragment();
-    function label(item: Point, y: number, text: string, title: string, click: () => void, active = false) {
+    function label(key: string, item: Point, y: number, text: string, title: string, click: () => void, active = false) {
       if (options.labels === "Off" || occupied.length >= MAX_LABELS) return;
       const { x: px, y: py } = screen(item, y);
       const half = Math.min(104, Math.ceil(text.length * 3.8) + 10);
       if (
         px < half || px > width - half || py < 16 || py > height - 16 ||
         (px - half < 300 && py < 74) || (px + half > width - 60 && py < 155) ||
-        (px + half > width - 256 && py > height - 106)
+        (px + half > width - 310 && py > height - 198)
       ) return;
       // On adjacent roofs a small vertical stagger keeps both names
       // readable while their anchors remain over the corresponding files.
@@ -201,6 +206,7 @@ export function createScene(
       if (top === undefined) return;
       occupied.push([px, top, half]);
       const button = document.createElement("button");
+      button.dataset.key = key;
       button.textContent = text;
       button.title = title;
       button.style.left = px + "px";
@@ -211,7 +217,7 @@ export function createScene(
       fragment.append(button);
     }
     function fileLabel(b: Block, text: string, active: boolean) {
-      label(b, heightOf(b, options), text, b.path, () => pick(b.id), active);
+      label(b.id, b, heightOf(b, options), text, b.path, () => pick(b.id), active);
     }
     for (const id of [options.selection, options.preview]) {
       const b = id && city.byId.get(id);
@@ -228,17 +234,17 @@ export function createScene(
       const p = t.plot;
       if (p && (options.labels === "Folders" || (options.labels === "Auto" && unit < 30 && p.files.length > 1))) {
         if (!folders.has(p))
-          label(p, 0, groupName(t), p.name, () => center(p, Math.max(p.width, p.depth) + 2));
+          label("plot/" + p.x + "/" + p.z, p, 0, groupName(t), p.name, () => center(p, Math.max(p.width, p.depth) + 2));
         folders.add(p);
       } else if (t.children) {
-        label(t, t.height, strings.group(t.count), describe(t), () => activate(t), !!t.priority);
+        label(tileKey(t), t, t.height, strings.group(t.count), describe(t), () => activate(t), !!t.priority);
       } else if (options.labels !== "Folders") {
         fileLabel(t.sample, t.sample.name, !!t.priority);
       }
     }
     labels.replaceChildren(fragment);
-    if (activeLabel) {
-      const match = Array.from(labels.querySelectorAll("button")).find((b) => b.title === activeLabel.title);
+    if (activeKey && !activeKey.startsWith("canvas") && (!restoreKey || document.activeElement === canvas)) {
+      const match = Array.from(labels.querySelectorAll("button")).find((b) => b.dataset.key === activeKey);
       (match ?? canvas).focus({ preventScroll: true });
     }
     canvas.dataset.labels = String(occupied.length);
@@ -284,6 +290,13 @@ export function createScene(
     drawLabels();
     projected = tiles.map((tile) => ({ tile, ...screen(tile, tile.height / 2) }))
       .filter((p) => p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height);
+    if (restoreKey) {
+      if (document.activeElement === canvas) {
+        const key = restoreKey.replace(/^canvas\//, "");
+        focusTile(projected.find((p) => tileKey(p.tile) === key)?.tile);
+      }
+      restoreKey = undefined;
+    }
     if (focused) {
       const pos = projected.find((p) => p.tile === focused);
       if (pos) tip(describe(focused), pos.x, pos.y);
@@ -447,8 +460,11 @@ export function createScene(
     zoom,
     saveView,
     zoomEntered,
-    ownsFocus: () => document.activeElement === canvas || labels.contains(document.activeElement),
-    focus: () => canvas.focus({ preventScroll: true }),
+    focusKey,
+    focus(key: string) {
+      restoreKey = key;
+      canvas.focus({ preventScroll: true });
+    },
     dispose() {
       events.abort();
       cancelAnimationFrame(frame);

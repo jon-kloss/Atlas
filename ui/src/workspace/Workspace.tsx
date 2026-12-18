@@ -99,7 +99,7 @@ export default function Workspace({
     if (current) scene.current?.center(current);
     show("Inspect");
   });
-  const restoreFocus = useRef(false);
+  const restoreFocus = useRef<string | undefined>(undefined);
   const onNavigate = useRef(navigate);
   onNavigate.current = navigate;
   const onPick = useRef(select);
@@ -119,9 +119,9 @@ export default function Workspace({
         (delta) => onNavigate.current(delta),
       );
       scene.current = instance;
-      if (restoreFocus.current) instance.focus();
+      if (restoreFocus.current) instance.focus(restoreFocus.current);
       return () => {
-        restoreFocus.current = instance.ownsFocus();
+        restoreFocus.current = instance.focusKey();
         lastView.current = instance.saveView();
         instance.dispose();
         scene.current = null;

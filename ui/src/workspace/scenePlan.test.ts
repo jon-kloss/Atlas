@@ -69,6 +69,9 @@ test("metric height, flat view, highlights and directional keyboard focus apply 
   styleTree(tree, { ...defaults, metrics, flat: true, preview: "3" }, new Set());
   assert.equal(tree.height, 0.05);
   assert.equal(tree.sample.id, "3");
+  styleTree(tree, { ...defaults, metrics, flat: true }, new Set());
+  assert.equal(tree.height, 0.05);
+  assert.equal(tree.sample.id, "2");
   const tiles = frameTiles(tree, () => true, 50);
   const items = tiles.map((tile, i) => ({ x: i * 20, y: i, tile }));
   assert.equal(nearest(items, items[1], 1, 0), tiles[2]);

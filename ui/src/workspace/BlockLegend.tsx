@@ -1,4 +1,5 @@
 import { api, type LensInfo } from "../api/client";
+import { ScaleView } from "../regions/legend/Scale";
 import { LegendView } from "../regions/legend/Legend";
 import { blockMap as text } from "../strings/blockMap";
 import { MAX_RIBBONS } from "./scenePlan";
@@ -22,46 +23,55 @@ export function BlockLegend({ info, files, failed, busy }: {
   const git = useRepo()?.git;
   const timeWindow = useTimeWindow();
   return (
-    <details className="bw-legend">
-      <summary aria-label={text.legend}>
-        <strong>{info?.name ?? active}</strong>
-        {busy && <small role="status">{text.resetting}</small>}
-        {failed && <small role="status">{text.missing}</small>}
-        {files && (
-          <span className="bw-directions">
-            <span>{text.incoming} {files.incoming.size}</span>
-            <span>{text.outgoing} {files.outgoing.size}</span>
-          </span>
-        )}
-      </summary>
-      <LegendView
-        lens={info}
-        active={active}
-        phase={phase}
-        highlight={focus.lit ? null : highlight}
-        links={links}
-        history={history}
-        git={git}
-        showShapes={false}
-        timeWindow={info?.history === "window" ? {
-          value: timeWindow,
-          onChange: (value) => void api.setTimeWindow(value),
-        } : null}
-        focus={files && (
-          <>
-            <label>
-              <input
-                type="checkbox"
-                checked={focus.includePossible}
-                onChange={(e) => void api.setFocusPossible(e.currentTarget.checked)}
-              />{" "}{text.possible}
-            </label>
-            {files.incoming.size + files.outgoing.size > MAX_RIBBONS && <p>{text.limited(MAX_RIBBONS)}</p>}
-          </>
-        )}
-      />
-      <p className="bw-shortcuts">{text.confidence}</p>
-      <p className="bw-shortcuts">{text.keyboard}</p>
-    </details>
+    <div className="bw-legend">
+      <details>
+        <summary aria-label={text.legend}>
+          <strong>{info?.name ?? active}</strong>
+          {busy && <small role="status">{text.resetting}</small>}
+          {failed && <small role="status">{text.missing}</small>}
+          {files && (
+            <span className="bw-directions">
+              <span>{text.incoming} {files.incoming.size}</span>
+              <span>{text.outgoing} {files.outgoing.size}</span>
+            </span>
+          )}
+        </summary>
+        <LegendView
+          lens={info}
+          active={active}
+          phase={phase}
+          highlight={focus.lit ? null : highlight}
+          links={links}
+          history={history}
+          git={git}
+          showShapes={false}
+          timeWindow={info?.history === "window" ? {
+            value: timeWindow,
+            onChange: (value) => void api.setTimeWindow(value),
+          } : null}
+          focus={files && (
+            <>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={focus.includePossible}
+                  onChange={(e) => void api.setFocusPossible(e.currentTarget.checked)}
+                />{" "}{text.possible}
+              </label>
+              {files.incoming.size + files.outgoing.size > MAX_RIBBONS && <p>{text.limited(MAX_RIBBONS)}</p>}
+            </>
+          )}
+        />
+        <p className="bw-shortcuts">{text.confidence}</p>
+        <p className="bw-shortcuts">{text.keyboard}</p>
+      </details>
+      {info && (
+        <div className="bw-scale">
+          <p>{info.heightMeans}</p>
+          <ScaleView scale={info.scale} lens={info} phase={phase}
+            showCounts={!info.usesConnections || links.measuresCurrent} />
+        </div>
+      )}
+    </div>
   );
 }

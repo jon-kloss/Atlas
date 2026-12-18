@@ -5,6 +5,9 @@ import { SMALL_NODES } from "../api/mock/fixture";
 import { createMockLinks } from "../api/mock/links";
 import { EMPTY_SNAPSHOT } from "../state/reduce";
 import { atlasStore } from "../state/store";
+import { litFiles, noteLit } from "../state/litSet";
+import { nameLight } from "../search/kept";
+import { fileLookup } from "./relationships";
 import { blocks as t } from "../strings/blocks";
 import { useFlow } from "./Flows";
 import { layoutCity } from "./geometry";
@@ -20,6 +23,19 @@ function phase(phase: Links["phase"], generation: number) {
 }
 
 afterEach(() => { vi.restoreAllMocks(); });
+
+test("kept symbol hits light their mapped file while retaining native symbol IDs", () => {
+  const id = "0000000000001111";
+  const light = nameLight([{ id, kind: "symbol", text: "run", field: "name", tier: "exact", matched: [], path: a.path, rank: null }]);
+  expect(light.nodes).toEqual([id]);
+  try {
+    noteLit("symbols", light);
+    expect(litFiles("symbols", fileLookup(city))).toEqual(new Set([a.id]));
+    expect(litFiles("others", fileLookup(city))).toEqual(new Set());
+  } finally {
+    noteLit(null);
+  }
+});
 
 test("Ask waits for connections and refreshes graph answers after changes", async () => {
   phase("off", 0);

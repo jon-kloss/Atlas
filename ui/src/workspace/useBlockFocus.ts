@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
-import { litNodes } from "../state/litSet";
+import { litFiles } from "../state/litSet";
 import {
   useFocusLinks, useHighlight, useHover, useLinks, useSearchOpen, useSelection,
 } from "../state/selectors";
@@ -44,8 +44,8 @@ export function useBlockFocus(city?: City) {
   const files = key && key === result?.key ? result.files : undefined;
   const highlighted = useMemo(() => {
     if (focus.lit || !highlight) return new Set<string>();
-    return new Set(litNodes(highlight.label).filter((id) => city?.byId.has(id)));
-  }, [city, highlight, focus.lit]);
+    return litFiles(highlight.label, find);
+  }, [find, highlight, focus.lit]);
   return {
     active, preview, find, highlighted, files,
     failed: key != null && key === failure,

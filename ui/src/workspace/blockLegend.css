@@ -6,7 +6,11 @@
   position: absolute;
   right: 14px;
   bottom: 14px;
-  max-width: 236px;
+  width: 286px;
+  max-width: 95%;
+  max-height: calc(100% - 128px);
+  overflow: auto;
+  overscroll-behavior: contain;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--deck);
@@ -14,13 +18,11 @@
   font-size: 12px;
   line-height: 1.5;
 }
-.bw-legend[open] {
-  width: 318px;
-  max-width: 95%;
-  max-height: calc(100% - 128px);
-  overflow: auto;
-  overscroll-behavior: contain;
-}
+.bw-legend:has(details[open]) { width: 318px; }
+.bw-legend details[open] + .bw-scale { display: none; }
+.bw-scale { padding: 0 13px 10px; }
+.bw-scale p { margin: 0 0 5px; }
+.bw-scale .legend-bar-ends { display: none; }
 .bw-legend summary {
   cursor: pointer;
   padding: 8px 13px;
@@ -28,7 +30,7 @@
 }
 .bw-legend summary strong { color: var(--text); }
 .bw-legend summary small { display: block; color: var(--soft); }
-.bw-legend[open] summary { border-bottom: 1px solid var(--line); }
+.bw-legend details[open] summary { border-bottom: 1px solid var(--line); }
 .bw-legend .legend { padding: 12px 14px; font-size: 13px; }
 .bw-legend .legend-title { display: none; }
 .bw-legend .legend label { display: block; margin-bottom: 8px; }

@@ -158,7 +158,7 @@ function Share({ notes, path, answer }: { notes: PinnedNote[]; path: Item[]; ans
     const rows = [
       ...notes.map((n) => [t.note, n.path, n.text]),
       ...path.map((n, i) => [t.dependency, n.path, String(i + 1)]),
-      ...hits.map((h) => [t.result, h.path, h.detail || answer.title]),
+      ...hits.map((h) => [t.result, t.location(h.path, h.line), h.detail || answer.title]),
     ];
     try {
       const saved = await api.exportList({ name: "atlas-investigation", columns: t.columns, rows }, "json");

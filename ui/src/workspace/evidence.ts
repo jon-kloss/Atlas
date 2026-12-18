@@ -13,14 +13,23 @@ function stackPath(raw: string, rootLabel: string) {
   return path.slice(root.length);
 }
 
-function diffPath(line: string) {
-  // Strip only the known Git header prefix. Never retry a shorter suffix.
-  const header = line.match(/^(---|\+\+\+) ([^\t]+)(?:\t.*)?$/);
-  if (!header) return line.match(/^diff --git a\/.+? b\/(.+)$/)?.[1];
-  const prefix = header[1] === "---" ? "a/" : "b/";
-  const path = header[2];
+function headerPath(line?: string) {
+  return line?.match(/^(?:---|\+\+\+) ([^\t]+)(?:\t.*)?$/)?.[1];
+}
+
+function diffPath(lines: string[], index: number) {
+  const line = lines[index];
+  const path = headerPath(line);
+  if (!path) return line.match(/^diff --git a\/.+? b\/(.+)$/)?.[1];
   if (path === "/dev/null") return;
-  return path.startsWith(prefix) ? path.slice(2) : path;
+  // Plain unified diffs can have real top-level a/ and b/ directories.
+  // Only strip Git prefixes when the paired headers establish both sides.
+  const before = line.startsWith("--- ");
+  const oldPath = before ? path : headerPath(lines[index - 1]);
+  const newPath = before ? headerPath(lines[index + 1]) : path;
+  if ((oldPath === "/dev/null" || oldPath?.startsWith("a/")) &&
+      (newPath === "/dev/null" || newPath?.startsWith("b/"))) return path.slice(2);
+  return path;
 }
 
 export function extractReferences(city: City, input: string, diff: boolean, rootLabel: string): Item[] {
@@ -28,7 +37,8 @@ export function extractReferences(city: City, input: string, diff: boolean, root
   const seen = new Set<string>();
   const rows: Item[] = [];
   let oldLines = 0, newLines = 0;
-  for (const line of input.split(/\r?\n/)) {
+  const lines = input.split(/\r?\n/);
+  for (const [index, line] of lines.entries()) {
     let path: string | undefined;
     let number: number | undefined;
     if (diff) {
@@ -46,7 +56,7 @@ export function extractReferences(city: City, input: string, diff: boolean, root
         if (line.startsWith(" ") || line.startsWith("+")) newLines--;
         continue;
       }
-      path = diffPath(line);
+      path = diffPath(lines, index);
     } else {
       const frame = line.trim().replace(/^at\s+/, "").replace(/^[^()]*\((.*)\)$/, "$1");
       const match = frame.match(/^(.+?):(\d+)(?::\d+)?$/);

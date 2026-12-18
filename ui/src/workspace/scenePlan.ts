@@ -37,8 +37,12 @@ export function restoreView(city: City, saved: MapView): View {
     : { x, z, zoom, yaw, pitch };
 }
 
+export function metricHeight(b: Block, display: Display) {
+  return Math.max(0.05, display.metrics?.get(b.id)?.height ?? b.height);
+}
+
 export function heightOf(b: Block, display: Display) {
-  return display.flat ? 0.05 : Math.max(0.05, display.metrics?.get(b.id)?.height ?? b.height);
+  return display.flat ? 0.05 : metricHeight(b, display);
 }
 
 export interface Tile extends Point {
@@ -111,7 +115,8 @@ export function styleTree(t: Tile, display: Display, route: Set<string>) {
   for (const child of t.children) {
     styleTree(child, display, route);
     t.height = Math.max(t.height, child.height);
-    if (child.priority > best.priority || (child.priority === best.priority && child.height > best.height))
+    if (child.priority > best.priority || (child.priority === best.priority &&
+        metricHeight(child.sample, display) > metricHeight(best.sample, display)))
       best = child;
   }
   t.sample = best.sample;
