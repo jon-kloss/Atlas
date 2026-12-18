@@ -62,7 +62,7 @@ test("export each connection group with the current Possible filter and deduplic
     row(1), row(2, { direction: "in", edgeKind: "calls" }), row(3, { confidence: "possible" }),
     row(4, { edgeKind: "changesWith" }), row(4, { edgeKind: "changesWith", direction: "in" }),
   ]);
-  render(<ConnectionsTab selection={sel} onOpenCode={() => {}} />);
+  render(<ConnectionsTab selection={{ ...sel, kind: "symbol", name: "parse" }} onOpenCode={() => {}} />);
   const save = vi.spyOn(api, "exportList");
   const group = await screen.findByRole("combobox", { name: "List to export" });
   for (const value of ["all", "in/calls", "together", "out/imports"]) {
@@ -70,8 +70,8 @@ test("export each connection group with the current Possible filter and deduplic
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Export JSON" })); });
   }
   expect(save.mock.calls[0][0].rows).toHaveLength(3);
-  expect(save.mock.calls[1][0].rows).toEqual([["src/a.rs", "in", "calls", "f2.rs", "src/f2.rs", "resolved", 1]]);
-  expect(save.mock.calls[2][0].rows).toEqual([["src/a.rs", "", "changesWith", "f4.rs", "src/f4.rs", "resolved", 1]]);
+  expect(save.mock.calls[1][0].rows).toEqual([["symbol", "parse", "src/a.rs", "in", "calls", "f2.rs", "src/f2.rs", "resolved", 1]]);
+  expect(save.mock.calls[2][0].rows).toEqual([["symbol", "parse", "src/a.rs", "", "changesWith", "f4.rs", "src/f4.rs", "resolved", 1]]);
   expect(save.mock.calls[3][0].rows).toHaveLength(1);
   fireEvent.click(screen.getByTestId("connections-possible"));
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Export CSV" })); });

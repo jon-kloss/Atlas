@@ -178,7 +178,7 @@ export function CyclesTool() {
             <>
               <h4 className="tool-subtitle">{text.list}</h4>
               {answer.status === "ok" && (
-                <ExportButton key={`${modules}/${possible}/${links.generation}`} table={() => ringsTable(cycles)}
+                <ExportButton listLabel={text.list} table={() => ringsTable(cycles)}
                   note={answer.frame.meta.total > answer.frame.rows.length ? exporting.limited : null} />
               )}
               <ul className="count-list cycle-list" aria-label={text.list}>
@@ -239,7 +239,7 @@ function Members({ cycle, lit, all, notOnMap, onAll, ready }: { cycle: Cycle; li
     <div className="cycle-members" data-testid="cycle-members">
       <p className="quiet tool-note" data-testid="cycle-lit">{text.onMap(number.format(lit), lit)}{lit === 0 && notOnMap > 0 && ` ${text.noneLit(number.format(notOnMap))}`}</p>
       <h4 className="tool-subtitle">{text.members}</h4>
-      {ready && <ExportButton key={cycle.key} table={() => membersTable(cycle)}
+      {ready && <ExportButton key={cycle.key} listLabel={text.members} table={() => membersTable(cycle)}
         note={cycle.members.length < cycle.size ? exporting.limited : null} />}
       <ol className="file-list" aria-label={text.members}>
         {shown.map((m, i) => (

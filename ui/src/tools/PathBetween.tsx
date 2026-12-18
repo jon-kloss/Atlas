@@ -307,7 +307,11 @@ function PathAnswer({
           {text.weakest(strings.connectionsStrings.confidence[weakestLink(chain)!].toLowerCase())}
         </p>
       )}
-      <ExportButton key={chosen} table={() => pathTable(chain.steps)} />
+      <ExportButton
+        key={chosen}
+        table={() => pathTable(chain.steps)}
+        note={answer.frame.meta.total > answer.frame.rows.length ? strings.exporting.limited : null}
+      />
       <ol className="file-list" aria-label={text.steps(chosen + 1)}>
         {chain.steps.map((s, i) => (
           <li key={`${s.id}-${i}`}>

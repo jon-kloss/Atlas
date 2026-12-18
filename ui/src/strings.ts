@@ -594,6 +594,7 @@ export const firstOpenStrings = {
 export const exporting = {
   /** The group's accessible name. */
   group: "Export this list",
+  forList: (label: string) => `Export · ${label}`,
   csv: "Export CSV",
   json: "Export JSON",
   /** Under a list: what the file holds. */

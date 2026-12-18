@@ -15,11 +15,16 @@ export interface PathChain {
 
 /** Both Flows and Path between have the steps in dependency order.
  * The first row's confidence describes the whole path, not an incoming edge. */
-export function pathTable(steps: readonly { path: string; confidence?: Confidence | null }[]): ExportTable {
+type PathStep = Pick<LinkRow, "path"> & Partial<Pick<LinkRow, "kind" | "name" | "line" | "confidence">>;
+
+export function pathTable(steps: readonly PathStep[]): ExportTable {
   return {
     name: "path",
-    columns: ["step", "path", "incomingConfidence"],
-    rows: steps.map((s, i) => [i + 1, s.path, i === 0 ? "" : s.confidence ?? ""]),
+    columns: ["step", "kind", "name", "path", "line", "incomingConfidence"],
+    rows: steps.map((s, i) => [
+      i + 1, s.kind ?? "file", s.name ?? s.path.split("/").at(-1) ?? "", s.path, s.line || "",
+      i === 0 ? "" : s.confidence ?? "",
+    ]),
   };
 }
 

@@ -107,7 +107,11 @@ function BlockProblems() {
   const { generation } = useChangedFiles();
   const [open, setOpen] = useState(false);
   const label = problemsLabel(parseProblems);
-  if (!label) return null;
+  if (!label) {
+    // As in StatusRegion, a later error must not reopen a resolved list.
+    if (open) setOpen(false);
+    return null;
+  }
   return (
     <>
       <button aria-expanded={open} onClick={() => setOpen(!open)}>{label}</button>

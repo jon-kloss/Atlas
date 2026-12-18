@@ -32,7 +32,7 @@ export function ExportChoices({ choices, filter = "" }: { choices: ExportChoice[
           {choices.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
         </select>
       )}
-      <ExportButton key={choice.id + filter} table={choice.table}
+      <ExportButton key={choice.id + filter} table={choice.table} listLabel={choice.label}
         note={choice.limited ? text.exporting.limited : null} />
     </>
   );
@@ -41,7 +41,7 @@ export function ExportChoices({ choices, filter = "" }: { choices: ExportChoice[
 type Status = { kind: "idle" } | { kind: "saving" } | { kind: "saved"; message: string } | { kind: "error"; message: string };
 
 /** `note`: a line under the buttons, such as that the list was cut. Key the button on what the list is about, so a new list starts with no status. */
-export function ExportButton({ table, note }: { table: () => ExportTable; note?: string | null }) {
+export function ExportButton({ table, note, listLabel }: { table: () => ExportTable; note?: string | null; listLabel?: string }) {
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const alive = useRef(true);
   useEffect(() => {
@@ -77,7 +77,7 @@ export function ExportButton({ table, note }: { table: () => ExportTable; note?:
 
   const busy = status.kind === "saving";
   return (
-    <div className="export" role="group" aria-label={text.exporting.group}>
+    <div className="export" role="group" aria-label={listLabel ? text.exporting.forList(listLabel) : text.exporting.group}>
       <div className="export-buttons">
         <button type="button" className="export-button" ref={(el) => {
             buttons.current.csv = el;

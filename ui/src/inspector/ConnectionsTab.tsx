@@ -150,17 +150,26 @@ interface Props {
 function connectionExports(selection: NodeRef, items: ConnectionItem[], limited: boolean): ExportChoice[] {
   const choice = (id: string, label: string): ExportChoice => ({
     id, label, limited,
-    table: (): ExportTable => ({
-      name: id === "all" ? "connections" : `connections-${id.replace("/", "-")}`,
-      columns: ["selection", "direction", "kind", "name", "path", "confidence", "count"],
-      rows: items.flatMap((item) => {
-        if (item.type !== "row") return [];
-        const { row: r, direction } = item;
-        const group = direction ? `${direction}/${r.edgeKind}` : "together";
-        if (id !== "all" && group !== id) return [];
-        return [[selection.path ?? "", direction ?? "", r.edgeKind ?? "", r.name, r.path, r.confidence ?? "", r.count]];
-      }),
-    }),
+    table: () => {
+      const rows: ExportTable["rows"] = [];
+      let group = "";
+      for (const item of items) {
+        if (item.type !== "row") {
+          group = item.key;
+        } else if (id === "all" || id === group) {
+          const r = item.row;
+          rows.push([
+            selection.kind, selection.name, selection.path ?? "", item.direction ?? "",
+            r.edgeKind ?? "", r.name, r.path, r.confidence ?? "", r.count,
+          ]);
+        }
+      }
+      return {
+        name: id === "all" ? "connections" : `connections-${id.replace("/", "-")}`,
+        columns: ["selectionKind", "selectionName", "selectionPath", "direction", "kind", "name", "path", "confidence", "count"],
+        rows,
+      };
+    },
   });
   const groups = [choice("all", exporting.connections)];
   for (const item of items) {

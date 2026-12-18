@@ -122,7 +122,7 @@ test("topic export separates topic evidence from names and includes folded match
   await type("tests");
   await screen.findByRole("group", { name: "Strong matches" }, { timeout: 3000 });
   fireEvent.change(screen.getByRole("combobox", { name: "List to export" }), { target: { value: "topic" } });
-  fireEvent.click(screen.getByRole("button", { name: "Strong", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: /^Strong$/ }));
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Export CSV" })); });
   const [table] = save.mock.calls[0];
   expect(table.name).toBe("search-topic");

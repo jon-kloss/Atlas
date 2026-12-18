@@ -216,6 +216,7 @@ test("unused: groups over 20 rows show all, and a cut answer says how many are m
   const panel = openTool("Unused");
   await waitFor(() => expect(within(panel).getByTestId("unused-summary").textContent).toBe("1 unused file and 119,999 unused symbols."));
   expect(within(panel).queryByTestId("unused-possibly")).toBeNull();
+  expect(within(panel).getByTestId("export-partial").textContent).toContain("Only results returned");
   const symbols = within(panel).getByRole("list", { name: "Unused symbols (119,999)" });
   expect(within(symbols).getAllByRole("button")).toHaveLength(20);
   fireEvent.click(within(panel).getByRole("button", { name: "Show all: 5 more" }));
