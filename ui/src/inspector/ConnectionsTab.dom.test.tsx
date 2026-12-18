@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import type { LinkRow, LinksFrame } from "../api/frame";
 import { atlasStore, createAtlasStore } from "../state/store";
 import { ConnectionsTab } from "./ConnectionsTab";
+import { api } from "../api/client";
 
 const held = vi.hoisted(() => ({
   connections: undefined as unknown as (id: string) => Promise<unknown>,
@@ -11,6 +12,7 @@ const held = vi.hoisted(() => ({
 vi.mock("../api/client", async (original) => ({
   ...(await original<typeof import("../api/client")>()),
   api: {
+    ...(await import("../api/mock/export")).createMockExport(),
     getConnections: (id: string) => held.connections(id),
     getEdgeSites: (a: string, b: string, k: string) => held.sites(a, b, k),
   },
@@ -52,6 +54,29 @@ test("five thousand rows draw only the rows in view, and Possible stays off", as
   await waitFor(() => expect(screen.getAllByTestId("connections-row")[0].textContent).not.toContain("f1.rs"));
   fireEvent.click(screen.getByTestId("connections-possible"));
   await waitFor(() => expect(screen.queryByTestId("connections-hidden")).toBeNull());
+});
+
+test("export each connection group with the current Possible filter and deduplicated co-changes", async () => {
+  ready();
+  held.connections = async () => frame([
+    row(1), row(2, { direction: "in", edgeKind: "calls" }), row(3, { confidence: "possible" }),
+    row(4, { edgeKind: "changesWith" }), row(4, { edgeKind: "changesWith", direction: "in" }),
+  ]);
+  render(<ConnectionsTab selection={{ ...sel, kind: "symbol", name: "parse" }} onOpenCode={() => {}} />);
+  const save = vi.spyOn(api, "exportList");
+  const group = await screen.findByRole("combobox", { name: "List to export" });
+  for (const value of ["all", "in/calls", "together", "out/imports"]) {
+    fireEvent.change(group, { target: { value } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Export JSON" })); });
+  }
+  expect(save.mock.calls[0][0].rows).toHaveLength(3);
+  expect(save.mock.calls[1][0].rows).toEqual([["symbol", "parse", "src/a.rs", "in", "calls", "f2.rs", "src/f2.rs", "resolved", 1]]);
+  expect(save.mock.calls[2][0].rows).toEqual([["symbol", "parse", "src/a.rs", "", "changesWith", "f4.rs", "src/f4.rs", "resolved", 1]]);
+  expect(save.mock.calls[3][0].rows).toHaveLength(1);
+  fireEvent.click(screen.getByTestId("connections-possible"));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Export CSV" })); });
+  expect(save.mock.calls[4][0].rows).toHaveLength(4);
+  save.mockRestore();
 });
 
 test("a row opens the code at its first site; an incoming row looks in the other file", async () => {

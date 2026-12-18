@@ -15,7 +15,8 @@ import type { LinksFrame } from "../api/frame";
 import { litWriter } from "../state/litSet";
 import { useLinks, useSelection } from "../state/selectors";
 import { pathTool as text } from "../strings/path";
-import { MAX_PATHS, chains, pathLight, pathSummary, stepConfidence, weakestLink } from "./path";
+import { MAX_PATHS, chains, pathLight, pathSummary, pathTable, stepConfidence, weakestLink } from "./path";
+import { ExportButton } from "../components/ExportButton";
 import * as strings from "../strings";
 
 type Answer =
@@ -306,6 +307,11 @@ function PathAnswer({
           {text.weakest(strings.connectionsStrings.confidence[weakestLink(chain)!].toLowerCase())}
         </p>
       )}
+      <ExportButton
+        key={chosen}
+        table={() => pathTable(chain.steps)}
+        note={answer.frame.meta.total > answer.frame.rows.length ? strings.exporting.limited : null}
+      />
       <ol className="file-list" aria-label={text.steps(chosen + 1)}>
         {chain.steps.map((s, i) => (
           <li key={`${s.id}-${i}`}>

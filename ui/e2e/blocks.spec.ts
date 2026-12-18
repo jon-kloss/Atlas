@@ -1,5 +1,17 @@
 import { test, expect } from "./fixtures";
 
+test("Debug exports the indexed parse problems through the list save command", async ({ page }) => {
+  await page.goto("/?mock=problems&blocks");
+  await page.getByRole("button", { name: "Debug", exact: true }).click();
+  await page.getByRole("button", { name: "5 parse problems" }).click();
+  const pane = page.locator(".bw-pane");
+  await expect(pane.getByTestId("problems-list").getByRole("listitem")).toHaveCount(5);
+  for (const format of ["CSV", "JSON"]) {
+    await pane.getByRole("button", { name: `Export ${format}` }).click();
+    await expect(pane.getByTestId("export-status")).toHaveText(`Saved 5 rows to /mock/exports/parse-problems.${format.toLowerCase()}.`);
+  }
+});
+
 test("the idle map keeps file labels stable through a pointer press", async ({ page, shot }) => {
   await page.goto("/?mock=small&blocks");
   const label = page.locator(".block-labels").getByRole("button", { name: "main.rs", exact: true });
@@ -56,6 +68,8 @@ test("block map connects visible files, the inspector, local questions and a pau
   // A likely call closes the fixture's cycle, so even the long return trip is forward.
   await expect(pane).toContainText("Shortest path · From → To · 3363 stops");
   await expect(pane.locator(".bw-row")).toHaveCount(8);
+  await pane.getByRole("button", { name: "Export JSON" }).click();
+  await expect(pane.getByTestId("export-status")).toHaveText("Saved 3,363 rows to /mock/exports/path.json.");
   await button("Next stops").click();
   await expect(pane.locator(".bw-row").first()).toHaveText(/^9\s/);
   await button("Previous stops").click();
