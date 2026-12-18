@@ -13,9 +13,10 @@ interface Props {
   context?: string;
   pick: (id: string) => void;
   back?: () => void;
+  backLabel: string;
 }
 
-export function AskAtlas({ expanded, trigger, toggle, state, context, pick, back }: Props) {
+export function AskAtlas({ expanded, trigger, toggle, state, context, pick, back, backLabel }: Props) {
   const { question, ask, submit, answer, checking } = state;
   const input = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLDivElement>(null);
@@ -24,18 +25,21 @@ export function AskAtlas({ expanded, trigger, toggle, state, context, pick, back
     ? ["explain", "dependants", "imports"]
     : ["start", "largest", "authentication"];
 
+  function focusQuestion() {
+    const field = input.current;
+    if (!field) return;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+  }
+
   useLayoutEffect(() => {
-    if (expanded) {
-      input.current?.focus();
-      input.current?.select();
-    }
+    if (expanded) focusQuestion();
   }, [expanded]);
 
   function run(q: Question) {
     if (more.current) more.current.open = false;
     if (results.current) results.current.scrollTop = 0;
-    input.current?.focus();
-    input.current?.select();
+    focusQuestion();
     submit(q);
   }
 
@@ -88,7 +92,10 @@ export function AskAtlas({ expanded, trigger, toggle, state, context, pick, back
           </form>
           <div className="bw-ask-context">
             <span title={context}>{context ? t.askSelection + " · " + context : t.askNoSelection}</span>
-            {back && <button onClick={back}>{t.askBack}</button>}
+            {back && <button onClick={() => {
+              focusQuestion();
+              back();
+            }}>{backLabel}</button>}
           </div>
           <div className="bw-ask-body" ref={results}>
             <div role="status" className={checking ? "bw-checking" : undefined}>

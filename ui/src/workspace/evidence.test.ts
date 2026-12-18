@@ -95,4 +95,9 @@ test("typed questions have deterministic actions independently of button labels"
   assert.deepEqual(parseQuestion("What depends on this?"), { action: "dependants" });
   assert.deepEqual(parseQuestion("What if this fails?"), { action: "impact" });
   assert.deepEqual(parseQuestion("Find src/main.ts"), { action: "search", term: "src/main.ts" });
+  const term = "crates/atlas-index/src/history.rs";
+  assert.deepEqual(parseQuestion(`Show me ${term}`), { action: "search", term });
+  assert.deepEqual(parseQuestion(term), { action: "search", term });
+  assert.deepEqual(parseQuestion("show me around"), { action: "tour" });
+  assert.deepEqual(parseQuestion("show me imports"), { action: "imports" });
 });

@@ -26,12 +26,18 @@ function clean(term: string) {
   return term.trim().replace(/^[`"'](.+)[`"']$/, "$1").replaceAll("\\", "/").replace(/^\.\//, "");
 }
 
+export function looksLikePath(term: string) {
+  return term.includes("/") || /(?:^|\S)\.[\w-]+$/.test(term);
+}
+
 export function parseQuestion(input: string): Question {
   const q = input.trim();
   const phrase = q.replace(/\?$/, "");
   // An explicit path can itself include a command word (e.g. history.ts).
-  const search = phrase.match(/^(?:find|where is|where does|search for)\s+(.+?)(?: happen)?$/i);
-  if (search) return { action: "search", term: clean(search[1]) };
+  const search = phrase.match(/^(?:find|where is|where does|show me|search for)\s+(.+?)(?: happen)?$/i);
+  const term = clean(search?.[1] ?? phrase);
+  if (search && !/^show me\s+/i.test(phrase)) return { action: "search", term };
+  if ((search || !/\s/.test(term)) && looksLikePath(term)) return { action: "search", term };
   for (const [action, pattern] of targeted) {
     const match = phrase.match(pattern);
     if (!match) continue;
@@ -49,7 +55,7 @@ export function parseQuestion(input: string): Question {
   if (/dependencies|imports|connections|calls|uses/i.test(q)) return { action: "imports" };
   if (/history|why is/i.test(q)) return { action: "history" };
   if (/explain|what does/i.test(q)) return { action: "explain" };
-  return { action: "search", term: clean(phrase.replace(/^show me\s+/i, "")) };
+  return { action: "search", term };
 }
 
 export function needsLinks(q: IndexQuestion) {

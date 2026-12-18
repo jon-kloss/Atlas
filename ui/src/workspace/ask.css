@@ -43,7 +43,7 @@
   z-index: 5;
   top: 68px;
   width: min(390px, 46%);
-  max-height: calc(100% - 198px);
+  max-height: calc(100% - 82px);
   overflow: auto;
   overscroll-behavior: contain;
   font-size: 13px;
@@ -175,7 +175,4 @@
 }
 @container stage (width < 615px) {
   .bw-ask { width: calc(100% - 28px); top: 120px; max-height: calc(100% - 134px); }
-}
-@container stage (height < 470px) and (width >= 615px) {
-  .bw-ask { max-height: calc(100% - 82px); }
 }

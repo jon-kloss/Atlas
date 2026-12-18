@@ -3,7 +3,8 @@ import { inspectorStrings } from "../strings.ts";
 import { pathTool } from "./path.ts";
 
 const number = (n: number) => n.toLocaleString("en-US");
-const files = (n: number) => `${number(n)} ${n === 1 ? "file" : "files"}`;
+const count = (n: number, one: string, many = one + "s") => `${number(n)} ${n === 1 ? one : many}`;
+const files = (n: number) => count(n, "file");
 
 export const blocks = {
   opening: "Opening workspace…",
@@ -13,7 +14,7 @@ export const blocks = {
   lensFailed: "This lens is unavailable. Try Structure.",
   canvas: "Interactive file blocks",
   root: "Root",
-  lines: (n: number) => `${number(n)} lines`,
+  lines: (n: number) => count(n, "line"),
   workspace: "Workspace",
   brand: "Atlas",
   dark: "Dark",
@@ -56,6 +57,7 @@ export const blocks = {
   askClose: "Close Ask Atlas",
   askScope: "Local index · No model connected",
   askBack: "Back to previous file",
+  askReturn: "Back to previous view",
   askMore: "More questions",
   askSuggestions: "Try a question",
   askPaths: "Finding matching files and symbols…",
@@ -102,38 +104,38 @@ export const blocks = {
   largest: "Largest files by line count",
   briefing: "Starting points from the repository briefing",
   select: "Select a file on the map first.",
-  impact: (n: number) => `${number(n)} possible dependants within three steps. Static links cannot establish a runtime outage.`,
-  dependants: (n: number, path: string) => `${number(n)} direct dependants of ${path}`,
+  impact: (n: number) => `${count(n, "possible dependant")} within three steps. Static links cannot establish a runtime outage.`,
+  dependants: (n: number, path: string) => `${count(n, "direct dependant")} of ${path}`,
   depth: (n: number) => `Depth ${n}`,
-  outgoing: (n: number, path: string) => `${number(n)} outgoing connections from ${path}`,
+  outgoing: (n: number, path: string) => `${count(n, "outgoing connection")} from ${path}`,
   partial: (shown: number, total: number) => `Showing ${number(shown)} of ${number(total)}.`,
   history: (n: number, path: string, together: boolean) =>
-    `${number(n)} commits touched ${path}. ${together ? "These files often changed with it." : "No co-changes recorded."}`,
+    `${count(n, "commit")} touched ${path}. ${together ? "These files often changed with it." : "No co-changes recorded."}`,
   noOverview: "This file has no indexed overview.",
-  symbols: (n: number) => `${number(n)} symbols`,
-  paths: (n: number, term: string) => `${number(n)} matching file paths for “${term}”`,
+  symbols: (n: number) => count(n, "symbol"),
+  paths: (n: number, term: string) => `${count(n, "matching file path")} for “${term}”`,
   replaced: "A newer search replaced this one.",
-  names: (n: number, term: string) => `${number(n)} matches in the name index for “${term}”`,
+  names: (n: number, term: string) => `${count(n, "match", "matches")} in the name index for “${term}”`,
   stack: "Stack trace",
   diff: "Review diff",
   paste: (diff: boolean) =>
     `Paste ${diff ? "a unified diff" : "a stack trace with file:line locations"}. Atlas matches paths locally. Only indexed files can be opened.`,
   evidence: "Pasted evidence",
   located: (n: number, diff: boolean) =>
-    diff ? `${files(n)} matched. Review their current contents and check dependants.`
-      : `${n} ${n === 1 ? "frame" : "frames"} matched. Choose a frame to open the cited line.`,
+    diff ? `${files(n)} matched. Review ${n === 1 ? "its" : "their"} current contents and check dependants.`
+      : `${count(n, "frame")} matched. Choose a frame to open the cited line.`,
   locate: "Locate files",
   privateNote: (name?: string) => `Private to this session · ${name ?? "Select a file first"}`,
   leaveNote: "Leave a note on this file",
   note: "Note",
   pin: "Pin note",
   share: "Export the current path, investigation results and notes as a local JSON file. Nothing is uploaded.",
-  summary: (stops: number, results: number, notes: number) => `${stops} stops · ${results} results · ${notes} notes`,
+  summary: (stops: number, results: number, notes: number) => `${count(stops, "stop")} · ${count(results, "result")} · ${count(notes, "note")}`,
   export: "Export investigation",
   columns: ["Kind", "Path", "Detail"],
   dependency: "Dependency",
   result: "Result",
-  exported: (n: number) => `Exported ${n} rows.`,
+  exported: (n: number) => `Exported ${count(n, "row")}.`,
   cancelled: "Export cancelled.",
   exportFailed: "Could not export. Choose a writable folder.",
   linksOff: pathTool.linksOff,

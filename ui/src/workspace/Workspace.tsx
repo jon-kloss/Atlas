@@ -74,12 +74,12 @@ export default function Workspace({
   }
   const asking = page === "Ask" && !tool;
   const trigger = useRef<HTMLButtonElement>(null);
-  const [previous, setPrevious] = useState<string>();
+  const [previous, setPrevious] = useState<{ id?: string; view: MapView }>();
   const investigation = useInvestigation(repo.rootLabel, city, current, show, {
     open: asking && !search && !failure && !error && index.phase === "ready",
     partial: !!result && result.total > result.city.blocks.length,
     select(id) {
-      if (id !== active) setPrevious(active);
+      if (id !== active && scene.current) setPrevious({ id: active, view: scene.current.saveView() });
       select(id, true);
     },
   });
@@ -91,6 +91,17 @@ export default function Workspace({
   function closeAsk() {
     show();
     trigger.current?.focus();
+  }
+  function backFromAsk() {
+    if (!previous) return;
+    investigation.cancelNavigation();
+    if (previous.id && city?.byId.has(previous.id)) select(previous.id, true);
+    else {
+      expected.current = "";
+      void api.clearSelection();
+      scene.current?.restore(previous.view);
+    }
+    setPrevious(undefined);
   }
   function toggle(next: Page) {
     if (!tool && page === next) return show();
@@ -130,7 +141,10 @@ export default function Workspace({
           setSeen((old) => (old.size === ids.size && Array.from(old).every((id) => ids.has(id)) ? old : ids)),
         () => fail(true),
         lastView.current,
-        () => void api.clearSelection(),
+        () => {
+          investigation.cancelNavigation();
+          void api.clearSelection();
+        },
         (delta) => onNavigate.current(delta),
       );
       scene.current = instance;
@@ -334,11 +348,9 @@ export default function Workspace({
             </div>
             <AskAtlas expanded={asking} trigger={trigger} state={investigation}
               context={current?.path} pick={select} toggle={asking ? closeAsk : () => show("Ask")}
-              back={previous && previous !== active && city?.byId.has(previous) ? () => {
-                select(previous, true);
-                setPrevious(undefined);
-              } : undefined} />
-            {city && !failure && !error && (
+              back={previous && previous.id !== active ? backFromAsk : undefined}
+              backLabel={previous?.id ? t.askBack : t.askReturn} />
+            {!asking && city && !failure && !error && (
               <BlockLegend info={info} files={focus} failed={failed} busy={!metrics} />
             )}
             {(failure || error || !city?.blocks.length) && (

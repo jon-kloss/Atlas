@@ -24,9 +24,11 @@ function phase(phase: Links["phase"], generation: number) {
 function setup() {
   phase("ready", 1);
   const select = vi.fn();
+  const initialProps: { open: boolean; map: typeof city; clear?: boolean } = { open: true, map: city };
   const hook = renderHook(
-    ({ open, map }) => useInvestigation("mock", map, selected, vi.fn(), { open, partial: false, select }),
-    { initialProps: { open: true, map: city } },
+    ({ open, map, clear }: typeof initialProps) =>
+      useInvestigation("mock", map, clear ? undefined : selected, vi.fn(), { open, partial: false, select }),
+    { initialProps },
   );
   return { ...hook, select };
 }
@@ -47,6 +49,7 @@ test("explicit targets override the selection and ambiguous questions require a 
   await waitFor(() => expect(select).toHaveBeenCalledExactlyOnceWith(second.id));
   expect(read).toHaveBeenCalledExactlyOnceWith(second.id, 1, false);
   expect(result.current.answer.activity).toBe(t.checkedIncoming);
+  expect(result.current.answer.title).toBe("1 direct dependant of src/lib.rs");
   act(() => result.current.submit(parseQuestion("What depends on missing.rs?")));
   await waitFor(() => expect(result.current.answer.title).toBe(t.notMapped("missing.rs")));
   expect(select).toHaveBeenCalledTimes(1);
@@ -76,9 +79,32 @@ test("a sole symbol visits its mapped file and keeps the symbol as evidence", as
   act(() => result.current.submit(parseQuestion("Where is Counter?")));
   await waitFor(() => expect(select).toHaveBeenCalledExactlyOnceWith(second.id));
   expect(result.current.answer.items[0].id).toBe(symbol);
+  expect(result.current.answer.title).toBe("1 match in the name index for “Counter”");
 });
 
-for (const interruption of ["dismiss", "replace", "refresh"]) {
+test("a partial file name cannot silently become a query target", async () => {
+  const read = vi.spyOn(api, "getBlastRadius").mockImplementation(mock.getBlastRadius);
+  const { result, select, rerender } = setup();
+  const map = layoutCity([{ id: second.id, path: "src/main.rs.bak", value: 1 }]);
+  rerender({ open: true, map });
+  act(() => result.current.submit(parseQuestion("What depends on src/main.rs?")));
+  await waitFor(() => expect(result.current.answer.title).toBe(t.notMapped("src/main.rs")));
+  act(() => result.current.submit(parseQuestion("What imports main?")));
+  await waitFor(() => expect(result.current.answer.choose?.action).toBe("dependants"));
+  expect(read).not.toHaveBeenCalled();
+  expect(select).not.toHaveBeenCalled();
+});
+
+test("editing a completed question clears its result and highlighted evidence", async () => {
+  const { result } = setup();
+  act(() => result.current.submit({ action: "largest" }));
+  await waitFor(() => expect(result.current.answer.items).toHaveLength(rows.length));
+  act(() => result.current.ask("new question"));
+  expect(result.current.answer.items).toHaveLength(0);
+  expect(result.current.answer.title).toBe("");
+});
+
+for (const interruption of ["dismiss", "replace", "refresh", "edit", "back", "clear"]) {
   test(`a pending lookup cannot redirect after ${interruption}`, async () => {
     let finish!: () => void;
     const gate = new Promise<void>((done) => { finish = done; });
@@ -93,6 +119,12 @@ for (const interruption of ["dismiss", "replace", "refresh"]) {
     if (interruption === "dismiss") {
       rerender({ open: false, map: city });
       rerender({ open: true, map: city });
+    } else if (interruption === "clear") {
+      rerender({ open: true, map: city, clear: true });
+    } else if (interruption === "edit") {
+      act(() => result.current.ask("another question"));
+    } else if (interruption === "back") {
+      act(() => result.current.cancelNavigation());
     } else if (interruption === "replace") {
       act(() => result.current.submit({ action: "limits" }));
     } else {
@@ -101,6 +133,7 @@ for (const interruption of ["dismiss", "replace", "refresh"]) {
     await act(async () => { finish(); });
     await waitFor(() => expect(result.current.checking).toBe(false));
     if (interruption === "replace") expect(result.current.answer.title).toBe(t.limits);
+    if (interruption === "edit") expect(result.current.answer.title).toBe("");
     if (interruption === "refresh") expect(result.current.answer.items).toHaveLength(0);
     expect(select).not.toHaveBeenCalled();
   });

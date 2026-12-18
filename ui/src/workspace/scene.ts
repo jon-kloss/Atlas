@@ -459,6 +459,11 @@ export function createScene(
     preview,
     zoom,
     saveView,
+    restore(saved: MapView) {
+      beforePreview = undefined;
+      Object.assign(goal, restoreView(city, saved));
+      schedule();
+    },
     zoomEntered,
     focusKey,
     focus(key: string) {

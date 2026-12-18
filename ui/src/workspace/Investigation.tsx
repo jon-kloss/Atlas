@@ -13,7 +13,7 @@ import { problemsLabel } from "../regions/status/status";
 export type Page = keyof typeof t.pages;
 type PinnedNote = Item & { text: string };
 const sessionNotes = new Map<string, PinnedNote[]>();
-type InvestigationQuery = Query & { city: City; loading: string };
+type InvestigationQuery = Query & { city: City; loading: string; origin?: string };
 type MapTarget = { open: boolean; partial: boolean; select: (id: string) => void };
 
 export function useInvestigation(
@@ -24,7 +24,7 @@ export function useInvestigation(
   const [query, setQuery] = useState<InvestigationQuery>();
   const [local, setLocal] = useState<Answer>(() => result(""));
   const stale = query && query.city !== city;
-  const { answer: remote, settled } = useQuery(stale ? undefined : query, query?.loading ?? t.checking, t.unavailable);
+  const { answer: remote, settled, checking } = useQuery(stale ? undefined : query, query?.loading ?? t.checking, t.unavailable);
   const answer = stale ? result(t.askUpdated) : remote ?? local;
   // A graph refresh can replace evidence, but only the original, still open
   // submission can move the map. Reopening the panel never replays a jump.
@@ -32,14 +32,20 @@ export function useInvestigation(
   const open = map?.open;
   const move = useEffectEvent((id: string) => map?.select(id));
   useEffect(() => {
-    if (!open || stale) pending.current = false;
+    if (!open || stale || query?.origin !== current?.id) pending.current = false;
     if (!pending.current || !settled) return;
     pending.current = false;
     if (answer.destination) move(answer.destination.id);
-  }, [open, stale, answer.destination, settled]);
+  }, [open, stale, query, current?.id, answer.destination, settled]);
+
+  function cancelNavigation() {
+    pending.current = false;
+  }
 
   function ask(text: string) {
-    pending.current = false;
+    cancelNavigation();
+    setQuery(undefined);
+    if (local.title) setLocal(result(""));
     setQuestion(text);
   }
 
@@ -71,7 +77,7 @@ export function useInvestigation(
       q.action === "explain" ? t.askOverview : t.askPaths;
     pending.current = page === "Ask";
     if (page !== "Ask") setQuestion("");
-    setQuery({ city, graph, loading, run: () => answerFor(city, current, q, map?.partial) });
+    setQuery({ city, graph, loading, origin: current?.id, run: () => answerFor(city, current, q, map?.partial) });
     show(page);
   }
 
@@ -92,7 +98,7 @@ export function useInvestigation(
 
   return {
     question, ask, submit, answer, input, paste, diff, review, locate, note, draft, notes, pin,
-    checking: !!query && !stale && !settled && answer.title === query.loading,
+    checking, cancelNavigation,
     missing: () => reply(result(t.missing)),
   };
 }
