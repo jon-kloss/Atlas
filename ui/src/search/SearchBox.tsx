@@ -16,7 +16,8 @@ import { api, type Highlight, type NameHit, type Strength, type StrengthCounts, 
 import { useLensInfos } from "../regions/lensInfo";
 import { setSearchOpen, toggleTool, atlasStore, type AtlasStore } from "../state/store";
 import { useHighlight, useIndex, useLinks, useMode, useRepo, useSearchOpen, useTheme } from "../state/selectors";
-import { search as text } from "../strings";
+import { exporting, search as text } from "../strings";
+import { ExportChoices, type ExportChoice } from "../components/ExportButton";
 import { searchResults as results } from "../strings/search-results";
 import { allCommands, matchCommands, type Command, type CommandContext } from "./commands";
 import {
@@ -346,7 +347,10 @@ export function SearchBox({ docked = false, store = atlasStore, storage, onCommi
       return;
     }
     const mine = ++ticket.current;
-    setAnswer((a) => ({ ...a, query, status: "loading" }));
+    // Keep the previous hits' query until their replacement arrives. A
+    // cancelled reply can leave them on screen, but not available to export
+    // as the new query's results.
+    setAnswer((a) => ({ ...a, status: "loading" }));
     api.searchNames(q.text, NAME_LIMIT).then(
       (got) => {
         if (mine !== ticket.current) return;
@@ -662,10 +666,47 @@ export function SearchBox({ docked = false, store = atlasStore, storage, onCommi
     [close, ctx, recentKey, empty, keyValue, query, giveFocusBack, onCommit],
   );
 
+  const fresh = (found: { query: string; status: Status }) => found.query === query && found.status === "ok";
+  // Include folded rows but never commands, history, source snippets or query text.
+  const exports: ExportChoice[] = [];
+  if (kind.kind === "names" && fresh(answer) && answer.hits.length) {
+    exports.push({
+      id: "names", label: exporting.names, limited: answer.truncated,
+      table: () => ({
+        name: "search-names",
+        columns: ["kind", "match", "field", "path"],
+        rows: answer.hits.map((h) => [h.kind, h.text, h.field, h.path ?? ""]),
+      }),
+    });
+  }
+  if (kind.kind === "names" && fresh(topicFound) && topicShown.length) {
+    exports.push({
+      id: "topic", label: exporting.topic, limited: topicFound.truncated,
+      table: () => ({
+        name: "search-topic",
+        columns: ["strength", "path", "firstReason", "line", "places"],
+        rows: topicShown.map((h) => {
+          const reason = h.reasons[0];
+          return [h.strength, h.path, reason?.text ?? "", reason?.line?.line ?? "", reason?.count ?? ""];
+        }),
+      }),
+    });
+  }
+  if (kind.kind === "text" && fresh(textFound) && textShown.length) {
+    exports.push({
+      id: "text", label: exporting.text, limited: textFound.truncated,
+      table: () => ({
+        name: "search-text",
+        columns: ["kind", "name", "path", "columns", "listedLines", "matchingLines"],
+        rows: textShown.map((h) =>
+          [h.kind, h.name, h.path, h.columns.join(", "), h.lines.map((l) => l.line).join(", "), h.matchingLines]),
+      }),
+    });
+  }
+
   /** What Shift+Enter keeps: what the list shows, by the query's kind. */
   const keepable = (): { label: string; light: Light } | null => {
     // Only answers to the query as it stands: a slower, older one is not kept under its label.
-    const fresh = (found: { query: string; status: Status }) => found.query === query && found.status === "ok";
     if (kind.kind === "text") {
       if (!fresh(textFound)) return null;
       const light = textLight(textShown);
@@ -878,6 +919,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage, onCommi
               {chipEmptyLine(topicChips, topicFound.counts)}
             </p>
           )}
+          <ExportChoices key={query} choices={exports} filter={[...textChips, ...topicChips].join(",")} />
           <div id={listId} role="listbox" aria-label={text.listLabel} className="search-list">
             {groups.map((g) => (
               <div key={g.id} role="group" aria-labelledby={`${listId}-${g.id}`} className="search-group">

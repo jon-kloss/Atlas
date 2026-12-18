@@ -177,6 +177,11 @@
   font-family: var(--font-mono);
 }
 
+.status-problems {
+  max-height: calc(100vh - 2 * var(--region-gap));
+  overflow: auto;
+}
+
 .status-problems-head {
   display: flex;
   align-items: center;

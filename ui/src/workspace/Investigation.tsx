@@ -6,6 +6,9 @@ import { extractReferences, type Item } from "./evidence";
 import type { Block, City } from "./geometry";
 import { needsLinks, type Question } from "./questions";
 import { useQuery, type Query } from "./useQuery";
+import { useChangedFiles, useIndex } from "../state/selectors";
+import { ParseProblems } from "../regions/status/ParseProblems";
+import { problemsLabel } from "../regions/status/status";
 
 export type Page = keyof typeof t.pages;
 type PinnedNote = Item & { text: string };
@@ -128,6 +131,24 @@ interface Props {
   inspect?: () => void;
 }
 
+function BlockProblems() {
+  const { parseProblems } = useIndex();
+  const { generation } = useChangedFiles();
+  const [open, setOpen] = useState(false);
+  const label = problemsLabel(parseProblems);
+  if (!label) {
+    // As in StatusRegion, a later error must not reopen a resolved list.
+    if (open) setOpen(false);
+    return null;
+  }
+  return (
+    <>
+      <button aria-expanded={open} onClick={() => setOpen(!open)}>{label}</button>
+      {open && <ParseProblems count={parseProblems} generation={generation} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
 export function InvestigationPanel({ page, state, pick, path, file, inspect }: Props) {
   const { notes, note, draft, pin, diff, review, input, paste, answer } = state;
   if (page === "Debug") return (
@@ -137,6 +158,7 @@ export function InvestigationPanel({ page, state, pick, path, file, inspect }: P
       <p>{t.paste(diff)}</p>
       <textarea value={input} aria-label={t.evidence} onChange={(e) => paste(e.target.value)} />
       <button className="bw-primary" disabled={!input.trim()} onClick={state.locate}>{t.locate}</button>
+      <BlockProblems />
     </>
   );
   if (page === "Notes") return (

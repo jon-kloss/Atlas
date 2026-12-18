@@ -175,7 +175,7 @@
 .bw-content textarea {
   height: 120px;
 }
-.bw-content button {
+.bw-content button:where(:not(.status-problems *, .export *)) {
   color: var(--mint);
   text-align: left;
   display: block;

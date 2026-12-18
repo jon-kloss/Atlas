@@ -1,4 +1,4 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { api, type Links } from "../api/client";
 import { SMALL_NODES } from "../api/mock/fixture";
@@ -11,7 +11,7 @@ import { fileLookup } from "./relationships";
 import { blocks as t } from "../strings/blocks";
 import { useFlow } from "./Flows";
 import { layoutCity } from "./geometry";
-import { useInvestigation } from "./Investigation";
+import { InvestigationPanel, useInvestigation } from "./Investigation";
 
 const mock = createMockLinks(() => SMALL_NODES, () => true);
 const city = layoutCity(SMALL_NODES.map((n) => ({ id: n.id, path: n.path!, value: 1 })));
@@ -54,6 +54,26 @@ test("Ask waits for connections and refreshes graph answers after changes", asyn
   await waitFor(() => expect(result.current.answer.items).toHaveLength(1));
   expect(read).toHaveBeenCalledTimes(2);
   expect(read).toHaveBeenLastCalledWith(a.id, 1, false);
+});
+
+test("Debug does not reopen a resolved problems list when another problem appears", async () => {
+  const count = (parseProblems: number) => act(() => {
+    atlasStore.setState({ mirror: { ...EMPTY_SNAPSHOT, index: { ...EMPTY_SNAPSHOT.index, parseProblems } } });
+  });
+  const read = vi.spyOn(api, "listParseProblems").mockResolvedValue({
+    meta: { total: 1, valueUnit: "" },
+    rows: [{ id: a.id, kind: "file", name: a.path!, value: 0, flags: 1 }],
+  });
+  count(1);
+  const { result } = renderHook(() => useInvestigation("mock", city, undefined, vi.fn()));
+  render(<InvestigationPanel page="Debug" state={result.current} pick={vi.fn()} path={[]} file={null} />);
+  fireEvent.click(screen.getByRole("button", { name: "1 parse problem" }));
+  await screen.findByRole("button", { name: "Export CSV" });
+  count(0);
+  expect(screen.queryByTestId("problems-list")).toBeNull();
+  count(1);
+  expect(screen.getByRole("button", { name: "1 parse problem" }).getAttribute("aria-expanded")).toBe("false");
+  expect(read).toHaveBeenCalledTimes(1);
 });
 
 test("Flows never selects after close or resets a visited step on a graph refresh", async () => {

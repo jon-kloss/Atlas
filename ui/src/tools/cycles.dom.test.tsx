@@ -119,6 +119,50 @@ test("one huge ring: members cut at 20 with Show all, a many-ring list too", asy
   expect(within(rings).getAllByRole("listitem")).toHaveLength(25);
 });
 
+test("export all rings, then only the chosen ring's members in loop order", async () => {
+  const save = vi.spyOn(api, "exportList");
+  vi.spyOn(api, "listCycles").mockResolvedValue(cyclesFrame([
+    row(3), row(2, { count: 2 }), row(1, { count: 1 }),
+    row(4, { group: 1, count: 1 }), row(5, { group: 1, count: 2 }),
+  ], [3, 2]));
+  const panel = openTool("Cycles");
+  const csv = await within(panel).findByRole("button", { name: "Export CSV" });
+  await act(async () => { fireEvent.click(csv); });
+  expect(save.mock.calls[0][0]).toEqual({
+    name: "cycles", columns: ["ring", "size", "kind", "firstPath", "listedMembers"],
+    rows: [[1, 3, "file", "src/f1.rs", 3], [2, 2, "file", "src/f4.rs", 2]],
+  });
+  fireEvent.click(within(panel).getByRole("button", { name: /^Ring of 3 files/ }));
+  const members = within(panel).getByTestId("cycle-members");
+  await act(async () => { fireEvent.click(within(members).getByRole("button", { name: "Export JSON" })); });
+  expect(save.mock.calls[1][0].rows).toEqual([
+    [1, "file", "f1.rs", "src/f1.rs", 1], [1, "file", "f2.rs", "src/f2.rs", 2],
+    [1, "file", "f3.rs", "src/f3.rs", ""],
+  ]);
+});
+
+test("each unused group exports its own files or symbols including folded rows", async () => {
+  const save = vi.spyOn(api, "exportList");
+  vi.spyOn(api, "listUnused").mockResolvedValue({
+    meta: { total: 23, grain: "symbol", includePossible: true,
+      summary: { query: "unused", files: 1, symbols: 21, possiblyUnusedFiles: 0, possiblyUnusedSymbols: 1, note: "" } },
+    rows: [
+      row(1, { level: "unused", count: 42 }),
+      ...Array.from({ length: 21 }, (_, i) => row(2 + i, { level: "unused", kind: "symbol", line: i + 1 })),
+      row(23, { level: "possiblyUnused", kind: "symbol", line: 6, name: "=a,b" }),
+    ],
+  });
+  const panel = openTool("Unused");
+  for (const id of ["unused-files", "unused-symbols", "unused-possibly"]) {
+    const group = await within(panel).findByTestId(id);
+    await act(async () => { fireEvent.click(within(group).getByRole("button", { name: "Export CSV" })); });
+    expect(group.textContent).toContain(`/mock/exports/${id}.csv`);
+  }
+  expect(save.mock.calls[0][0].rows).toEqual([["unused", "file", "f1.rs", "src/f1.rs", "", 42]]);
+  expect(save.mock.calls[1][0].rows).toHaveLength(21);
+  expect(save.mock.calls[2][0].rows).toEqual([["possiblyUnused", "symbol", "=a,b", "src/f23.rs", 6, ""]]);
+});
+
 test("no cycles, a failed query, and no repository", async () => {
   const ask = vi.spyOn(api, "listCycles").mockResolvedValue(cyclesFrame([], []));
   const panel = openTool("Cycles");
@@ -172,6 +216,7 @@ test("unused: groups over 20 rows show all, and a cut answer says how many are m
   const panel = openTool("Unused");
   await waitFor(() => expect(within(panel).getByTestId("unused-summary").textContent).toBe("1 unused file and 119,999 unused symbols."));
   expect(within(panel).queryByTestId("unused-possibly")).toBeNull();
+  expect(within(panel).getByTestId("export-partial").textContent).toContain("Only results returned");
   const symbols = within(panel).getByRole("list", { name: "Unused symbols (119,999)" });
   expect(within(symbols).getAllByRole("button")).toHaveLength(20);
   fireEvent.click(within(panel).getByRole("button", { name: "Show all: 5 more" }));

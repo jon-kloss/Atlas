@@ -83,6 +83,53 @@ async function openBox(scenario = "small") {
   return r;
 }
 
+test("name export includes repository matches and drops a cancelled query's stale hits", async () => {
+  const { api } = await openBox();
+  const save = vi.spyOn(api, "exportList");
+  await type("src/main");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Export CSV" })); });
+  expect(save.mock.calls[0][0]).toEqual({
+    name: "search-names", columns: ["kind", "match", "field", "path"],
+    rows: [["file", "src/main.rs", "path", "src/main.rs"]],
+  });
+  const answer = await api.searchNames("ma", 10);
+  vi.spyOn(api, "searchNames").mockResolvedValue({ ...answer, cancelled: true });
+  await type("li");
+  expect(screen.queryByRole("button", { name: "Export CSV" })).toBeNull();
+});
+
+test("text export uses the chips and lists line numbers without source excerpts", async () => {
+  const { api } = await openBox();
+  const save = vi.spyOn(api, "exportList");
+  await type("text:main");
+  const button = await screen.findByRole("button", { name: "Export JSON" });
+  await act(async () => { fireEvent.click(button); });
+  fireEvent.click(screen.getByRole("button", { name: "Strings" }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Export JSON" })); });
+  const [table] = save.mock.calls[1];
+  expect(table.name).toBe("search-text");
+  expect(table.rows.length).toBeGreaterThan(0);
+  expect(table.rows.length).toBeLessThan(save.mock.calls[0][0].rows.length);
+  for (const row of table.rows) {
+    expect(row[3]).toContain("string");
+    expect(row[4]).toMatch(/^\d+(, \d+)*$/);
+  }
+});
+
+test("topic export separates topic evidence from names and includes folded matches", async () => {
+  const { api } = await openBox("search");
+  const save = vi.spyOn(api, "exportList");
+  await type("tests");
+  await screen.findByRole("group", { name: "Strong matches" }, { timeout: 3000 });
+  fireEvent.change(screen.getByRole("combobox", { name: "List to export" }), { target: { value: "topic" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Strong$/ }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Export CSV" })); });
+  const [table] = save.mock.calls[0];
+  expect(table.name).toBe("search-topic");
+  expect(table.rows.length).toBeGreaterThan(8);
+  expect(table.rows.every((r) => r[0] === "strong" && r[1] && r[2])).toBe(true);
+});
+
 test("text: lists hits with their lines under a Text group, and chips narrow them", async () => {
   await openBox();
   await type("text:main");

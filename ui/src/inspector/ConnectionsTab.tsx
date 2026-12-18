@@ -7,9 +7,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type NodeRef } from "../api/client.ts";
 import type { LinkRow, LinksFrame } from "../api/frame.ts";
+import type { ExportTable } from "../api/bindings";
+import { ExportChoices, type ExportChoice } from "../components/ExportButton";
 import { visibleWindow } from "../regions/status/status.ts";
 import { useLinks } from "../state/selectors.ts";
-import { connectionsStrings as t } from "../strings.ts";
+import { connectionsStrings as t, exporting } from "../strings.ts";
 import type { CodeTarget } from "../code/CodeTab.tsx";
 import { connectionsTogetherStrings as together } from "../strings/connections.ts";
 import { buildItems, type ConnectionItem } from "./connections.ts";
@@ -143,6 +145,43 @@ interface Props {
   onOpenCode: (target: CodeTarget) => void;
 }
 
+// Use the filtered, ordered list, including rows outside the scroll window.
+// Changes together has no direction and has already been deduplicated here.
+function connectionExports(selection: NodeRef, items: ConnectionItem[], limited: boolean): ExportChoice[] {
+  const choice = (id: string, label: string): ExportChoice => ({
+    id, label, limited,
+    table: () => {
+      const rows: ExportTable["rows"] = [];
+      let group = "";
+      for (const item of items) {
+        if (item.type !== "row") {
+          group = item.key;
+        } else if (id === "all" || id === group) {
+          const r = item.row;
+          rows.push([
+            selection.kind, selection.name, selection.path ?? "", item.direction ?? "",
+            r.edgeKind ?? "", r.name, r.path, r.confidence ?? "", r.count,
+          ]);
+        }
+      }
+      return {
+        name: id === "all" ? "connections" : `connections-${id.replace("/", "-")}`,
+        columns: ["selectionKind", "selectionName", "selectionPath", "direction", "kind", "name", "path", "confidence", "count"],
+        rows,
+      };
+    },
+  });
+  const groups = [choice("all", exporting.connections)];
+  for (const item of items) {
+    if (item.type === "group" && item.direction) {
+      groups.push(choice(item.key, `${t.direction[item.direction]} · ${t.kind[item.kind]}`));
+    } else if (item.type === "together") {
+      groups.push(choice(item.key, together.together));
+    }
+  }
+  return groups.length > 2 ? groups : groups.slice(0, 1);
+}
+
 export function ConnectionsTab({ selection, onOpenCode }: Props) {
   const { state, failed, pending, off, updating } = useConnections(selection);
   const [possible, setPossible] = useState(false);
@@ -165,6 +204,7 @@ export function ConnectionsTab({ selection, onOpenCode }: Props) {
   const { items } = built;
   const total = state?.frame.meta.total ?? 0;
   const sent = state?.frame.rows.length ?? 0;
+  const choices = useMemo(() => connectionExports(selection, items, total > sent), [selection, items, total, sent]);
   return (
     <section
       className="connections"
@@ -210,6 +250,9 @@ export function ConnectionsTab({ selection, onOpenCode }: Props) {
       {pending && state == null && !off && <p className="quiet">{t.loading}</p>}
       {state != null && items.length === 0 && !failed && <p className="quiet">{t.none}</p>}
       {error && <p className="quiet" role="alert">{t.openFailed}</p>}
+      {items.length > 0 && !stale && !pending && !off && (
+        <ExportChoices key={`${selection.id}/${possible}`} choices={choices} />
+      )}
       {items.length > 0 && <Windowed items={items} scrollTop={scrollTop} setScrollTop={setScrollTop} list={list} onPick={pick} stale={stale} />}
       {total > sent && <p className="quiet">{t.partial(formatCount(sent), formatCount(total))}</p>}
     </section>
