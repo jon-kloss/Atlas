@@ -110,13 +110,9 @@ impl MainThreadState {
             actions = pointing.take(picker);
         }
         self.pointer.pointing = pointing;
-        let before = self.camera;
         for action in gone.into_iter().chain(actions) {
             changed |= self.with_nav(|s, ctx| s.pointer(action, Some(ctx), now));
         }
-        // A double-click cut already landed. No later flight frame will
-        // tell the shell to stop fitting the city as panel insets change.
-        self.user_camera |= self.camera != before;
         changed |= self.session.flush_hover(now);
         changed | self.sync_highlight()
     }

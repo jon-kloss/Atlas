@@ -535,6 +535,39 @@ fn locations(hub: &EventHub, log: &Log) -> Vec<Location> {
 }
 
 #[test]
+fn a_first_cut_owns_the_camera_even_when_insets_change_in_the_same_frame() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let wake = Arc::new(move || tx.send(()).unwrap());
+    let (mut s, h) = Session::new(spawn_hub().unwrap(), wake);
+    s.set_lookup(Box::new(Lookup));
+    s.set_nav_world(Arc::new(world()));
+    s.nav_mut().set_scene(levels().data);
+    let mut main = Main::new();
+    let mut callers = Vec::new();
+    for command in [
+        SessionCommand::SetReducedMotion(true),
+        SessionCommand::Nav(fly_to(150, None)),
+        SessionCommand::SetMapInsets(atlas_api::MapInsets {
+            right: 420,
+            ..Default::default()
+        }),
+    ] {
+        let handle = h.clone();
+        callers.push(std::thread::spawn(move || handle.call(command)));
+        rx.recv().unwrap();
+    }
+    let before = main.camera;
+    let (dirty, commanded) = s.drain_for_frame(&mut main.ctx(), &before);
+    for caller in callers {
+        caller.join().unwrap().unwrap();
+    }
+    assert!(dirty && commanded);
+    assert_eq!(s.state().snapshot().insets.right, 420);
+    assert_ne!(main.camera, before);
+    assert!(!s.nav().flying());
+}
+
+#[test]
 fn the_loop_goes_idle_when_a_flight_ends() {
     let (mut s, h, _hub, _log) = session();
     let mut main = Main::new();

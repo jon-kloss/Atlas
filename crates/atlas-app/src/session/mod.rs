@@ -640,6 +640,18 @@ impl Session {
         self.locate_key = None;
     }
 
+    /// Drain commands after pointer input. Return whether to redraw and
+    /// whether navigation owns the camera before the shell fits the city.
+    pub(crate) fn drain_for_frame(
+        &mut self,
+        ctx: &mut NavCtx<'_>,
+        before: &atlas_render::MapCamera,
+    ) -> (bool, bool) {
+        let changed = self.drain_with(Some(ctx));
+        let moved = *ctx.camera != *before;
+        (changed || moved, moved || self.nav.flying())
+    }
+
     /// Applies the queued commands, at most [`MAX_COMMANDS_PER_FRAME`],
     /// publishes their events and answers them. Navigation commands need
     /// `nav` (the camera and the visible map area); without it they answer
