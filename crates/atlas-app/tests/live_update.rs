@@ -51,10 +51,7 @@ impl Main {
                 RepoUpdate::Index(s) => self.phases.push(s.phase),
                 RepoUpdate::Scene(_) => self.scenes += 1,
                 RepoUpdate::Live(l) => self.live = Some(l.on),
-                RepoUpdate::Changed(c) => {
-                    eprintln!("[621] files {:?} removed {:?}", c.files, c.removed);
-                    self.changes.push(c);
-                }
+                RepoUpdate::Changed(c) => self.changes.push(c),
                 RepoUpdate::Links(l) => self.links.push(l),
                 _ => {}
             }
@@ -102,20 +99,7 @@ fn names(c: &LiveChange, id: NodeId) -> bool {
 
 #[test]
 fn writes_adds_renames_and_deletes_reach_the_map() {
-    if cfg!(windows) {
-        for round in 1..=16 {
-            eprintln!("[621] normal round {round}");
-            check_round("repo");
-        }
-        eprintln!("[621] scheduling gap between callbacks");
-        check_round("split621");
-    } else {
-        check_round("repo");
-    }
-}
-
-fn check_round(folder: &str) {
-    let (stopped, took, closed) = live_round(folder);
+    let (stopped, took, closed) = live_round();
     println!("shutdown: {took:?}; {closed}");
     assert!(stopped, "the repository thread never stopped; {closed}");
     // Everything Atlas waits for (the watcher, its batch, history walks,
@@ -144,9 +128,9 @@ fn close_ms(line: &str) -> Option<f64> {
 /// A write, an add, a rename and a delete, then a close with the watcher
 /// running. Returns whether the close ended (waiting up to [`LIMIT`]), how
 /// long it took and the repository thread's account of it.
-fn live_round(folder: &str) -> (bool, Duration, String) {
+fn live_round() -> (bool, Duration, String) {
     let tmp = tempfile::tempdir().unwrap();
-    let root: PathBuf = tmp.path().join(folder);
+    let root: PathBuf = tmp.path().join("repo");
     let cache = tmp.path().join("cache");
     std::fs::create_dir_all(&root).unwrap();
     fixture(&root);
@@ -206,7 +190,6 @@ fn live_round(folder: &str) -> (bool, Duration, String) {
     assert!(last.nodes.as_ref().unwrap().file_path(added).is_some());
 
     // A rename in the same folder: the id stays and the path follows.
-    eprintln!("[621] original id {added:?}");
     m.changes.clear();
     std::fs::rename(root.join("pkg1/added.rs"), root.join("pkg1/renamed.rs")).unwrap();
     m.until("the rename", |m| {
