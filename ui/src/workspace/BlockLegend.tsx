@@ -1,6 +1,7 @@
 import { api, type LensInfo } from "../api/client";
 import { LegendView } from "../regions/legend/Legend";
 import { blockMap as text } from "../strings/blockMap";
+import { MAX_RIBBONS } from "./scenePlan";
 import {
   useFocusLinks, useHighlight, useHistory, useIndex, useLens, useLinks, useRepo, useTimeWindow,
 } from "../state/selectors";
@@ -55,10 +56,11 @@ export function BlockLegend({ info, files, failed, busy }: {
                 onChange={(e) => void api.setFocusPossible(e.currentTarget.checked)}
               />{" "}{text.possible}
             </label>
-            {files.incoming.size + files.outgoing.size > 150 && <p>{text.limited}</p>}
+            {files.incoming.size + files.outgoing.size > MAX_RIBBONS && <p>{text.limited(MAX_RIBBONS)}</p>}
           </>
         )}
       />
+      <p className="bw-shortcuts">{text.confidence}</p>
       <p className="bw-shortcuts">{text.keyboard}</p>
     </details>
   );

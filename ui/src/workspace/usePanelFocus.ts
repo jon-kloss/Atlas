@@ -16,20 +16,25 @@ export function usePanelFocus(name: string | undefined, close: () => void) {
     const panel = pane.current;
     if (!panel) return;
     const input = panel.querySelector<HTMLInputElement>(".bw-filter");
-    const overlay = window.matchMedia("(width < 1200px)").matches;
-    if ((overlay || input) && !panel.contains(document.activeElement)) {
+    const overlay = window.matchMedia("(width < 1200px)");
+    function focusPanel() {
+      if (!panel || (!overlay.matches && !input) || panel.contains(document.activeElement)) return;
       if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body)
         previous.current = document.activeElement;
       (input ?? panel.querySelector("button"))?.focus();
     }
-    if (!overlay) return;
+    focusPanel();
+    overlay.addEventListener("change", focusPanel);
     function reveal(event: FocusEvent) {
-      if (!(event.target instanceof HTMLElement) || !event.target.closest(".bw-map")) return;
+      if (!overlay.matches || !(event.target instanceof HTMLElement) || !event.target.closest(".bw-map")) return;
       if (!event.target.matches(":focus-visible")) return;
       if (event.target.getBoundingClientRect().left < panel!.getBoundingClientRect().right) close();
     }
     document.addEventListener("focusin", reveal);
-    return () => document.removeEventListener("focusin", reveal);
+    return () => {
+      overlay.removeEventListener("change", focusPanel);
+      document.removeEventListener("focusin", reveal);
+    };
   }, [name]);
   return pane;
 }

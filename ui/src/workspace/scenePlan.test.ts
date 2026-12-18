@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { OrthographicCamera } from "three";
 import { layoutCity, saveLayout } from "./geometry.ts";
+import { ribbonLayer } from "./sceneRibbons.ts";
 import {
   frameTiles, MAX_BUILDINGS, nearest, restoreView, ribbons, styleTree, tileTree, viewport, visibleIds,
   type Display,
@@ -84,8 +86,62 @@ test("focus and route ribbons share one budget and never bridge missing nodes", 
   assert.equal(focus.length, 150);
   assert.equal(focus.filter((l) => l.kind === "incoming" && l.to.id === "0").length, 75);
   assert.equal(focus.filter((l) => l.kind === "outgoing" && l.from.id === "0").length, 75);
+  assert.equal(focus.reduce((n, l) => n + (l.bundle?.count ?? 1), 0), route.length - 1);
   const path = ribbons(city, { ...options, route });
   assert.equal(path.length, 150);
   assert.ok(path.every((l, i) => l.kind === "route" && l.from.id === route[i] && l.to.id === route[i + 1]));
   assert.equal(ribbons(city, { ...defaults, route: ["1", "missing", "2"] }).length, 0);
+});
+
+test("a long flow follows the selected stop and keeps the original destination confidence", () => {
+  const city = layoutCity(Array.from({ length: 500 }, (_, i) => row(i)));
+  const route = city.blocks.map((b) => b.id);
+  const routeConfidence = route.map((_, i) => i === 305 ? "possible" as const : "likely" as const);
+  const lines = ribbons(city, { ...defaults, route, routeConfidence, selection: route[305] });
+  assert.equal(lines.length, 150);
+  assert.equal(lines[74].to.id, route[305]);
+  assert.equal(lines[74].confidence, "possible");
+  assert.equal(lines[75].confidence, "likely");
+  const end = ribbons(city, { ...defaults, route, selection: route.at(-1) });
+  assert.equal(end.at(-1)?.to.id, route.at(-1));
+});
+
+test("strong connections stay separate while weaker ones bundle first by folder", () => {
+  const city = layoutCity(Array.from({ length: 301 }, (_, i) => row(i, i % 2 ? "lib" : "app")));
+  const outgoing = new Set(city.blocks.map((b) => b.id));
+  const lines = ribbons(city, {
+    ...defaults, selection: "0", outgoing,
+    outgoingConfidence: new Map([...outgoing].map((id) => [id, id === "299" ? "exact" : "possible"])),
+  });
+  assert.equal(lines.length, 150);
+  assert.equal(lines[0].to.id, "299");
+  assert.equal(lines[0].bundle, undefined);
+  assert.equal(lines.filter((l) => l.bundle).length, 2);
+  assert.equal(lines.reduce((n, l) => n + (l.bundle?.count ?? 1), 0), 300);
+});
+
+test("confidence controls dash gaps and screen width independently of direction", () => {
+  const city = layoutCity([row(1), row(2)]);
+  const camera = new OrthographicCamera();
+  camera.position.y = 10;
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld();
+  const layer = ribbonLayer();
+  function measure(confidence: "exact" | "resolved" | "likely" | "possible", incoming: boolean) {
+    const map = new Map([["2", confidence]]);
+    const files = new Set(map.keys());
+    const focus = incoming ? { incoming: files, incomingConfidence: map } : { outgoing: files, outgoingConfidence: map };
+    const lines = ribbons(city, { ...defaults, selection: "1", ...focus });
+    layer.draw(lines, defaults, camera, 80);
+    const { attributes, drawRange } = layer.mesh.geometry;
+    const p = attributes.position;
+    const width = Math.hypot(p.getX(1) - p.getX(0), p.getY(1) - p.getY(0), p.getZ(1) - p.getZ(0));
+    return { vertices: drawRange.count, width };
+  }
+  const solid = measure("exact", true);
+  assert.equal(solid.vertices, measure("resolved", false).vertices);
+  assert.ok(measure("likely", true).width < solid.width);
+  assert.ok(measure("possible", false).vertices < solid.vertices);
+  assert.ok(measure("possible", true).vertices < solid.vertices);
+  layer.dispose();
 });

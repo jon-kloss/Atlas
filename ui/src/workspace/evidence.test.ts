@@ -22,6 +22,24 @@ test("diff headers resolve only complete repository paths after Git prefixes", (
     ["src/check args.ts", "src/main.ts"]);
 });
 
+test("diff content that resembles headers is ignored until the next file", () => {
+  const diff = [
+    "--- a/src/main.ts",
+    "+++ b/src/main.ts",
+    "@@ -1,2 +1,2 @@ heading",
+    " context",
+    "--- a/main.ts",
+    "+++ b/main.ts",
+    "\\ No newline at end of file",
+    "@@ -5,0 +6 @@",
+    "+++ b/main.ts",
+    "--- /dev/null",
+    "+++ b/src/check args.ts",
+  ];
+  assert.deepEqual(extractReferences(city, diff.join("\r\n"), true, "/repo").map((r) => r.path),
+    ["src/main.ts", "src/check args.ts"]);
+});
+
 test("frames in one file retain distinct cited lines and reject unrelated suffixes", () => {
   const stack = [
     "at run (src/main.ts:7:3)",

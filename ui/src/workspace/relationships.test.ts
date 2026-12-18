@@ -13,12 +13,21 @@ test("symbol links resolve to visible files, respecting direction, confidence an
   };
   const rows: LinkRow[] = [
     row,
-    { ...row, id: "b", kind: "file" },
+    { ...row, id: "b", kind: "file", confidence: "likely" },
+    { ...row, direction: "in", confidence: "possible" },
+    { ...row, direction: "in", confidence: "resolved" },
     { ...row, id: "self", path: "a.ts" },
     { ...row, path: "missing/b.ts", direction: "in" },
     { ...row, path: "b.ts", direction: "in", edgeKind: "changesWith" },
     { ...row, path: "c.ts", direction: "in", confidence: "possible" },
   ];
-  assert.deepEqual(connectedFiles(rows, find, "a", false), { incoming: new Set(), outgoing: new Set(["b"]) });
-  assert.deepEqual(connectedFiles(rows, find, "a", true), { incoming: new Set(["c"]), outgoing: new Set(["b"]) });
+  const certain = connectedFiles(rows, find, "a", false);
+  assert.deepEqual(certain, {
+    incoming: new Set(["b"]), outgoing: new Set(["b"]),
+    incomingConfidence: new Map([["b", "resolved"]]), outgoingConfidence: new Map([["b", "exact"]]),
+  });
+  assert.deepEqual(connectedFiles([...rows].reverse(), find, "a", false), certain);
+  assert.deepEqual(connectedFiles(rows, find, "a", true), {
+    ...certain, incoming: new Set(["b", "c"]), incomingConfidence: new Map([["b", "resolved"], ["c", "possible"]]),
+  });
 });

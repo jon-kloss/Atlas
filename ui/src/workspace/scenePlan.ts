@@ -1,8 +1,11 @@
+import type { Confidence } from "../api/bindings.ts";
 import type { Block, City, Plot } from "./geometry";
+import { strength } from "./relationships.ts";
 
 export const MAX_BUILDINGS = 4000;
 export const MAX_LABELS = 60;
 export const MAX_RIBBONS = 150;
+export const PRIORITY = { normal: 0, outgoing: 1, incoming: 2, lit: 3, preview: 4, selection: 5 } as const;
 
 export type Point = { x: number; z: number };
 type View = Point & { zoom: number; yaw: number; pitch: number };
@@ -16,7 +19,11 @@ export type Display = {
   preview?: string;
   incoming?: Set<string>;
   outgoing?: Set<string>;
+  incomingConfidence?: ReadonlyMap<string, Confidence>;
+  outgoingConfidence?: ReadonlyMap<string, Confidence>;
   route: string[];
+  // The step arriving at stop i carries the edge confidence.
+  routeConfidence?: readonly (Confidence | null | undefined)[];
   lit: Set<string>;
 };
 
@@ -55,7 +62,7 @@ export function tileTree(city: City): Tile | undefined {
     for (const b of plot.files) {
       level.push({
         x: b.x, z: b.z, width: 0.88, depth: 0.88, sample: b,
-        height: b.height, count: 1, priority: 0, plot,
+        height: b.height, count: 1, priority: PRIORITY.normal, plot,
       });
     }
   }
@@ -83,7 +90,7 @@ export function tileTree(city: City): Tile | undefined {
         plot: children.every((t) => t.plot === first.plot) ? first.plot : undefined,
         count: children.reduce((n, t) => n + t.count, 0),
         height: Math.max(...children.map((t) => t.height)),
-        sample: first.sample, priority: 0,
+        sample: first.sample, priority: PRIORITY.normal,
       });
     }
   }
@@ -94,9 +101,9 @@ export function styleTree(t: Tile, display: Display, route: Set<string>) {
   if (!t.children) {
     const id = t.sample.id;
     t.height = heightOf(t.sample, display);
-    t.priority = id === display.selection ? 5 : id === display.preview ? 4 :
-      display.lit.has(id) || route.has(id) ? 3 :
-      display.incoming?.has(id) ? 2 : display.outgoing?.has(id) ? 1 : 0;
+    t.priority = id === display.selection ? PRIORITY.selection : id === display.preview ? PRIORITY.preview :
+      display.lit.has(id) || route.has(id) ? PRIORITY.lit :
+      display.incoming?.has(id) ? PRIORITY.incoming : display.outgoing?.has(id) ? PRIORITY.outgoing : PRIORITY.normal;
     return;
   }
   let best = t.children[0];
@@ -156,25 +163,74 @@ export function visibleIds(root: Tile, visible: Visible) {
   return ids;
 }
 
-export type Ribbon = { from: Block; to: Block; kind: "route" | "incoming" | "outgoing" };
-export function ribbons(city: City, options: Display) {
-  const lines: Ribbon[] = [];
-  function add(a: string, b: string, kind: Ribbon["kind"]) {
-    const from = city.byId.get(a), to = city.byId.get(b);
-    if (from && to && from !== to) lines.push({ from, to, kind });
+export type Ribbon = {
+  from: Block;
+  to: Block;
+  kind: "route" | "incoming" | "outgoing";
+  confidence?: Confidence;
+  bundle?: Point & { count: number };
+};
+
+export function routeStart(options: Display, budget: number) {
+  const stop = options.selection ? options.route.indexOf(options.selection) : 0;
+  return Math.max(0, Math.min(stop - Math.floor(budget / 2), options.route.length - budget));
+}
+
+// Fold the weakest tail into folder bundles, then repository bundles if
+// necessary. Never mix directions or confidence levels in a single line.
+function bundle(lines: Ribbon[], budget: number, byFolder: boolean) {
+  const groups = new Map<string, Ribbon>();
+  while (lines.length && lines.length + groups.size > budget) {
+    const line = lines.pop()!;
+    const peer = line.kind === "incoming" ? line.from : line.to;
+    const key = line.kind + "/" + line.confidence + "/" + (byFolder ? peer.folder : "");
+    const other = groups.get(key);
+    if (other) {
+      const a = line.bundle ?? { x: peer.x, z: peer.z, count: 1 };
+      const b = other.bundle ?? (other.kind === "incoming" ? other.from : other.to);
+      const n = other.bundle?.count ?? 1;
+      const count = a.count + n;
+      line.bundle = {
+        x: (a.x * a.count + b.x * n) / count,
+        z: (a.z * a.count + b.z * n) / count,
+        count,
+      };
+    }
+    groups.set(key, line);
   }
-  for (let i = 1; i < options.route.length && lines.length < MAX_RIBBONS; i++)
-    add(options.route[i - 1], options.route[i], "route");
-  const id = options.selection;
-  if (!id) return lines;
+  return lines.concat(Array.from(groups.values()).reverse());
+}
+
+export function ribbons(city: City, options: Display) {
+  const path: Ribbon[] = [];
+  const start = routeStart(options, MAX_RIBBONS + 1);
+  const end = Math.min(options.route.length, start + MAX_RIBBONS + 1);
+  for (let i = start + 1; i < end; i++) {
+    const from = city.byId.get(options.route[i - 1]), to = city.byId.get(options.route[i]);
+    if (from && to && from !== to)
+      path.push({ from, to, kind: "route", confidence: options.routeConfidence?.[i] ?? undefined });
+  }
+  const selected = options.selection && city.byId.get(options.selection);
+  const budget = MAX_RIBBONS - path.length;
+  if (!selected || !budget) return path;
+  let lines: Ribbon[] = [];
   const incoming = options.incoming?.values(), outgoing = options.outgoing?.values();
-  while (lines.length < MAX_RIBBONS) {
+  // Interleave equal-strength links so a large fan-in cannot hide all uses.
+  for (;;) {
     const source = incoming?.next().value, target = outgoing?.next().value;
     if (!source && !target) break;
-    if (source) add(source, id, "incoming");
-    if (target && lines.length < MAX_RIBBONS) add(id, target, "outgoing");
+    const from = source && city.byId.get(source), to = target && city.byId.get(target);
+    if (from && from !== selected)
+      lines.push({ from, to: selected, kind: "incoming", confidence: options.incomingConfidence?.get(from.id) });
+    if (to && to !== selected)
+      lines.push({ from: selected, to, kind: "outgoing", confidence: options.outgoingConfidence?.get(to.id) });
   }
-  return lines;
+  if (lines.length > budget) {
+    lines.sort((a, b) => strength[b.confidence ?? "possible"] - strength[a.confidence ?? "possible"]);
+    lines = bundle(lines, budget, true);
+    if (lines.length > budget) lines = bundle(lines, budget, false);
+  }
+  return path.concat(lines.slice(0, budget));
 }
 
 export type Projected = { x: number; y: number; tile: Tile };

@@ -33,7 +33,11 @@ export const blocks = {
   retry: "Retry",
   useNative: "Use native map",
   outside: (path: string) => `Outside the current view · ${path}`,
-  controls: "Drag to pan · Scroll to zoom · Shift-drag to orbit",
+  controls: "Drag to pan · Wheel to zoom · Right-drag to rotate",
+  outlineColumns: { path: "File", lines: "Lines", height: "Height" },
+  usesSelected: "Uses the selected file",
+  usedBySelected: "Used by the selected file",
+  relativeHeight: "Height is relative to this lens. Open a file to inspect its connections.",
   fileCount: (shown: number, total: number) => total > shown ? `${number(shown)} of ${number(total)} largest files` : files(shown),
   pages: {
     Outline: "Outline", Flows: "Flows", Notes: "Notes", Ask: "Ask", Inspect: "Inspect",

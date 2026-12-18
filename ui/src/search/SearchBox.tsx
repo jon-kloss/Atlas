@@ -257,9 +257,24 @@ export function forgetLastQuery(): void {
 export interface SearchDeps {
   store?: AtlasStore;
   storage?: KeyValue | null;
+  onCommit?: (id: string) => void;
 }
 
-export function SearchBox({ docked = false, store = atlasStore, storage }: { docked?: boolean } & SearchDeps) {
+/** A new selection moves the map through the mirror. A repeated hit needs
+ * its own flight, even when Enter was pressed without previewing the row. */
+export function useSearchReselect(selected: string | undefined, refocus: () => void) {
+  const latest = useRef<{ selected?: string; refocus: () => void } | null>(null);
+  useEffect(() => {
+    latest.current = { selected, refocus };
+    return () => { latest.current = null; };
+  }, [selected, refocus]);
+  return useCallback((id: string) => {
+    // The selection must match both before and after the async command.
+    if (id === selected && id === latest.current?.selected) latest.current.refocus();
+  }, [selected]);
+}
+
+export function SearchBox({ docked = false, store = atlasStore, storage, onCommit }: { docked?: boolean } & SearchDeps) {
   const open = useSearchOpen(store);
   const repo = useRepo(store);
   const phase = useIndex(store).phase;
@@ -614,16 +629,19 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
             })
             .finally(giveFocusBack);
           return;
+        case "node":
         case "text":
         case "topic": {
-          const id = rowTarget(row)!;
+          const id = row.type === "node" ? row.hit.id : rowTarget(row)!;
           // A text hit opens its code at the first matching line (#528): one
           // session command, so the docked inspector's webview gets it too.
           const at = row.type === "text" ? row.hit.lines[0] : undefined;
           const code = row.type === "text" && at ? { file: row.hit.file, line: at.line } : null;
-          if (recentKey) setRecent(rememberRecent(keyValue, recentKey, query));
+          if (recentKey && !empty) setRecent(rememberRecent(keyValue, recentKey, query));
+          // End the preview before selecting and flying once in native history.
           void close(false)
             .then(() => api.select(id))
+            .then(() => onCommit?.(id))
             .then(() =>
               // A line past the end (the file changed since the search) leaves the selection and the flight alone.
               code
@@ -639,23 +657,9 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
             .finally(giveFocusBack);
           return;
         }
-        case "node": {
-          const id = row.hit.id;
-          if (recentKey && !empty) setRecent(rememberRecent(keyValue, recentKey, query));
-          // Enter commits: the preview ends where it is, then the selection
-          // and one flight (one place in the history).
-          void close(false)
-            .then(() => api.select(id))
-            .then(() => api.flyTo({ node: id }))
-            .catch((e: unknown) => {
-              console.error("atlas: could not fly to the search result", e);
-            })
-            .finally(giveFocusBack);
-          return;
-        }
       }
     },
-    [close, ctx, recentKey, empty, keyValue, query, giveFocusBack],
+    [close, ctx, recentKey, empty, keyValue, query, giveFocusBack, onCommit],
   );
 
   /** What Shift+Enter keeps: what the list shows, by the query's kind. */

@@ -197,6 +197,43 @@
 .bw-content .bw-row {
   min-height: 40px;
 }
+.bw-outline {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.bw-outline caption,
+.bw-outline small {
+  display: block;
+  color: var(--soft);
+  text-align: left;
+  font-weight: 400;
+}
+.bw-outline caption {
+  display: table-caption;
+  margin-bottom: 12px;
+}
+.bw-outline th,
+.bw-outline td {
+  padding: 7px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.bw-outline td {
+  text-align: right;
+  white-space: nowrap;
+}
+.bw-outline button {
+  margin: 0;
+  padding: 4px 0;
+}
+.bw-outline thead button {
+  white-space: nowrap;
+}
+.bw-outline tbody button {
+  color: var(--text);
+  overflow-wrap: anywhere;
+  font: 12px var(--font-mono);
+}
 .bw-row small {
   font: 12px var(--font-mono);
   color: var(--soft);

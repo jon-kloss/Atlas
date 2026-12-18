@@ -12,13 +12,14 @@ import {
 } from "../state/selectors";
 import { closeTool } from "../state/store";
 import { Inspector } from "../inspector/Inspector";
-import { SearchBox, SearchKey } from "../search/SearchBox";
+import { SearchBox, SearchKey, useSearchReselect } from "../search/SearchBox";
 import { SearchRegion } from "../regions/Regions";
 import { RailButtons, OpenToolPanel } from "../regions/rail/ToolRail";
 import { useCity } from "./useCity";
 import { useBlockFocus } from "./useBlockFocus";
 import { useBlockHistory } from "./useBlockHistory";
 import { BlockLegend } from "./BlockLegend";
+import { BlockOutline } from "./BlockOutline";
 import { createScene, type LabelMode, type MapView } from "./scene";
 import { matches } from "./geometry";
 import { blocks as t } from "../strings/blocks";
@@ -94,6 +95,13 @@ export default function Workspace({
     if (b) scene.current?.center(b);
   }
   const navigate = useBlockHistory(city, active, select);
+  const onSearchCommit = useSearchReselect(selection?.id, () => {
+    if (current) scene.current?.center(current);
+    show("Inspect");
+  });
+  const restoreFocus = useRef(false);
+  const onNavigate = useRef(navigate);
+  onNavigate.current = navigate;
   const onPick = useRef(select);
   onPick.current = select;
   useEffect(() => {
@@ -108,9 +116,12 @@ export default function Workspace({
         () => fail(true),
         lastView.current,
         () => void api.clearSelection(),
+        (delta) => onNavigate.current(delta),
       );
       scene.current = instance;
+      if (restoreFocus.current) instance.focus();
       return () => {
+        restoreFocus.current = instance.ownsFocus();
         lastView.current = instance.saveView();
         instance.dispose();
         scene.current = null;
@@ -120,6 +131,7 @@ export default function Workspace({
     }
   }, [city]);
   const route = useMemo(() => (page === "Flows" && !tool ? path.map((b) => b.id) : []), [path, page, tool]);
+  const routeConfidence = useMemo(() => path.map((stop) => stop.confidence), [path]);
   const filtered = useMemo(() => {
     if (!city || (page !== "Files" && page !== "Outline")) return [];
     const all = page === "Files" ? city.blocks.filter((b) => seen.has(b.id)) : city.blocks;
@@ -135,8 +147,8 @@ export default function Workspace({
   }, [route, hits, find, page, tool, filtered, filter, highlighted]);
   const focus = route.length || lit.size || preview ? undefined : files;
   useEffect(() => {
-    scene.current?.paint({ selection: active, flat: mode === "2d", labels, metrics, route, lit, preview, ...focus });
-  }, [city, active, mode, labels, metrics, route, lit, preview, focus]);
+    scene.current?.paint({ selection: active, flat: mode === "2d", labels, metrics, route, routeConfidence, lit, preview, ...focus });
+  }, [city, active, mode, labels, metrics, route, routeConfidence, lit, preview, focus]);
   useEffect(() => {
     scene.current?.preview(preview);
   }, [city, preview]);
@@ -195,7 +207,7 @@ export default function Workspace({
           {repo.name}　{repo.branch}
         </span>
         <SearchRegion open={search}>
-          <SearchBox />
+          <SearchBox onCommit={onSearchCommit} />
         </SearchRegion>
         <SearchKey />
         <button onClick={native}>{t.nativeMap}</button>
@@ -225,7 +237,18 @@ export default function Workspace({
           <aside ref={pane} className="bw-pane" aria-label={title}>
             <div className="bw-heading">
               <b>{title}</b>
-              <button aria-label={t.close} onClick={() => show()}>
+              <button
+                aria-label={t.close}
+                onClick={() => show()}
+                onKeyDown={(event) => {
+                  // At narrow widths Inspect takes focus after the first Enter.
+                  if (page === "Inspect" && event.key === "Enter" && !event.repeat &&
+                      scene.current?.zoomEntered(event.timeStamp)) {
+                    event.preventDefault();
+                    show();
+                  }
+                }}
+              >
                 ×
               </button>
             </div>
@@ -249,7 +272,10 @@ export default function Workspace({
                       onChange={(e) => setFilter(e.target.value)}
                     />
                     <p>{t.files(filtered.length)}</p>
-                    <FileList items={filtered} pick={select} />
+                    {page === "Outline" ? (
+                      <BlockOutline files={filtered} metrics={metrics} heightMeans={info?.heightMeans}
+                        incoming={files?.incoming} outgoing={files?.outgoing} pick={select} />
+                    ) : <FileList items={filtered} pick={select} />}
                   </>
                 ) : page === "Flows" ? (
                   <Flows flow={flow} city={city} selected={current?.path} />

@@ -1,5 +1,8 @@
+import type { Confidence } from "../api/bindings.ts";
 import type { LinkRow } from "../api/frame.ts";
 import type { City } from "./geometry.ts";
+
+export const strength: Record<Confidence, number> = { possible: 0, likely: 1, resolved: 2, exact: 3 };
 
 export function fileLookup(city?: City) {
   const byPath = new Map(city?.blocks.map((file) => [file.path, file.id]));
@@ -13,13 +16,19 @@ export function connectedFiles(
   selected: string,
   includePossible: boolean,
 ) {
-  const incoming = new Set<string>();
-  const outgoing = new Set<string>();
+  const incomingConfidence = new Map<string, Confidence>();
+  const outgoingConfidence = new Map<string, Confidence>();
   for (const row of rows) {
-    if (!row.direction || row.edgeKind === "changesWith") continue;
+    if (!row.direction || !row.confidence || row.edgeKind === "changesWith") continue;
     if (!includePossible && row.confidence === "possible") continue;
     const id = find(row);
-    if (id && id !== selected) (row.direction === "in" ? incoming : outgoing).add(id);
+    if (!id || id === selected) continue;
+    const map = row.direction === "in" ? incomingConfidence : outgoingConfidence;
+    const previous = map.get(id);
+    if (!previous || strength[row.confidence] > strength[previous]) map.set(id, row.confidence);
   }
-  return { incoming, outgoing };
+  return {
+    incoming: new Set(incomingConfidence.keys()), outgoing: new Set(outgoingConfidence.keys()),
+    incomingConfidence, outgoingConfidence,
+  };
 }

@@ -7,7 +7,8 @@ import { createApi, type Api, type NameAnswer, type NameHit } from "../api/clien
 import { createMockBackend } from "../api/mock/index";
 import { applyEvent } from "../state/reduce";
 import { atlasStore, createAtlasStore } from "../state/store";
-import { forgetLastQuery, SearchBox, SearchButton, SearchKey } from "./SearchBox";
+import { forgetLastQuery, SearchBox, SearchButton, SearchKey, useSearchReselect } from "./SearchBox";
+import { useSelection } from "../state/selectors";
 import type { KeyValue } from "./recent";
 
 const held = vi.hoisted(() => ({ api: undefined as unknown as Api }));
@@ -30,7 +31,7 @@ async function settle(ms = 20) {
   });
 }
 
-async function open(scenario = "small", storage = memory()) {
+async function open(scenario = "small", storage = memory(), refocus = () => {}) {
   const api = createApi(createMockBackend(scenario));
   held.api = api;
   // This file tests names (#466): the topic rows of a plain word (#485) are tested in SearchResults.dom.test.tsx and arrive on their own timing.
@@ -41,10 +42,14 @@ async function open(scenario = "small", storage = memory()) {
   });
   atlasStore.setState({ mirror: snapshot, connection: "live" });
   await settle(30);
+  function Search() {
+    const onCommit = useSearchReselect(useSelection()?.id, refocus);
+    return <SearchBox storage={storage} onCommit={onCommit} />;
+  }
   render(
     <>
       <SearchKey />
-      <SearchBox storage={storage} />
+      <Search />
     </>,
   );
   await settle();
@@ -213,6 +218,27 @@ test("the arrow keys move through the rows and preview each node; Enter selects 
   expect(previews().at(-1)).toEqual({ node: null, restore: false });
   expect(atlasStore.getState().local.searchOpen).toBe(false);
   expect(atlasStore.getState().mirror?.selection?.id).toBe(id(1));
+});
+
+test("Enter refocuses an already selected hit, Escape only restores the preview", async () => {
+  const refocus = vi.fn();
+  const { api } = await open("small", memory(), refocus);
+  const fly = vi.spyOn(api, "flyTo");
+  for (const action of ["select", "escape", "reselect"]) {
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    await type("lib");
+    if (action === "escape") {
+      key("ArrowDown");
+      await settle();
+      key("Escape");
+    } else {
+      key("Enter");
+    }
+    await settle();
+    expect(refocus).toHaveBeenCalledTimes(action === "reselect" ? 1 : 0);
+  }
+  expect(previews().at(-1)).toEqual({ node: null, restore: true });
+  expect(fly).toHaveBeenCalledTimes(2);
 });
 
 test("a symbol row flies to the symbol", async () => {

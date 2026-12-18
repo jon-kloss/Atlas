@@ -1,9 +1,10 @@
 import { test, expect } from "./fixtures";
 
-test("the idle map keeps file labels stable through a pointer press", async ({ page }) => {
+test("the idle map keeps file labels stable through a pointer press", async ({ page, shot }) => {
   await page.goto("/?mock=small&blocks");
   const label = page.locator(".block-labels").getByRole("button", { name: "main.rs", exact: true });
   await expect(label).toBeVisible();
+  await shot("blocks-file-labels");
   await label.click({ delay: 100 });
   await expect(page.locator(".bw-pane")).toContainText("src/main.rs");
   await page.getByRole("button", { name: "Ask", exact: true }).click();
@@ -15,7 +16,7 @@ test("the idle map keeps file labels stable through a pointer press", async ({ p
   await expect(page.locator(".bw-row")).toContainText("src/main.rs · L2");
 });
 
-test("block map connects visible files, the inspector, local questions and a paused flow", async ({ page }) => {
+test("block map connects visible files, the inspector, local questions and a paused flow", async ({ page, shot }) => {
   await page.goto("/?mock=search&blocks");
   const pane = page.locator(".bw-pane");
   const button = (name: string) => page.getByRole("button", { name, exact: true });
@@ -25,6 +26,7 @@ test("block map connects visible files, the inspector, local questions and a pau
   await expect(canvas).toBeVisible();
   const ask = page.getByRole("textbox", { name: "Ask Atlas" });
   expect((await ask.boundingBox())!.y).toBeLessThan((await canvas.boundingBox())!.y);
+  await shot("blocks-repository");
   await page.keyboard.press("Control+f");
   await page.getByLabel("Filter file paths").fill("crates/cli/tests/args_binary.rs");
   await pane.locator(".bw-row").first().click();
@@ -66,7 +68,7 @@ test("block map connects visible files, the inspector, local questions and a pau
   await expect(page.locator(".region-tool-panel")).toBeVisible();
 });
 
-test("keyboard navigation opens a file without shrinking the map at minimum width", async ({ page }) => {
+test("keyboard navigation opens a file without shrinking the map at minimum width", async ({ page, shot }) => {
   await page.setViewportSize({ width: 1024, height: 640 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/?mock=small&blocks");
@@ -84,13 +86,14 @@ test("keyboard navigation opens a file without shrinking the map at minimum widt
   await expect(page.locator(".bw-pane")).toBeVisible();
   await expect(page.getByRole("button", { name: "Close panel" })).toBeFocused();
   expect((await canvas.boundingBox())!.width).toBe(width);
+  await shot("blocks-narrow-inspector");
   await page.keyboard.press("Escape");
   await expect(canvas).toBeFocused();
   await page.keyboard.press("2");
   await expect(page.getByRole("button", { name: "3D", exact: true })).toBeVisible();
 });
 
-test("search previews restore the camera and a committed file lights both directions", async ({ page }) => {
+test("search previews restore the camera and a committed file lights both directions", async ({ page, shot }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/?mock=search&blocks");
   const canvas = page.getByLabel("Interactive file blocks");
@@ -114,6 +117,36 @@ test("search previews restore the camera and a committed file lights both direct
   }
   await expect(canvas).toHaveAttribute("data-incoming", /^[1-9]/);
   await expect(canvas).toHaveAttribute("data-outgoing", /^[1-9]/);
+  const selected = await position();
+  await canvas.focus();
+  await page.keyboard.press("d");
+  await expect.poll(position).not.toEqual(selected);
+  await page.keyboard.press("Control+k");
+  await search.fill("args_binary");
+  await expect(results).toContainText("args_binary.rs");
+  await search.press("Enter");
+  await expect.poll(position).toEqual(selected);
   await page.getByLabel("Map legend").click();
   await expect(page.getByLabel("Include possible connections")).toBeVisible();
+  await shot("blocks-connections");
+});
+
+test("two Enter presses zoom through the narrow inspector and Outline sorts the current files", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await page.goto("/?mock=small&blocks");
+  const canvas = page.getByLabel("Interactive file blocks");
+  await expect(canvas).toHaveAttribute("data-zoom", "1");
+  await canvas.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(canvas).not.toHaveAttribute("data-zoom", "1");
+  await page.getByRole("button", { name: "Outline", exact: true }).click();
+  const table = page.getByRole("table");
+  await table.getByRole("button", { name: "Lines" }).click();
+  await expect(table.getByRole("columnheader", { name: /Lines/ })).toHaveAttribute("aria-sort", "descending");
+  await page.getByLabel("Filter file paths").fill("main.rs");
+  await expect(table.getByRole("rowheader")).toHaveCount(1);
+  await table.getByRole("button", { name: /main.rs/ }).click();
+  await expect(page.locator(".bw-pane")).toContainText("src/main.rs");
 });

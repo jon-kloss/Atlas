@@ -4,9 +4,10 @@ import { mapTakesTab } from "../input/tabRule";
 import { blockSceneStrings as strings } from "../strings/blocksScene";
 import type { Block, City, Plot } from "./geometry";
 import {
-  frameTiles, heightOf, MAX_BUILDINGS, MAX_LABELS, nearest, restoreView, ribbons, styleTree,
+  PRIORITY, routeStart, frameTiles, heightOf, MAX_BUILDINGS, MAX_LABELS, nearest, restoreView, ribbons, styleTree,
   tileTree, viewport, visibleIds, type Display, type MapView, type Point, type Projected, type Tile,
 } from "./scenePlan";
+import { attachMapInput } from "./mapInput";
 import { ribbonLayer } from "./sceneRibbons";
 
 export type { Display, LabelMode, MapView } from "./scenePlan";
@@ -19,6 +20,7 @@ export function createScene(
   failed: () => void,
   previous?: MapView,
   clear?: () => void,
+  navigate: (delta: -1 | 1) => void = () => {},
 ) {
   const tree = tileTree(city);
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
@@ -75,12 +77,13 @@ export function createScene(
   let tiles: Tile[] = [];
   let projected: Projected[] = [];
   let focused: Tile | undefined;
-  let drag: { x: number; y: number; orbit: boolean; start: typeof view; moved: boolean } | undefined;
+  let drag = false;
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const events = new AbortController();
   const signal = events.signal;
   canvas.addEventListener("webglcontextlost", failed, { signal });
 
+  let flightStart = 0;
   function schedule() {
     if (!frame) frame = requestAnimationFrame(draw);
   }
@@ -95,7 +98,7 @@ export function createScene(
   resizeObserver.observe(host);
   const size = Math.max(city.width, city.depth, 1);
   function target(item: Point, span: number) {
-    Object.assign(goal, { x: item.x, z: item.z, zoom: Math.max(1, size / span) });
+    Object.assign(goal, { x: item.x, z: item.z, zoom: Math.max(span === 5 ? 1.6 : 1, size / span) });
     schedule();
   }
   function center(item?: Point, span = 9) {
@@ -127,6 +130,7 @@ export function createScene(
   function submit() {
     const ground = new Set<Plot>();
     const dim = options.lit.size || options.incoming || options.outgoing;
+    const raised = options.flat ? { ...options, flat: false } : options;
     tiles.forEach((t, i) => {
       if (t.plot && ground.size + tiles.length < MAX_BUILDINGS) ground.add(t.plot);
       obj.position.set(t.x, t.height / 2, t.z);
@@ -136,12 +140,12 @@ export function createScene(
       const metric = options.metrics?.get(t.sample.id);
       if (metric) color.set(metric.color);
       else color.set(0x657084).lerp(high, t.sample.height / 5);
-      if (t.priority === 5) color.set(0xffc067);
-      else if (t.priority === 4) color.set(0xf3f9ff);
-      else if (t.priority === 3) color.set(0x64e6c1);
-      else if (t.priority === 2) color.set(0x6fdcff);
-      else if (t.priority === 1) color.set(0xffc067);
-      else if (dim) color.multiplyScalar(0.34);
+      if (options.flat) color.multiplyScalar(0.36 + 0.64 * heightOf(t.sample, raised) / 5);
+      if (t.priority === PRIORITY.selection) color.set(0xffc067);
+      else if (t.priority === PRIORITY.preview) color.set(0xf3f9ff);
+      else if (t.priority === PRIORITY.incoming) color.set(0x6fdcff);
+      else if (t.priority === PRIORITY.outgoing) color.set(0xffc067);
+      else if (t.priority === PRIORITY.normal && dim) color.multiplyScalar(0.34);
       buildings.setColorAt(i, color);
     });
     buildings.count = tiles.length;
@@ -176,6 +180,7 @@ export function createScene(
     center(t, Math.min(size / (goal.zoom * 1.5), Math.max(t.width, t.depth) + 2));
   }
   function drawLabels() {
+    const activeLabel = labels.contains(document.activeElement) ? (document.activeElement as HTMLButtonElement) : null;
     const occupied: number[][] = [];
     const fragment = document.createDocumentFragment();
     function label(item: Point, y: number, text: string, title: string, click: () => void, active = false) {
@@ -212,7 +217,7 @@ export function createScene(
       const b = id && city.byId.get(id);
       if (b) fileLabel(b, b.name, true);
     }
-    for (let i = 0; i < options.route.length && occupied.length < MAX_LABELS; i++) {
+    for (let i = routeStart(options, MAX_LABELS); i < options.route.length && occupied.length < MAX_LABELS; i++) {
       const b = city.byId.get(options.route[i]);
       if (b) fileLabel(b, strings.step(i + 1, b.name), true);
     }
@@ -232,15 +237,20 @@ export function createScene(
       }
     }
     labels.replaceChildren(fragment);
+    if (activeLabel) {
+      const match = Array.from(labels.querySelectorAll("button")).find((b) => b.title === activeLabel.title);
+      (match ?? canvas).focus({ preventScroll: true });
+    }
     canvas.dataset.labels = String(occupied.length);
   }
 
-  function draw() {
+  function draw(now: number) {
     frame = 0;
+    if (!flightStart) flightStart = now;
     let moving = false;
     for (const key of ["x", "z", "zoom", "yaw", "pitch"] as const) {
       const gap = goal[key] - view[key];
-      if (motion.matches || Math.abs(gap) < 0.0005 || drag) view[key] = goal[key];
+      if (motion.matches || now - flightStart >= 800 || Math.abs(gap) < 0.0005 || drag) view[key] = goal[key];
       else {
         view[key] += gap * 0.22;
         moving = true;
@@ -285,7 +295,10 @@ export function createScene(
       outgoing: lines.filter((l) => l.kind === "outgoing").length,
     });
     if (moving) schedule();
-    else if (!drag && tree) visible(visibleIds(tree, inView));
+    else {
+      flightStart = 0;
+      if (!drag && tree) visible(visibleIds(tree, inView));
+    }
   }
 
   function ground(dx: number, dy: number) {
@@ -325,96 +338,54 @@ export function createScene(
     if (pos && tile) tip(describe(tile), pos.x, pos.y);
   }
   canvas.addEventListener("blur", () => focusTile(), { signal });
-  canvas.addEventListener(
-    "wheel",
-    (e) => {
-      e.preventDefault();
-      focusTile();
-      zoom(Math.exp(T.MathUtils.clamp(-e.deltaY * 0.0017, -0.6, 0.6)), e.offsetX, e.offsetY);
+  attachMapInput(canvas, signal, {
+    focus: () => focusTile(),
+    dragging(active) {
+      if (active && !drag) Object.assign(goal, view);
+      drag = active;
+      if (!drag) schedule();
     },
-    { passive: false, signal },
-  );
-  canvas.addEventListener("contextmenu", (e) => e.preventDefault(), { signal });
-  canvas.addEventListener(
-    "pointerdown",
-    (e) => {
-      if (e.button > 2) return;
-      canvas.setPointerCapture(e.pointerId);
-      focusTile();
-      drag = { x: e.clientX, y: e.clientY, orbit: e.shiftKey || e.button === 2, start: { ...view }, moved: false };
+    hover(e) {
+      if (focused || drag) return;
+      const hovered = e && hit(e);
+      if (e && hovered) tip(describe(hovered), e.offsetX, e.offsetY);
+      else tooltip.hidden = true;
     },
-    { signal },
-  );
-  let hoverFrame = 0;
-  canvas.addEventListener(
-    "pointermove",
-    (e) => {
-      if (drag) {
-        const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-        if (Math.abs(dx) + Math.abs(dy) < 4 && !drag.moved) return;
-        drag.moved = true;
-        const d = ground(dx, dy);
-        if (drag.orbit) {
-          goal.yaw = drag.start.yaw - dx / 150;
-          goal.pitch = T.MathUtils.clamp(drag.start.pitch + dy / 180, 0.32, 1.53);
-        } else {
-          goal.x = drag.start.x - d.x;
-          goal.z = drag.start.z - d.z;
-        }
-        schedule();
-        return;
-      }
-      cancelAnimationFrame(hoverFrame);
-      hoverFrame = requestAnimationFrame(() => {
-        if (drag || focused) return;
-        const hovered = hit(e);
-        if (hovered) tip(describe(hovered), e.offsetX, e.offsetY);
-        else tooltip.hidden = true;
-      });
-    },
-    { signal },
-  );
-  canvas.addEventListener(
-    "pointerleave",
-    () => {
-      cancelAnimationFrame(hoverFrame);
-      if (!focused) tooltip.hidden = true;
-    },
-    { signal },
-  );
-  canvas.addEventListener(
-    "pointercancel",
-    () => {
-      drag = undefined;
+    pan(dx, dy) {
+      const d = ground(dx, dy);
+      goal.x -= d.x;
+      goal.z -= d.z;
       schedule();
     },
-    { signal },
-  );
-  canvas.addEventListener(
-    "pointerup",
-    (e) => {
-      if (drag && !drag.moved && !drag.orbit) {
-        const tile = hit(e);
-        if (e.button === 1) center();
-        else if (tile) activate(tile);
-        else clear?.();
-      }
-      drag = undefined;
+    zoom,
+    rotate(radians) {
+      goal.yaw += radians;
       schedule();
     },
-    { signal },
-  );
-  canvas.addEventListener(
-    "dblclick",
-    (e) => {
+    tilt(pixels) {
+      goal.pitch = T.MathUtils.clamp(goal.pitch + pixels / 180, 0.32, 1.53);
+      schedule();
+    },
+    click(e, double) {
       const tile = hit(e);
-      if (!tile) zoom(0.5);
-      else if (!tile.children) center(tile, 5);
+      if (double) {
+        if (!tile) zoom(0.5);
+        else if (!tile.children) center(tile, 5);
+      } else if (tile) activate(tile);
+      else clear?.();
     },
-    { signal },
-  );
+    fit: () => center(),
+    navigate,
+  });
 
   let lastEnter = 0;
+  let entered: Tile | undefined;
+  function zoomEntered(time: number) {
+    if (!entered || !lastEnter || time - lastEnter >= 500) return false;
+    center(entered, 5);
+    entered = undefined;
+    return true;
+  }
   canvas.addEventListener(
     "keydown",
     (e) => {
@@ -433,9 +404,11 @@ export function createScene(
         const tile = focused ?? nearest(projected, middle);
         if (!tile) return;
         focusTile(tile);
-        if (!tile.children && lastEnter && e.timeStamp - lastEnter < 500) center(tile, 5);
-        else activate(tile);
-        lastEnter = e.timeStamp;
+        if (tile !== entered || !zoomEntered(e.timeStamp)) {
+          entered = tile.children ? undefined : tile;
+          lastEnter = e.timeStamp;
+          activate(tile);
+        }
       } else if (key === Key.home) center();
       else if (key === Key.zoomIn) zoom(1.4);
       else if (key === Key.zoomOut) zoom(1 / 1.4);
@@ -473,10 +446,12 @@ export function createScene(
     preview,
     zoom,
     saveView,
+    zoomEntered,
+    ownsFocus: () => document.activeElement === canvas || labels.contains(document.activeElement),
+    focus: () => canvas.focus({ preventScroll: true }),
     dispose() {
       events.abort();
       cancelAnimationFrame(frame);
-      cancelAnimationFrame(hoverFrame);
       resizeObserver.disconnect();
       cube.dispose();
       material.dispose();

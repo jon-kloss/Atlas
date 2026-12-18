@@ -1,6 +1,7 @@
+import type { Confidence } from "../api/bindings";
 import type { City } from "./geometry";
 
-export type Item = { id: string; path: string; detail?: string; line?: number };
+export type Item = { id: string; path: string; detail?: string; line?: number; confidence?: Confidence | null };
 
 // Accept an absolute frame only under the open repository. A relative or
 // home-shortened root label cannot establish where an absolute path starts.
@@ -26,10 +27,25 @@ export function extractReferences(city: City, input: string, diff: boolean, root
   const byPath = new Map(city.blocks.map((b) => [b.path, b]));
   const seen = new Set<string>();
   const rows: Item[] = [];
+  let oldLines = 0, newLines = 0;
   for (const line of input.split(/\r?\n/)) {
     let path: string | undefined;
     let number: number | undefined;
     if (diff) {
+      // A deleted "-- a/..." or added "++ b/..." looks exactly like a
+      // header. Count both sides so plain unified diffs can span files.
+      const hunk = line.match(/^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/);
+      if (hunk) {
+        oldLines = Number(hunk[1] ?? 1);
+        newLines = Number(hunk[2] ?? 1);
+        continue;
+      }
+      if (line.startsWith("diff --git ")) oldLines = newLines = 0;
+      if (oldLines > 0 || newLines > 0) {
+        if (line.startsWith(" ") || line.startsWith("-")) oldLines--;
+        if (line.startsWith(" ") || line.startsWith("+")) newLines--;
+        continue;
+      }
       path = diffPath(line);
     } else {
       const frame = line.trim().replace(/^at\s+/, "").replace(/^[^()]*\((.*)\)$/, "$1");

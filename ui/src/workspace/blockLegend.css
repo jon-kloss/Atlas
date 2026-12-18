@@ -42,7 +42,7 @@
   content: "";
   display: inline-block;
   width: 16px;
-  border-top: 2px dashed var(--block-incoming);
+  border-top: 2px solid var(--block-incoming);
   margin: 0 5px 3px 0;
 }
 .bw-directions span + span::before {
