@@ -178,6 +178,12 @@ pub trait LangState: Send + Sync + Any {
         false
     }
 
+    /// [`Prepared::weak_unit_match`].
+    fn weak_unit_match(&self, repo: &Repo, r: &Reference, target: SymRef) -> bool {
+        let _ = (repo, r, target);
+        false
+    }
+
     /// [`Prepared::sees`].
     fn sees(&self, repo: &Repo, file: FileIdx, def: FileIdx) -> bool {
         let _ = (repo, file, def);
@@ -280,6 +286,10 @@ impl Prepared for Bound<'_> {
         self.state.weak_name_match(self.repo, file, r)
     }
 
+    fn weak_unit_match(&self, r: &Reference, target: SymRef) -> bool {
+        self.state.weak_unit_match(self.repo, r, target)
+    }
+
     fn fallback_target(&self, file: &FileInput, r: &Reference, target: SymRef) -> bool {
         self.state.fallback_target(self.repo, file, r, target)
     }
@@ -323,6 +333,10 @@ impl Prepared for Owned<'_> {
         self.state.weak_name_match(self.repo, file, r)
     }
 
+    fn weak_unit_match(&self, r: &Reference, target: SymRef) -> bool {
+        self.state.weak_unit_match(self.repo, r, target)
+    }
+
     fn fallback_target(&self, file: &FileInput, r: &Reference, target: SymRef) -> bool {
         self.state.fallback_target(self.repo, file, r, target)
     }
@@ -359,6 +373,13 @@ pub trait Prepared: Sync + Send {
     /// bug #537). By default false.
     fn weak_name_match(&self, file: &FileInput, r: &Reference) -> bool {
         let _ = (file, r);
+        false
+    }
+
+    /// Whether a unique name visible only through membership in the same
+    /// unit is Possible. Same-file and import matches skip this check.
+    fn weak_unit_match(&self, r: &Reference, target: SymRef) -> bool {
+        let _ = (r, target);
         false
     }
 

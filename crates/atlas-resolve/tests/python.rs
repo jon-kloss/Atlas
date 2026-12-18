@@ -609,6 +609,67 @@ fn resolved(edges: &[String], from: &str, to: &str) -> bool {
     has(edges, &format!("Calls Resolved {from} -> {to}"))
 }
 
+/// Issue #585. The only calls into ListMixin at runtime are from typed,
+/// imported and forward. The calls in fill operate on a builtin list.
+#[test]
+fn unique_method_names_on_unknown_receivers() {
+    let e = edges_of(&[
+        ("pyproject.toml", ""),
+        (
+            "mutable_list.py",
+            "class ListMixin:
+    def extend(self, items):
+        pass
+
+    def insert(self, index, item):
+        pass
+",
+        ),
+        (
+            "helpers.py",
+            "def fill(x):
+    x.extend([1])
+    x.insert(0, 2)
+
+def forward(x):
+    x.extend([3])
+",
+        ),
+        (
+            "use.py",
+            "from mutable_list import ListMixin
+from helpers import fill, forward
+
+def typed(x: ListMixin):
+    x.extend([4])
+
+def imported(x):
+    x.insert(0, 5)
+
+fill([])
+forward(ListMixin())
+typed(ListMixin())
+imported(ListMixin())
+",
+        ),
+    ]);
+    let calls: Vec<_> = e
+        .iter()
+        .filter(|line| line.contains(" -> mutable_list.py#ListMixin."))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            "Calls Likely use.py#imported -> mutable_list.py#ListMixin.insert",
+            "Calls Possible helpers.py#fill -> mutable_list.py#ListMixin.extend",
+            "Calls Possible helpers.py#fill -> mutable_list.py#ListMixin.insert",
+            "Calls Possible helpers.py#forward -> mutable_list.py#ListMixin.extend",
+            "Calls Resolved use.py#typed -> mutable_list.py#ListMixin.extend",
+        ]
+    );
+}
+
 #[test]
 fn module_global_bound_once_is_typed_and_twice_is_not() {
     let e = edges_of(&[

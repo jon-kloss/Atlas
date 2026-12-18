@@ -38,6 +38,9 @@
 //!   in the class's method resolution order. When it gives up, `self.x()`
 //!   and `cls.x()` resolve to a member of the nearest enclosing class of
 //!   the same file, and other calls go on to the core's fallbacks.
+//!   A unique method reached only through unit membership is Possible
+//!   for a qualified call: `x.extend()` may be a builtin list operation
+//!   even if only one class in the unit defines `extend` (issue #585).
 //!   A function or class defined inside a function or method is never a
 //!   target of those fallbacks, from a file of any language (issue #461):
 //!   only the same-file step reaches it.
@@ -357,6 +360,13 @@ impl LangState for PyState {
 
     fn value_receiver(&self, repo: &Repo, file: &FileInput, r: &Reference) -> bool {
         PyPrepared { repo, st: self }.value_receiver(file, r)
+    }
+
+    fn weak_unit_match(&self, repo: &Repo, r: &Reference, target: SymRef) -> bool {
+        r.kind == RefKind::Call
+            && !r.qualifier.is_empty()
+            && repo.file(target.file).lang == Lang::Python
+            && repo.symbol(target).kind == SymbolKind::Method
     }
 
     fn fallback_target(

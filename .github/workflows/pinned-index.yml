@@ -1,0 +1,82 @@
+name: Pinned index checks
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/pinned-index.yml'
+      - 'crates/atlas-parse/src/lang/mod.rs'
+      - 'crates/atlas-parse/src/lang/rust.rs'
+      - 'crates/atlas-index/src/tests_edges.rs'
+      - 'crates/atlas-resolve/src/lang/python/**'
+      - 'crates/atlas-resolve/tests/compare_receivers.py'
+      - 'testdata/golden/django.*'
+      - 'testdata/golden/ripgrep.*'
+      - 'testdata/golden/tokio.*'
+      - 'testdata/golden/excalidraw.*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pinned-index-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  snapshots:
+    name: Verify pinned repository snapshots
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The first parent of the PR merge is its base, used for comparison.
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - uses: Swatinem/rust-cache@v2
+      - name: Fetch the four pinned repositories as data only
+        run: |
+          echo "ATLAS_TEST_REPOS=$RUNNER_TEMP/repos" >> "$GITHUB_ENV"
+          cargo run --locked --release -p atlas-testrepos -- fetch \
+            ripgrep tokio django excalidraw --dir "$RUNNER_TEMP/repos"
+      - name: Collect baseline Python evidence when a comparison is requested
+        if: hashFiles('crates/atlas-resolve/tests/compare_receivers.py') != ''
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
+          cd "$RUNNER_TEMP/base"
+          git rev-parse HEAD
+          cargo run --locked --release -p atlas-cli --no-default-features -- \
+            index "$ATLAS_TEST_REPOS/django" --links --rebuild \
+            --cache-dir "$RUNNER_TEMP/base-cache" --dump "$RUNNER_TEMP/before.txt"
+      - name: Measure Rust test coverage from the index
+        run: |
+          cargo test --locked --release -p atlas-index --test tests_edges \
+            tested_files_on_test_repositories -- --ignored --nocapture
+      - name: Generate review copies outside the tracked snapshots
+        run: |
+          cargo build --locked --release -p atlas-cli --no-default-features
+          for repo in ripgrep tokio django excalidraw; do
+            target/release/atlas index "$ATLAS_TEST_REPOS/$repo" --links --rebuild \
+              --cache-dir "$RUNNER_TEMP/candidate-cache" --write-golden "$repo" \
+              --golden-dir target/pinned --dump "$RUNNER_TEMP/$repo.txt"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pinned-snapshots
+          path: target/pinned/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Compare Python receivers and landmarks
+        if: hashFiles('crates/atlas-resolve/tests/compare_receivers.py') != ''
+        run: |
+          python3 -I crates/atlas-resolve/tests/compare_receivers.py \
+            "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/django.txt"
+      - name: Check every generated file against its committed snapshot
+        run: |
+          result=0
+          for repo in ripgrep tokio django excalidraw; do
+            for ext in summary.toml files.txt sample.txt; do
+              cmp "testdata/golden/$repo.$ext" "target/pinned/$repo.$ext" || result=1
+            done
+          done
+          exit "$result"
