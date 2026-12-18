@@ -11,6 +11,7 @@ use tauri::Manager;
 
 use super::{MainThreadState, MapRenderer, city_bounds};
 use crate::api::NodePaths;
+use crate::repo::labels::{apply_scene, clear_scene};
 use crate::repo::live::Watching;
 use crate::repo::nodes::{Lookup, SharedPaths};
 use crate::repo::pipeline::ColdIndex;
@@ -63,8 +64,7 @@ impl MainThreadState {
         self.repo.focus_on = false;
         self.record_recent(&root);
         if let Some(map) = self.map.as_mut() {
-            map.set_label_source(None);
-            map.clear();
+            clear_scene(map);
         }
         // Another city: no places, flights or layout from the last one,
         // and nothing lit (#348).
@@ -291,12 +291,10 @@ impl MainThreadState {
                         self.session.set_nav_scene(snap.data.clone());
                     }
                 }
-                if let Some(map) = self.map.as_mut() {
-                    if let Err(e) = map.apply(&batch, now_ms) {
-                        eprintln!("atlas-app: scene batch {} refused: {e}", batch.version);
-                    } else if let Some(source) = labels {
-                        map.set_label_source(Some(source));
-                    }
+                if let Some(map) = self.map.as_mut()
+                    && let Err(e) = apply_scene(map, &batch, labels, now_ms)
+                {
+                    eprintln!("atlas-app: scene batch {} refused: {e}", batch.version);
                 }
             }
             RepoUpdate::City { extent, world, .. } => {

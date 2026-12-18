@@ -4,7 +4,7 @@ import { OrthographicCamera } from "three";
 import { layoutCity, saveLayout } from "./geometry.ts";
 import { ribbonLayer } from "./sceneRibbons.ts";
 import {
-  frameTiles, markedFiles, MAX_BUILDINGS, nearest, restoreView, ribbons, styleTree, tileTree, viewport, visibleIds,
+  frameTiles, MAX_BUILDINGS, nearest, offerLabels, restoreView, ribbons, styleTree, tileTree, viewport, visibleIds,
   type Display,
 } from "./scenePlan.ts";
 
@@ -20,11 +20,46 @@ test("overview marks follow measured file ids even inside a group and clear on r
     ["3", { ...metric, height: 5 }],
     ["removed", { ...metric, landmark: true }],
   ]);
-  assert.equal(frameTiles(tileTree(city)!, () => true, 0.1).length, 1);
-  assert.deepEqual(markedFiles(city, metrics), {
-    landmarks: [city.byId.get("1")], hubs: [city.byId.get("2")],
-  });
-  assert.deepEqual(markedFiles(city, new Map([["1", metric]])), { landmarks: [], hubs: [] });
+  const tree = tileTree(city)!;
+  styleTree(tree, { ...defaults, metrics }, new Set());
+  const tiles = frameTiles(tree, () => true, 0.1);
+  assert.equal(tiles.length, 1);
+  function candidates(mode: Display["labels"], slots = 60) {
+    const offered: string[] = [];
+    offerLabels(tiles, () => true, mode, 0.1, (t, kind) => {
+      offered.push(kind === "file" || kind === "hub" ? t.sample.id : kind);
+    }, () => offered.length >= slots);
+    return offered;
+  }
+  assert.deepEqual(candidates("Auto"), ["1", "folder", "2"]);
+  assert.deepEqual(candidates("Auto", 2), ["1", "folder"]);
+  assert.deepEqual(candidates("Off"), []);
+  assert.deepEqual(candidates("Folders"), ["folder"]);
+  assert.deepEqual(candidates("Files"), ["1", "2", "group"]);
+  styleTree(tree, defaults, new Set());
+  assert.deepEqual(candidates("Auto"), ["folder"]);
+});
+
+test("colliding hubs cannot consume unbounded placement attempts", () => {
+  const city = layoutCity(Array.from({ length: 1000 }, (_, i) => row(i)));
+  const metrics = new Map(city.blocks.map((b) => [b.id, { height: 1, color: "#000", hub: true, landmark: false }]));
+  const tree = tileTree(city)!;
+  styleTree(tree, { ...defaults, metrics }, new Set());
+  const attempts: string[] = [];
+  offerLabels([tree], () => true, "Auto", 1, (t, kind) => {
+    if (kind === "hub") attempts.push(t.sample.id);
+  }, () => false);
+  assert.equal(attempts.length, 10);
+  const leaves = frameTiles(tree, () => true, 64);
+  const files = new Set<string>();
+  let marked = 0;
+  offerLabels(leaves, () => true, "Files", 64, (t, kind) => {
+    if (kind === "hub") marked++;
+    assert.ok(!files.has(t.sample.id));
+    files.add(t.sample.id);
+  }, () => false);
+  assert.equal(marked, 10);
+  assert.equal(files.size, city.blocks.length);
 });
 
 test("an earlier-sorting file reuses a deletion and overflow never repacks surviving files", () => {

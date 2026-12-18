@@ -6,8 +6,30 @@ use std::sync::Arc;
 use atlas_core::NodeId;
 use atlas_graph::Graph;
 use atlas_layout::City;
+use atlas_render::MapRenderer;
 use atlas_scene::from_graph::{NameTable, OwnedSceneInput, names};
-use atlas_scene::{Floor, LabelKind, LabelSource, LabelTarget};
+use atlas_scene::{ApplyError, DiffBatch, Floor, LabelKind, LabelSource, LabelTarget};
+
+/// Install names only when their matching scene has been accepted. A batch
+/// without new names keeps the labeler's slots, fades and focus.
+pub fn apply_scene(
+    map: &mut MapRenderer,
+    batch: &DiffBatch,
+    labels: Option<Box<RepoLabels>>,
+    now_ms: f64,
+) -> Result<(), ApplyError> {
+    map.apply(batch, now_ms)?;
+    if let Some(source) = labels {
+        map.set_label_source(Some(source));
+    }
+    Ok(())
+}
+
+/// Release the previous repository's names as well as its geometry.
+pub fn clear_scene(map: &mut MapRenderer) {
+    map.set_label_source(None);
+    map.clear();
+}
 
 pub struct RepoLabels {
     city: Arc<City>,
@@ -20,10 +42,20 @@ impl RepoLabels {
         input: &OwnedSceneInput,
         overrides: &[(NodeId, String)],
     ) -> Box<Self> {
-        Box::new(Self {
-            city: input.source.city.clone(),
-            names: names(graph, input, overrides),
-        })
+        let city = input.source.city.clone();
+        let mut names = names(graph, input, overrides);
+        // Layout modules have their own ids. Each represents the directory
+        // directly holding its files, even if the graph has no such node.
+        for (module, name) in city.modules.iter().zip(&mut names.modules) {
+            if name.is_empty()
+                && module.child_count > 0
+                && let Some(&ix) = input.graph_ix.get(module.first_child as usize)
+                && let Some(dir) = graph.path(ix).rsplit(|&b| b == b'/').nth(1)
+            {
+                *name = String::from_utf8_lossy(dir).into_owned();
+            }
+        }
+        Box::new(Self { city, names })
     }
 }
 

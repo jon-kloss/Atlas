@@ -103,6 +103,12 @@ pub(super) enum Msg {
 /// dropping it stops the run even while the driver is busy.
 pub(super) type RunCancel = Arc<Mutex<Arc<AtomicBool>>>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ValueSource {
+    Connections,
+    History,
+}
+
 /// What the screen shows: the last good index.
 struct Shown {
     graph: Arc<Graph>,
@@ -1219,6 +1225,7 @@ impl State {
     /// Loads the symbols of every file, one group per top-level node (a
     /// unit, a module or a file outside both), and sends the floor table.
     fn floors(&mut self, graph: &mut Graph, input: &OwnedSceneInput) {
+        self.last_floors = None;
         let Some(store) = self.index.as_ref().and_then(Session::current) else {
             return;
         };
@@ -1651,7 +1658,7 @@ impl State {
                 self.git = Some(data);
                 // History metrics in the graph moved with them (the history
                 // run refreshes the live index's graph first).
-                self.values_arrived(false, |l| l.history() != LensHistory::None);
+                self.values_arrived(ValueSource::History);
                 // The page fetches the lens list again when told the new
                 // legends are in (a window switch fetches before they are).
                 self.emit(RepoUpdate::GitValues);
@@ -1722,7 +1729,7 @@ impl State {
                 // The new values first: the interface fetches the lens
                 // list again when it hears the measures are current.
                 if matches!(r, Ok(Some(_))) {
-                    self.measures_arrived();
+                    self.values_arrived(ValueSource::Connections);
                 }
                 if !self.links.measures_current {
                     self.links.measures_current = true;
@@ -1742,20 +1749,9 @@ impl State {
         }
     }
 
-    /// New measures are in the live index's graph (#444): the lenses that
-    /// read them (Structure's reach, Dependencies, Cycles, Unused) are sent
-    /// again, and their legends. A change still waiting to be shown brings
-    /// them with it instead; when the graph's file indexes moved since the
-    /// city was shown, an empty change is queued, so the next pass builds
-    /// the scene input from the new graph and brings them.
-    fn measures_arrived(&mut self) {
-        self.values_arrived(true, |l| l.def().uses_connections);
-    }
-
-    /// New values for the lenses `resend` names are in the live index's
-    /// graph or in the Git values: the shown lens is sent again when it is
-    /// one of them, and every legend.
-    fn values_arrived(&mut self, measured: bool, resend: fn(atlas_scene::LensId) -> bool) {
+    /// Refresh every legend and any lens that reads the new values. A
+    /// pending change brings its own fresh input and legends instead.
+    fn values_arrived(&mut self, source: ValueSource) {
         if self.pending.is_some() {
             return;
         }
@@ -1783,7 +1779,7 @@ impl State {
         s.graph = Arc::clone(&graph);
         // The first measure often finishes after the city is on screen.
         // A lens set alone cannot update the scene's landmark and hub spots.
-        let marks = if measured {
+        let marks = if source == ValueSource::Connections {
             s.input.refreshed_marks(&graph).map(|input| {
                 s.input = Arc::new(input);
                 s.input.source.clone()
@@ -1798,7 +1794,11 @@ impl State {
             git: git_values(&self.git),
             custom: self.custom.as_deref(),
         };
-        let values = resend(lens).then(|| lens_values_with(&graph, &s.input, lens, extras));
+        let resend = match source {
+            ValueSource::Connections => lens.def().uses_connections,
+            ValueSource::History => lens.history() != LensHistory::None,
+        };
+        let values = resend.then(|| lens_values_with(&graph, &s.input, lens, extras));
         let infos = super::lenses::lens_infos_with(
             &graph,
             &s.input,
@@ -2109,6 +2109,9 @@ impl State {
     /// the index so the live index never waits for it, and hands the
     /// interface a lookup that knows the symbols.
     fn reload_floors(&mut self) {
+        // A later marks-only update must never reapply strips indexed by
+        // the previous file order, even when the new table is empty.
+        self.last_floors = None;
         let Some(shown) = &self.shown else {
             return;
         };

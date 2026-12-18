@@ -9,12 +9,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use atlas_api::{IndexPhase, LensId};
+use atlas_app::repo::labels::{apply_scene, clear_scene};
 use atlas_app::repo::pipeline::ColdIndex;
 use atlas_app::repo::{
     OpenMode, OpenRepo, OpenTiming, RepoOptions, RepoUpdate, SHUTDOWN_LIMIT, validate_root,
 };
-use atlas_scene::SceneStage;
+use atlas_render::{MapCamera, MapRenderer, PhysicalSize, RenderTarget, Renderer, RendererOptions};
 use atlas_scene::diff::SceneDiff;
+use atlas_scene::{LabelKind, SceneStage};
 
 /// A small mixed repository: Rust, Python and a README, in three folders.
 fn fixture(root: &Path) {
@@ -241,6 +243,20 @@ fn connections_follow_the_city_and_load_again_warm() {
             OpenRepo::open(validate_root(root).unwrap(), options, Arc::new(|| {})).unwrap();
         let (mut ready, mut at_ready, mut links) = (None, None, Vec::new());
         let mut nodes = None;
+        // Linux CI requires lavapipe. Exercise the shell's actual receiver
+        // without a window or a wall-clock-dependent placement cutoff.
+        let required = std::env::var("ATLAS_REQUIRE_ADAPTER").as_deref() == Ok("1");
+        let mut map = required.then(|| {
+            let renderer = Renderer::new_blocking(
+                RenderTarget::Offscreen,
+                PhysicalSize::new(1280, 720),
+                RendererOptions::default(),
+            )
+            .unwrap();
+            let mut map = MapRenderer::new(renderer);
+            map.set_label_steps(Some(u32::MAX));
+            map
+        });
         let end = Instant::now() + Duration::from_secs(60);
         let done = |l: &Vec<atlas_app::repo::LinksUpdate>| {
             l.last().is_some_and(|l: &atlas_app::repo::LinksUpdate| {
@@ -259,6 +275,11 @@ fn connections_follow_the_city_and_load_again_warm() {
                     nodes = Some(n);
                 }
                 RepoUpdate::Nodes(n) => nodes = Some(n),
+                RepoUpdate::Scene(batch, source) => {
+                    if let Some(map) = &mut map {
+                        apply_scene(map, &batch, source, 0.0).unwrap();
+                    }
+                }
                 RepoUpdate::Links(l) => {
                     if ready.is_some() && at_ready.is_none() {
                         at_ready = Some(l.phase);
@@ -270,7 +291,29 @@ fn connections_follow_the_city_and_load_again_warm() {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(repo.session.shutdown(SHUTDOWN_LIMIT));
-        (ready.unwrap(), at_ready.unwrap(), links, nodes.unwrap())
+        // Both a late cold measurement and the warm scene must point at
+        // the real callee's name and id, before any edit to the repository.
+        let nodes = nodes.unwrap();
+        if let Some(mut map) = map {
+            let util = nodes.file_id_by_path("src/util.rs").unwrap();
+            let camera = MapCamera {
+                distance: 300.0,
+                ..MapCamera::default()
+            };
+            map.frame(&camera, 500.0);
+            map.frame(&camera, 800.0);
+            assert!(map.labels().len() <= 60);
+            let label = map
+                .labels()
+                .iter()
+                .find(|l| l.key.id == util.0 && l.key.kind == LabelKind::Landmark)
+                .expect("util.rs landmark");
+            assert_eq!(label.text, "util.rs");
+            assert!(label.alpha > 0.0);
+            clear_scene(&mut map);
+            assert!(map.labels().is_empty());
+        }
+        (ready.unwrap(), at_ready.unwrap(), links, nodes)
     };
     let (cold, at_ready, links, _) = open(&root);
     eprintln!("{}", cold.line());

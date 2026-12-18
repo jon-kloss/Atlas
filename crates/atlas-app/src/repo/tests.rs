@@ -1616,11 +1616,14 @@ fn block_flags(m: &Main, id: NodeId) -> u8 {
 #[test]
 fn new_measures_reach_the_lenses() {
     use atlas_api::LensScale;
-    let (_tmp, _root, _cache, mut m, ctl) = open_with_live(9);
+    let (_tmp, _root, _cache, mut m, ctl) = open_with_live(11);
     let id = row(&fake_path(4)).id;
     assert!(m.spots.is_empty());
     assert_eq!(block_flags(&m, id), 0);
     assert!(!label(&m, LabelKind::District, 0).1.is_empty());
+    let mut modules: Vec<_> = (0..3).map(|i| label(&m, LabelKind::Module, i).1).collect();
+    modules.sort();
+    assert_eq!(modules, ["m0", "m1", "m2"]);
     ctl.quietly(|w| {
         w.set_metrics(&[
             (id, atlas_core::MetricKey::FanOut, 4.0),
@@ -1656,9 +1659,20 @@ fn new_measures_reach_the_lenses() {
     m.repo.set_theme(atlas_api::Theme::Blueprint);
     m.until(LIMIT, |m| m.lens_sets > before);
     assert_eq!(label(&m, LabelKind::File, spot.file), file);
-    ctl.quietly(|w| w.set_metrics(&[(id, MetricKey::Reach, 0.0), (id, MetricKey::Hub, 0.0)]));
+    let higher: Vec<_> = (0..11)
+        .map(|i| row(&fake_path(i)).id)
+        .filter(|&other| other != id)
+        .map(|other| (other, MetricKey::Reach, 8.0))
+        .collect();
+    ctl.quietly(|w| {
+        w.delete_metrics(&[id], &[MetricKey::Hub])?;
+        w.set_metrics(&higher)
+    });
     ctl.links(vec![id], 0);
-    m.until(LIMIT, |m| m.spots.is_empty());
+    m.until(LIMIT, |m| m.spots.len() == 10);
+    for s in m.spots.iter() {
+        assert_ne!(label(&m, LabelKind::File, s.file).0, id);
+    }
     assert_eq!(block_flags(&m, id), 0);
     assert_eq!(label(&m, LabelKind::File, spot.file), file);
 }
