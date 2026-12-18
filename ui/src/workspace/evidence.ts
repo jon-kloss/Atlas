@@ -17,9 +17,10 @@ function headerPath(line?: string) {
   return line?.match(/^(?:---|\+\+\+) ([^\t]+)(?:\t.*)?$/)?.[1];
 }
 
-function diffPath(lines: string[], index: number) {
+function diffPath(lines: string[], index: number, unprefixed: string | undefined) {
   const line = lines[index];
   const path = headerPath(line);
+  if (unprefixed && (path === unprefixed || line.startsWith("diff --git "))) return unprefixed;
   if (!path) return line.match(/^diff --git a\/.+? b\/(.+)$/)?.[1];
   if (path === "/dev/null") return;
   // Plain unified diffs can have real top-level a/ and b/ directories.
@@ -37,6 +38,7 @@ export function extractReferences(city: City, input: string, diff: boolean, root
   const seen = new Set<string>();
   const rows: Item[] = [];
   let oldLines = 0, newLines = 0;
+  let unprefixed: string | undefined;
   const lines = input.split(/\r?\n/);
   for (const [index, line] of lines.entries()) {
     let path: string | undefined;
@@ -50,13 +52,21 @@ export function extractReferences(city: City, input: string, diff: boolean, root
         newLines = Number(hunk[2] ?? 1);
         continue;
       }
-      if (line.startsWith("diff --git ")) oldLines = newLines = 0;
+      if (line.startsWith("diff --git ")) {
+        oldLines = newLines = 0;
+        // With --no-prefix a new or deleted file repeats the same path
+        // here even when one of the unified headers is /dev/null.
+        const pair = line.slice("diff --git ".length);
+        const first = pair.slice(0, Math.floor(pair.length / 2));
+        unprefixed = pair === first + " " + first ? first : undefined;
+      }
       if (oldLines > 0 || newLines > 0) {
         if (line.startsWith(" ") || line.startsWith("-")) oldLines--;
         if (line.startsWith(" ") || line.startsWith("+")) newLines--;
         continue;
       }
-      path = diffPath(lines, index);
+      path = diffPath(lines, index, unprefixed);
+      if (line.startsWith("+++ ")) unprefixed = undefined;
     } else {
       const frame = line.trim().replace(/^at\s+/, "").replace(/^[^()]*\((.*)\)$/, "$1");
       const match = frame.match(/^(.+?):(\d+)(?::\d+)?$/);

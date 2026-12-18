@@ -30,6 +30,21 @@ test("a real folder named a or b in a plain unified diff is not a Git prefix", (
   }
 });
 
+test("Git additions and deletions keep real a/ and b/ directories with and without prefixes", () => {
+  const paths = layoutCity(["foo.rs", "b/foo.rs", "a/foo.rs"].map((path, id) => ({ path, id: String(id), value: 1 })));
+  for (const prefix of [true, false]) {
+    const a = prefix ? "a/" : "", b = prefix ? "b/" : "";
+    const diff = [
+      `diff --git ${a}b/foo.rs ${b}b/foo.rs`,
+      "new file mode 100644", "--- /dev/null", "+++ " + b + "b/foo.rs",
+      `diff --git ${a}a/foo.rs ${b}a/foo.rs`,
+      "deleted file mode 100644", "--- " + a + "a/foo.rs", "+++ /dev/null",
+    ];
+    assert.deepEqual(extractReferences(paths, diff.join("\n"), true, "/repo").map((r) => r.path),
+      ["b/foo.rs", "a/foo.rs"]);
+  }
+});
+
 test("diff content that resembles headers is ignored until the next file", () => {
   const diff = [
     "--- a/src/main.ts",
