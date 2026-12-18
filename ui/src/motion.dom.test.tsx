@@ -2,7 +2,6 @@ import { afterEach, expect, test, vi } from "vitest";
 import { motionPreference, watchMotion } from "./motion";
 
 afterEach(() => {
-  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -37,20 +36,40 @@ test("reports the initial match, follows changes in order and releases the liste
 });
 
 test("a failed startup report retries and disposal cancels outstanding retries", async () => {
-  vi.useFakeTimers();
+  // The shell freezes Object.prototype. Fake timers try to replace an
+  // inherited method, so capture only the retry callback and its handle.
+  const schedule = vi.fn((_run: () => void, _delay: number) => 42);
+  const cancel = vi.fn();
+  vi.stubGlobal("setTimeout", schedule);
+  vi.stubGlobal("clearTimeout", cancel);
   vi.spyOn(console, "warn").mockImplementation(() => {});
-  const setReducedMotion = vi.fn(async (_on: boolean) => {});
-  setReducedMotion.mockRejectedValueOnce(new Error("backend loading"));
+  let loading = true;
+  const setReducedMotion = vi.fn(async (_on: boolean) => {
+    if (loading) throw new Error("backend loading");
+  });
   const stop = watchMotion({ setReducedMotion });
-  await vi.advanceTimersByTimeAsync(500);
+  await Promise.resolve();
+  expect(schedule).toHaveBeenCalledWith(expect.any(Function), 500);
+  const retry = schedule.mock.calls[0][0];
+  retry();
+  await Promise.resolve();
   expect(setReducedMotion).toHaveBeenCalledTimes(2);
-  stop();
-  setReducedMotion.mockRejectedValueOnce(new Error("busy"));
-  const dispose = watchMotion({ setReducedMotion });
-  await vi.advanceTimersByTimeAsync(1);
-  dispose();
-  await vi.advanceTimersByTimeAsync(1000);
+  expect(schedule).toHaveBeenLastCalledWith(expect.any(Function), 1000);
+  loading = false;
+  retry();
+  await Promise.resolve();
   expect(setReducedMotion).toHaveBeenCalledTimes(3);
+  expect(schedule).toHaveBeenCalledTimes(2);
+  stop();
+  loading = true;
+  const dispose = watchMotion({ setReducedMotion });
+  await Promise.resolve();
+  const pending = schedule.mock.calls[2][0];
+  cancel.mockClear();
+  dispose();
+  expect(cancel).toHaveBeenCalledWith(42);
+  pending();
+  expect(setReducedMotion).toHaveBeenCalledTimes(4);
 });
 
 test.each([true, false])("the shell override fixes map motion at %s", async (on) => {
