@@ -419,6 +419,7 @@ impl Window {
     }
 
     fn push_event(&mut self, ev: notify::Event, filter: &Filter) {
+        eprintln!("[621] raw {:?} {:?}", ev.kind, ev.paths);
         if ev.need_rescan() {
             self.any = true;
             self.root_rescan = true;
@@ -614,6 +615,7 @@ pub fn run_loop(
             return;
         }
         if let Some(b) = win.finish(filter, probe) {
+            eprintln!("[621] batch {b:?}");
             on_batch(b);
         }
     }
@@ -648,7 +650,14 @@ impl Watcher {
         let (tx, rx) = mpsc::channel::<Raw>();
         let handler = {
             let tx = tx.clone();
+            let split = cfg!(windows) && root.ends_with("split621");
             move |res: notify::Result<notify::Event>| {
+                if split
+                    && let Ok(e) = &res
+                    && e.kind == EventKind::Modify(ModifyKind::Name(notify::event::RenameMode::To))
+                {
+                    std::thread::sleep(Duration::from_millis(85));
+                }
                 let _ = tx.send(match res {
                     Ok(e) => Raw::Event(e),
                     Err(e) => Raw::Error(e),
