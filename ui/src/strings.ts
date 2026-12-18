@@ -261,6 +261,7 @@ export const inspectorStrings = {
   shapeTitle: "Shape",
   emptyNoRepo: "Open a repository to see its shape here.",
   emptyError: "Indexing stopped before an index was ready, so there is no overview yet.",
+  overviewUnavailable: "Indexing stopped. The overview is unavailable.",
   shapeLabel: "Shape of the repository",
   rowFiles: "Files",
   rowLinesTotal: "Lines of code",

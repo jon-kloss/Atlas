@@ -4,10 +4,11 @@
 // leave the map where it is (SDD 17.3: "The last good index stays on
 // screen").
 
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { api, ApiFailure } from "../../api/client.ts";
+import { useState, useSyncExternalStore } from "react";
+import { api } from "../../api/client.ts";
 import type { History, IndexError } from "../../api/client.ts";
 import { editorNotice } from "../../editor/openInEditor.ts";
+import { useRetainedOverview } from "../../inspector/useRetainedOverview.ts";
 import { statusStrings as t, editorStrings } from "../../strings.ts";
 import { historyDate, type NoticeId } from "./status.ts";
 
@@ -75,22 +76,7 @@ function noticeText(id: NoticeId, history: History | undefined): string {
 }
 
 function ErrorNotice({ error }: { error: IndexError | null }) {
-  const [mapStatus, setMapStatus] = useState("");
-  // Progress can be nonzero before a first failure. The overview reads
-  // the actual retained graph, even if this webview missed Ready.
-  useEffect(() => {
-    let current = true;
-    setMapStatus("");
-    void api.getRepoOverview().then(
-      (overview) => {
-        if (current && overview.kind === "repo") setMapStatus(t.lastGoodMap);
-      },
-      (e: unknown) => {
-        if (current && e instanceof ApiFailure && e.error.code === "notFound") setMapStatus(t.noIndex);
-      },
-    );
-    return () => { current = false; };
-  }, [error]);
+  const retained = useRetainedOverview(error);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const rebuild = () => {
@@ -122,7 +108,7 @@ function ErrorNotice({ error }: { error: IndexError | null }) {
           <span className="status-selectable status-mono">{error.logPath}</span>
         </p>
       )}
-      {mapStatus && <p className="status-quiet">{mapStatus}</p>}
+      {retained !== undefined && <p className="status-quiet">{retained ? t.lastGoodMap : t.noIndex}</p>}
       {failed && <p>{t.rebuildFailed}</p>}
       <button type="button" className="status-button" disabled={busy} onClick={rebuild}>
         {busy ? t.rebuilding : t.rebuild}

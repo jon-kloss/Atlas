@@ -6,6 +6,7 @@ import { api, type RepoOverview as RepoData } from "../../api/client.ts";
 import { useChangedFiles, useIndex, useRepo } from "../../state/selectors.ts";
 import { inspectorStrings as t } from "../../strings.ts";
 import { createLatest, formatCount, formatCountText, kindOfFileLabel } from "../overview.ts";
+import { useRetainedOverview } from "../useRetainedOverview.ts";
 import { Languages } from "./Languages.tsx";
 import { TopList } from "./TopList.tsx";
 import { FirstOpenPanel } from "../../tour/FirstOpenPanel.tsx";
@@ -16,6 +17,7 @@ export function RepoOverview() {
   const changed = useChangedFiles();
   const ready = index.phase === "ready" || index.phase === "updating";
   const errored = index.phase === "error";
+  const retained = useRetainedOverview(errored ? index.error ?? null : null);
   const name = repo?.name ?? null;
   const [data, setData] = useState<{ name: string; shape: RepoData } | null>(null);
   const latest = useRef(createLatest());
@@ -40,13 +42,16 @@ export function RepoOverview() {
       });
   }, [ready, errored, name, changed.generation]);
 
-  if (data == null || data.name !== name) {
+  const cached = data && data.name === name ? data.shape : null;
+  const o = retained === undefined ? cached : retained;
+  if (!o) {
     // The SDD is silent on an empty inspector, so one line says why (#487).
     if (index.phase === "noRepo") return <p className="quiet inspector-empty" data-testid="inspector-empty">{t.emptyNoRepo}</p>;
-    if (index.phase === "error") return <p className="quiet inspector-empty" data-testid="inspector-empty">{t.emptyError}</p>;
+    if (errored) {
+      return <p className="quiet inspector-empty" data-testid="inspector-empty">{retained === null ? t.emptyError : t.overviewUnavailable}</p>;
+    }
     return null;
   }
-  const o = data.shape;
   return (
     <div className="inspector-content" data-testid="repo-overview">
       <header className="inspector-header">
