@@ -4,12 +4,28 @@ import { OrthographicCamera } from "three";
 import { layoutCity, saveLayout } from "./geometry.ts";
 import { ribbonLayer } from "./sceneRibbons.ts";
 import {
-  frameTiles, MAX_BUILDINGS, nearest, restoreView, ribbons, styleTree, tileTree, viewport, visibleIds,
+  frameTiles, markedFiles, MAX_BUILDINGS, nearest, restoreView, ribbons, styleTree, tileTree, viewport, visibleIds,
   type Display,
 } from "./scenePlan.ts";
 
 const row = (i: number, folder = "lib") => ({ path: folder + "/file" + i, id: String(i), value: i });
 const defaults: Display = { flat: false, labels: "Auto", route: [], lit: new Set() };
+
+test("overview marks follow measured file ids even inside a group and clear on refresh", () => {
+  const city = layoutCity([row(1), row(2), row(3)]);
+  const metric = { height: 1, color: "#000", landmark: false, hub: false };
+  const metrics = new Map([
+    ["1", { ...metric, landmark: true, hub: true }],
+    ["2", { ...metric, hub: true }],
+    ["3", { ...metric, height: 5 }],
+    ["removed", { ...metric, landmark: true }],
+  ]);
+  assert.equal(frameTiles(tileTree(city)!, () => true, 0.1).length, 1);
+  assert.deepEqual(markedFiles(city, metrics), {
+    landmarks: [city.byId.get("1")], hubs: [city.byId.get("2")],
+  });
+  assert.deepEqual(markedFiles(city, new Map([["1", metric]])), { landmarks: [], hubs: [] });
+});
 
 test("an earlier-sorting file reuses a deletion and overflow never repacks surviving files", () => {
   const first = layoutCity([row(1), row(2), row(3), row(4), row(5, "app")]);
@@ -62,7 +78,7 @@ test("the 65,536-file overview keeps every file in budget, then refines a single
 test("metric height, flat view, highlights and directional keyboard focus apply to drawn tiles", () => {
   const city = layoutCity([row(1), row(2), row(3)]);
   const tree = tileTree(city)!;
-  const metrics = new Map([["2", { height: 8, color: "#ff4400" }]]);
+  const metrics = new Map([["2", { height: 8, color: "#ff4400", landmark: false, hub: false }]]);
   styleTree(tree, { ...defaults, metrics, selection: "1" }, new Set());
   assert.equal(tree.height, 8);
   assert.equal(tree.sample.id, "1");

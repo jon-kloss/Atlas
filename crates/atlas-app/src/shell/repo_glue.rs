@@ -63,6 +63,7 @@ impl MainThreadState {
         self.repo.focus_on = false;
         self.record_recent(&root);
         if let Some(map) = self.map.as_mut() {
+            map.set_label_source(None);
             map.clear();
         }
         // Another city: no places, flights or layout from the last one,
@@ -282,7 +283,7 @@ impl MainThreadState {
             RepoUpdate::Index(state) => {
                 self.session.set_index(state);
             }
-            RepoUpdate::Scene(batch) => {
+            RepoUpdate::Scene(batch, labels) => {
                 // Navigation's level checks read the scene data, with or
                 // without a renderer (#129).
                 for d in &batch.diffs {
@@ -290,10 +291,12 @@ impl MainThreadState {
                         self.session.set_nav_scene(snap.data.clone());
                     }
                 }
-                if let Some(map) = self.map.as_mut()
-                    && let Err(e) = map.apply(&batch, now_ms)
-                {
-                    eprintln!("atlas-app: scene batch {} refused: {e}", batch.version);
+                if let Some(map) = self.map.as_mut() {
+                    if let Err(e) = map.apply(&batch, now_ms) {
+                        eprintln!("atlas-app: scene batch {} refused: {e}", batch.version);
+                    } else if let Some(source) = labels {
+                        map.set_label_source(Some(source));
+                    }
                 }
             }
             RepoUpdate::City { extent, world, .. } => {

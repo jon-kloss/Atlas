@@ -331,6 +331,9 @@
   text-overflow: ellipsis;
   overflow: hidden;
 }
+.block-labels button.landmark {
+  font-weight: 700;
+}
 .block-labels button.active {
   border-color: var(--mint);
   color: var(--mint);

@@ -4,7 +4,7 @@ import { mapTakesTab } from "../input/tabRule";
 import { blockSceneStrings as strings } from "../strings/blocksScene";
 import type { Block, City, Plot } from "./geometry";
 import {
-  PRIORITY, routeStart, frameTiles, heightOf, metricHeight, MAX_BUILDINGS, MAX_LABELS, nearest, restoreView, ribbons, styleTree,
+  PRIORITY, routeStart, frameTiles, heightOf, markedFiles, metricHeight, MAX_BUILDINGS, MAX_LABELS, nearest, restoreView, ribbons, styleTree,
   tileTree, viewport, visibleIds, type Display, type MapView, type Point, type Projected, type Tile,
 } from "./scenePlan";
 import { attachMapInput } from "./mapInput";
@@ -73,6 +73,7 @@ export function createScene(
   const project = new T.Vector3(), pointer = new T.Vector2(), ray = new T.Raycaster();
   let frame = 0, width = 1, height = 1, unit = 1;
   let options: Display = { flat: false, labels: "Auto", route: [], lit: new Set() };
+  let marks = markedFiles(city, options.metrics);
   let lines = ribbons(city, options);
   let tiles: Tile[] = [];
   let projected: Projected[] = [];
@@ -127,6 +128,7 @@ export function createScene(
     }
   }
   function paint(next: Display) {
+    if (next.metrics !== options.metrics) marks = markedFiles(city, next.metrics);
     options = next;
     if (tree) styleTree(tree, next, new Set(next.route));
     lines = ribbons(city, options);
@@ -188,22 +190,23 @@ export function createScene(
     const activeKey = labels.contains(document.activeElement) ? focusKey() : restoreKey;
     const occupied: number[][] = [];
     const fragment = document.createDocumentFragment();
-    function label(key: string, item: Point, y: number, text: string, title: string, click: () => void, active = false) {
+    const placed = new Set<string>();
+    function label(key: string, item: Point, y: number, text: string, title: string, click: () => void, active = false, landmark = false) {
+      if (placed.has(key)) return;
       if (options.labels === "Off" || occupied.length >= MAX_LABELS) return;
       const { x: px, y: py } = screen(item, y);
       const half = Math.min(104, Math.ceil(text.length * 3.8) + 10);
-      if (
-        px < half || px > width - half || py < 16 || py > height - 16 ||
-        (px - half < 300 && py < 74) || (px + half > width - 60 && py < 155) ||
-        (px + half > width - 310 && py > height - 198)
-      ) return;
+      if (px < half || px > width - half || py < 16 || py > height - 16) return;
       // On adjacent roofs a small vertical stagger keeps both names
       // readable while their anchors remain over the corresponding files.
-      const offsets = unit >= 40 ? [0, -24, 24] : [0];
+      const offsets = landmark ? [0, -32, 32, -64, 64, -96, 96] : unit >= 40 ? [0, -24, 24] : [0];
       const top = offsets.map((dy) => py + dy).find((y) =>
         y >= 16 && y <= height - 16 &&
+        !(px - half < 300 && y < 74) && !(px + half > width - 60 && y < 155) &&
+        !(px + half > width - 310 && y > height - 198) &&
         !occupied.some(([x, other, w]) => Math.abs(px - x) < half + w + 6 && Math.abs(y - other) < 32));
       if (top === undefined) return;
+      placed.add(key);
       occupied.push([px, top, half]);
       const button = document.createElement("button");
       button.dataset.key = key;
@@ -213,11 +216,15 @@ export function createScene(
       button.style.top = top + "px";
       button.style.maxWidth = half * 2 + "px";
       if (active) button.className = "active";
+      if (landmark) button.classList.add("landmark");
       button.onclick = click;
       fragment.append(button);
     }
     function fileLabel(b: Block, text: string, active: boolean) {
-      label(b.id, b, heightOf(b, options), text, b.path, () => pick(b.id), active);
+      const metric = options.metrics?.get(b.id);
+      const title = metric?.landmark ? strings.landmark(b.path) : b.path;
+      label(b.id, b, heightOf(b, options), metric?.hub ? strings.hub(text) : text,
+        title, () => pick(b.id), active, metric?.landmark);
     }
     for (const id of [options.selection, options.preview]) {
       const b = id && city.byId.get(id);
@@ -226,6 +233,18 @@ export function createScene(
     for (let i = routeStart(options, MAX_LABELS); i < options.route.length && occupied.length < MAX_LABELS; i++) {
       const b = city.byId.get(options.route[i]);
       if (b) fileLabel(b, strings.step(i + 1, b.name), true);
+    }
+    if (options.labels === "Auto" || options.labels === "Files") {
+      for (const b of marks.landmarks) fileLabel(b, b.name, false);
+      // As in native placement, limit standalone hub candidates so folder
+      // labels still have room. A hub landmark already carries its mark.
+      let hubs = 0;
+      for (const b of marks.hubs) {
+        if (occupied.length >= MAX_LABELS || hubs === 10) break;
+        if (placed.has(b.id)) continue;
+        fileLabel(b, b.name, false);
+        if (placed.has(b.id)) hubs++;
+      }
     }
     const folders = new Set<Plot>();
     const ordered = [...tiles].sort((a, b) => b.priority - a.priority || b.height - a.height);

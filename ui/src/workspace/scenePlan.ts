@@ -1,5 +1,6 @@
 import type { Confidence } from "../api/bindings.ts";
 import type { Block, City, Plot } from "./geometry";
+import type { BlockMetric } from "./metrics";
 import { strength } from "./relationships.ts";
 
 export const MAX_BUILDINGS = 4000;
@@ -15,7 +16,7 @@ export type Display = {
   selection?: string;
   flat: boolean;
   labels: LabelMode;
-  metrics?: Map<string, { height: number; color: string }>;
+  metrics?: Map<string, BlockMetric>;
   preview?: string;
   incoming?: Set<string>;
   outgoing?: Set<string>;
@@ -43,6 +44,18 @@ export function metricHeight(b: Block, display: Display) {
 
 export function heightOf(b: Block, display: Display) {
   return display.flat ? 0.05 : metricHeight(b, display);
+}
+
+// Keep the file anchor even when its tile has collapsed into a group.
+// Collect once per metrics response, never by walking the city each frame.
+export function markedFiles(city: City, metrics: Display["metrics"]) {
+  const landmarks: Block[] = [], hubs: Block[] = [];
+  metrics?.forEach(({ landmark, hub }, id) => {
+    if (!landmark && !hub) return;
+    const block = city.byId.get(id);
+    if (block) (landmark ? landmarks : hubs).push(block);
+  });
+  return { landmarks, hubs };
 }
 
 export interface Tile extends Point {

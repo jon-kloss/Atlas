@@ -13,14 +13,14 @@ test("lens changes request the same ids and preserve independent heights and col
     return {
       meta: { total: 2, valueUnit: "normalised height" },
       rows: [
-        { id: ids[1], value: 1, name: "#CFE3EE" },
-        { id: ids[0], value: 0, name: "#D55E00" },
+        { id: ids[1], value: 1, name: "#CFE3EE", flags: 0x10 },
+        { id: ids[0], value: 0, name: "#D55E00", flags: 0x21 },
       ],
     };
   });
   const metrics = await loadMetrics("dependencies", ids, "blueprint");
-  assert.deepEqual(metrics.get(ids[0]), { height: 0.2, color: "#D55E00" });
-  assert.deepEqual(metrics.get(ids[1]), { height: 5, color: "#CFE3EE" });
+  assert.deepEqual(metrics.get(ids[0]), { height: 0.2, color: "#D55E00", landmark: true, hub: false });
+  assert.deepEqual(metrics.get(ids[1]), { height: 5, color: "#CFE3EE", landmark: false, hub: true });
 });
 
 test("the mock samples requested files in order, even when a save removes one", async () => {

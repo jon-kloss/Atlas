@@ -18,9 +18,11 @@ use atlas_layout::{BatchReport, LiveLayout};
 use atlas_scene::from_graph::{
     LensExtras, OwnedSceneInput, lens_values_with, load_symbols, scene_input,
 };
+use atlas_scene::lens::LensHistory;
 use atlas_scene::worker::{SceneMsg, SceneWorker, WorkerConfig};
 use atlas_scene::{FloorTable, SceneStage};
 
+use super::labels::RepoLabels;
 use super::live::{self, LiveIndex, LiveStarter, UpdateTiming};
 use super::nodes::{LinkGraph, RepoNodes};
 use super::pipeline::Pipeline;
@@ -322,11 +324,15 @@ impl State {
     }
 
     fn scene(&mut self, msg: SceneMsg) {
+        self.scene_with_labels(msg, None);
+    }
+
+    fn scene_with_labels(&mut self, msg: SceneMsg, mut labels: Option<Box<RepoLabels>>) {
         let now = self.clock.elapsed().as_millis() as u64;
         let mut batches = Vec::new();
         self.scene.handle_with(msg, now, &mut |b| batches.push(b));
         for b in batches {
-            self.emit(RepoUpdate::Scene(b));
+            self.emit(RepoUpdate::Scene(b, labels.take()));
         }
     }
 
@@ -958,12 +964,16 @@ impl State {
         let extent = input.source.city.extent;
         let files = input.source.files.len();
         self.input_version += 1;
-        self.scene(SceneMsg::Build {
-            input_version: self.input_version,
-            source: input.source.clone(),
-            lens: None,
-            upto: SceneStage::Buildings,
-        });
+        let labels = RepoLabels::new(&graph, &input, &placed.names);
+        self.scene_with_labels(
+            SceneMsg::Build {
+                input_version: self.input_version,
+                source: input.source.clone(),
+                lens: None,
+                upto: SceneStage::Buildings,
+            },
+            Some(labels),
+        );
         let world = nav_world(&input.source.city, &placed.layout, &placed.names);
         self.emit(RepoUpdate::City {
             extent,
@@ -1064,25 +1074,26 @@ impl State {
         let input = scene_input(&graph, &placed.layout);
         let lens = self.lens_values(&graph, &input, scene_lens(self.d.lens));
         self.input_version += 1;
-        match self.scene.stage() {
-            None => self.scene(SceneMsg::Build {
+        let labels = RepoLabels::new(&graph, &input, &placed.names);
+        let stage = self.scene.stage();
+        let msg = match stage {
+            None => SceneMsg::Build {
                 input_version: self.input_version,
                 source: input.source.clone(),
-                lens: Some(lens),
+                lens: Some(lens.clone()),
                 upto: SceneStage::Measured,
-            }),
-            Some(stage) => {
-                self.scene(SceneMsg::Update {
-                    input_version: self.input_version,
-                    source: input.source.clone(),
-                    changed: Vec::new(),
-                    report: None,
-                    lens: Some(lens.clone()),
-                });
-                if stage < SceneStage::Measured {
-                    self.scene(SceneMsg::Measure(Some(lens)));
-                }
-            }
+            },
+            Some(_) => SceneMsg::Update {
+                input_version: self.input_version,
+                source: input.source.clone(),
+                changed: Vec::new(),
+                report: None,
+                lens: Some(lens.clone()),
+            },
+        };
+        self.scene_with_labels(msg, Some(labels));
+        if stage.is_some_and(|s| s < SceneStage::Measured) {
+            self.scene(SceneMsg::Measure(Some(lens)));
         }
         let files = input.source.files.len();
         self.emit(RepoUpdate::City {
@@ -1640,7 +1651,7 @@ impl State {
                 self.git = Some(data);
                 // History metrics in the graph moved with them (the history
                 // run refreshes the live index's graph first).
-                self.values_arrived(|l| l.history() != atlas_scene::lens::LensHistory::None);
+                self.values_arrived(false, |l| l.history() != LensHistory::None);
                 // The page fetches the lens list again when told the new
                 // legends are in (a window switch fetches before they are).
                 self.emit(RepoUpdate::GitValues);
@@ -1738,13 +1749,13 @@ impl State {
     /// city was shown, an empty change is queued, so the next pass builds
     /// the scene input from the new graph and brings them.
     fn measures_arrived(&mut self) {
-        self.values_arrived(|l| l.def().uses_connections);
+        self.values_arrived(true, |l| l.def().uses_connections);
     }
 
     /// New values for the lenses `resend` names are in the live index's
     /// graph or in the Git values: the shown lens is sent again when it is
     /// one of them, and every legend.
-    fn values_arrived(&mut self, resend: fn(atlas_scene::LensId) -> bool) {
+    fn values_arrived(&mut self, measured: bool, resend: fn(atlas_scene::LensId) -> bool) {
         if self.pending.is_some() {
             return;
         }
@@ -1770,6 +1781,16 @@ impl State {
             return;
         }
         s.graph = Arc::clone(&graph);
+        // The first measure often finishes after the city is on screen.
+        // A lens set alone cannot update the scene's landmark and hub spots.
+        let marks = if measured {
+            s.input.refreshed_marks(&graph).map(|input| {
+                s.input = Arc::new(input);
+                s.input.source.clone()
+            })
+        } else {
+            None
+        };
         self.link_graph
             .publish_blocks(&graph, &s.input, self.custom.as_ref());
         let lens = scene_lens(self.d.lens);
@@ -1786,6 +1807,19 @@ impl State {
             self.custom_note.as_deref(),
             self.git.as_deref(),
         );
+        if let Some(source) = marks {
+            self.input_version += 1;
+            self.scene(SceneMsg::Update {
+                input_version: self.input_version,
+                source,
+                changed: Vec::new(),
+                report: None,
+                lens: None,
+            });
+            // Updates clear the worker's floor strips. Restore them unless
+            // a structural change already scheduled a fresh table.
+            self.floors_due.get_or_insert(false);
+        }
         if let Some(v) = values {
             self.scene(SceneMsg::Lens(v));
         }
@@ -1841,13 +1875,20 @@ impl State {
         let extent = input.source.city.extent;
         let files = input.source.files.len();
         self.input_version += 1;
-        self.scene(SceneMsg::Update {
-            input_version: self.input_version,
-            source: input.source.clone(),
-            changed,
-            report,
-            lens: Some(lens),
+        let labels = self.shown.as_ref().and_then(|s| {
+            (moved_plots || live::is_structural(&change))
+                .then(|| RepoLabels::new(&graph, &input, &s.names))
         });
+        self.scene_with_labels(
+            SceneMsg::Update {
+                input_version: self.input_version,
+                source: input.source.clone(),
+                changed,
+                report,
+                lens: Some(lens),
+            },
+            labels,
+        );
         // Plots that moved or a new extent: navigation gets the new layout
         // too (#129).
         if old != Some((extent, files)) || moved_plots {
@@ -1967,7 +2008,11 @@ impl State {
                 }
             }
         }
-        let tree = structural.then(|| place::plan_tree(graph, &name));
+        let tree = structural.then(|| {
+            let plan = place::district_plan(graph, &name);
+            shown.names = plan.names;
+            plan.tree
+        });
         let shown = self.shown.as_mut().expect("shown");
         let live_layout = shown.live.as_mut().expect("live layout");
         let changes = live::layout_changes(live_layout, graph, tree.as_ref(), change);
@@ -2020,6 +2065,7 @@ impl State {
             Some(p) => {
                 shown.layout = p.layout.clone();
                 shown.tree = p.tree;
+                shown.names = p.names;
                 shown.live = None;
                 shown.live_tried = false;
                 (p.layout, None, true)

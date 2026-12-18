@@ -92,7 +92,7 @@ fn open_until_ready(root: &Path, cache: &Path) -> (OpenRepo, Seen) {
                 assert_ne!(s.phase, IndexPhase::Error, "{:?}", s.error);
                 seen.phases.push(s.phase);
             }
-            RepoUpdate::Scene(b) => {
+            RepoUpdate::Scene(b, _) => {
                 for d in &b.diffs {
                     match d {
                         SceneDiff::Stage(s) => seen.stages.push(*s),

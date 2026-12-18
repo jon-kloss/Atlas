@@ -256,6 +256,11 @@ impl MainThreadState {
             return false;
         }
         self.pointer.lit_version = version;
+        let label_id = |id: &NodeId| id.parse().ok().map(|n| n.0);
+        map.set_label_focus(atlas_scene::Focus {
+            selected: now.0.as_ref().and_then(label_id),
+            hovered: now.1.as_ref().and_then(label_id),
+        });
         let data = map.snapshot().map(|snap| snap.data.clone());
         let pick = |id: &Option<NodeId>| {
             id.as_ref()
