@@ -1,29 +1,52 @@
-import { useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { api, type NodeRef } from "../api/client";
 import { blocks as t } from "../strings/blocks";
 import { answerFor, result, type Answer } from "./answers";
 import { extractReferences, type Item } from "./evidence";
 import type { Block, City } from "./geometry";
-import { needsLinks, type Question, type Suggestion } from "./questions";
+import { needsLinks, type Question } from "./questions";
 import { useQuery, type Query } from "./useQuery";
 
 export type Page = keyof typeof t.pages;
 type PinnedNote = Item & { text: string };
 const sessionNotes = new Map<string, PinnedNote[]>();
-const suggestions = Object.keys(t.suggestions) as Suggestion[];
+type InvestigationQuery = Query & { city: City; loading: string };
+type MapTarget = { open: boolean; partial: boolean; select: (id: string) => void };
 
-export function useInvestigation(root: string, city: City | undefined, current: Block | undefined, show: (p: Page) => void) {
-  const [question, ask] = useState("");
-  const [query, setQuery] = useState<Query>();
+export function useInvestigation(
+  root: string, city: City | undefined, current: Block | undefined, show: (p: Page) => void,
+  map?: MapTarget,
+) {
+  const [question, setQuestion] = useState("");
+  const [query, setQuery] = useState<InvestigationQuery>();
   const [local, setLocal] = useState<Answer>(() => result(""));
-  const { answer: remote } = useQuery(query, t.checking, t.unavailable);
-  const answer = remote ?? local;
+  const stale = query && query.city !== city;
+  const { answer: remote, settled } = useQuery(stale ? undefined : query, query?.loading ?? t.checking, t.unavailable);
+  const answer = stale ? result(t.askUpdated) : remote ?? local;
+  // A graph refresh can replace evidence, but only the original, still open
+  // submission can move the map. Reopening the panel never replays a jump.
+  const pending = useRef(false);
+  const open = map?.open;
+  const move = useEffectEvent((id: string) => map?.select(id));
+  useEffect(() => {
+    if (!open || stale) pending.current = false;
+    if (!pending.current || !settled) return;
+    pending.current = false;
+    if (answer.destination) move(answer.destination.id);
+  }, [open, stale, answer.destination, settled]);
+
+  function ask(text: string) {
+    pending.current = false;
+    setQuestion(text);
+  }
+
   const [input, paste] = useState("");
   const [diff, review] = useState(false);
   const [notes, updateNotes] = useState(() => sessionNotes.get(root) ?? []);
   const [note, draft] = useState("");
 
   function reply(value: Answer) {
+    pending.current = false;
     setQuery(undefined);
     setLocal(value);
     show("Ask");
@@ -40,14 +63,19 @@ export function useInvestigation(root: string, city: City | undefined, current: 
       return show("Notes");
     }
     if (!city) return reply(result(t.askHelp));
-    const request = q.action === "search" ? q : { action: q.action };
-    setQuery({ graph: needsLinks(request), run: () => answerFor(city, current, request) });
+    const graph = needsLinks(q);
+    const loading = graph ? t.askLinks : q.action === "history" ? t.askHistory :
+      q.action === "explain" ? t.askOverview : t.askPaths;
+    pending.current = page === "Ask";
+    if (page !== "Ask") setQuestion("");
+    setQuery({ city, graph, loading, run: () => answerFor(city, current, q, map?.partial) });
     show(page);
   }
 
   function locate() {
     if (!city) return;
     const items = extractReferences(city, input, diff, root);
+    ask("");
     reply(result(t.located(items.length, diff), items));
   }
 
@@ -61,11 +89,12 @@ export function useInvestigation(root: string, city: City | undefined, current: 
 
   return {
     question, ask, submit, answer, input, paste, diff, review, locate, note, draft, notes, pin,
+    checking: !!query && !stale && !settled && answer.title === query.loading,
     missing: () => reply(result(t.missing)),
   };
 }
 
-type Investigation = ReturnType<typeof useInvestigation>;
+export type Investigation = ReturnType<typeof useInvestigation>;
 
 export function FileList({ items, pick }: { items: Item[]; pick: (id: string) => void }) {
   const [limit, more] = useState(80);
@@ -91,7 +120,7 @@ export function FileList({ items, pick }: { items: Item[]; pick: (id: string) =>
 }
 
 interface Props {
-  page: "Ask" | "Learn" | "History" | "Notes" | "Share" | "Debug";
+  page: "Learn" | "History" | "Notes" | "Share" | "Debug";
   state: Investigation;
   pick: (id: string) => void;
   path: Item[];
@@ -134,18 +163,6 @@ export function InvestigationPanel({ page, state, pick, path, file, inspect }: P
       <p>{t.local}</p>
       <p role="status">{answer.title}</p>
       <FileList items={answer.items} pick={pick} />
-      {page === "Ask" && <h3>{t.explore}</h3>}
-      {page === "Ask" && suggestions.map((action) => (
-        <button
-          key={action}
-          onClick={() => {
-            state.ask(t.suggestions[action]);
-            state.submit({ action });
-          }}
-        >
-          {t.suggestions[action]}
-        </button>
-      ))}
       {page === "History" && inspect && <button onClick={inspect}>{t.inspector}</button>}
     </>
   );

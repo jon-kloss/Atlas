@@ -3,20 +3,55 @@ import { connectionsStrings, inspectorStrings } from "../strings";
 import { blocks as t } from "../strings/blocks";
 import type { Item } from "./evidence";
 import { matches, type City, type Block } from "./geometry";
-import type { IndexQuestion } from "./questions";
+import type { FileQuestion, IndexQuestion } from "./questions";
 
-export type Answer = { title: string; items: Item[] };
+export type Answer = {
+  title: string;
+  items: Item[];
+  activity?: string;
+  destination?: Block;
+  choose?: FileQuestion;
+  truncated?: boolean;
+};
 
-export function result(title: string, items: Item[] = [], total = items.length): Answer {
-  return { title: total > items.length ? title + ". " + t.partial(items.length, total) : title, items };
+export function result(title: string, items: Item[] = [], total = items.length, activity?: string): Answer {
+  if (total > items.length) return { title: title + ". " + t.partial(items.length, total), items, truncated: true, activity };
+  return { title, items, activity };
 }
 
-export async function answerFor(city: City, file: Block | undefined, q: IndexQuestion): Promise<Answer> {
+// An exact repository path outranks a filename. Never use the first partial
+// match as the subject of a graph query.
+function paths(city: City, term: string) {
+  const exact = city.blocks.find((b) => b.path === term);
+  if (exact) return [exact];
+  const named = city.blocks.filter((b) => b.name.toLowerCase() === term.toLowerCase());
+  return named.length ? named : matches(city.blocks, term);
+}
+
+export async function answerFor(city: City, file: Block | undefined, q: IndexQuestion, partial = false): Promise<Answer> {
+  if ("target" in q && q.target) {
+    const candidates = paths(city, q.target);
+    if (!candidates.length) return result(t.notMapped(q.target), [], 0, t.matchedPaths);
+    if (candidates.length > 1 || (partial && candidates[0].path !== q.target))
+      return { ...result(t.chooseFile(q.target), candidates), choose: q, activity: t.matchedPaths };
+    const subject = candidates[0];
+    const answer = await lookup(city, subject, q, partial);
+    return answer.activity ? { ...answer, destination: subject } : answer;
+  }
+  const answer = await lookup(city, file, q, partial);
+  if ((q.action === "dependants" || q.action === "imports") && !answer.truncated && answer.items.length === 1) {
+    const only = answer.items[0];
+    answer.destination = city.byId.get(only.id) ?? city.blocks.find((b) => b.path === only.path);
+  }
+  return answer;
+}
+
+async function lookup(city: City, file: Block | undefined, q: IndexQuestion, partial: boolean): Promise<Answer> {
   switch (q.action) {
     case "limits":
       return result(t.limits);
     case "largest":
-      return result(t.largest, [...city.blocks].sort((a, b) => b.value - a.value).slice(0, 10));
+      return { ...result(t.largest, [...city.blocks].sort((a, b) => b.value - a.value).slice(0, 10)), activity: t.checkedSize };
     case "tour":
     case "start": {
       const brief = await api.getBriefing();
@@ -28,7 +63,7 @@ export async function answerFor(city: City, file: Block | undefined, q: IndexQue
         }
       return result(
         brief.rows.flatMap((row) => row.lines).slice(0, 2).join(" ") || t.briefing,
-        Array.from(places.values()).slice(0, 12),
+        Array.from(places.values()).slice(0, 12), undefined, t.checkedBriefing,
       );
     }
     case "impact":
@@ -39,7 +74,7 @@ export async function answerFor(city: City, file: Block | undefined, q: IndexQue
       return result(
         outage ? t.impact(frame.meta.total) : t.dependants(frame.meta.total, file.path),
         frame.rows.map((r) => ({ id: r.id, path: r.path, detail: t.depth(r.depth) })),
-        frame.meta.total,
+        frame.meta.total, t.checkedIncoming,
       );
     }
     case "imports": {
@@ -57,13 +92,13 @@ export async function answerFor(city: City, file: Block | undefined, q: IndexQue
             r.confidence && connectionsStrings.confidence[r.confidence],
           ].filter(Boolean).join(" · "),
         })),
-        count,
+        count, t.checkedOutgoing,
       );
     }
     case "history": {
       if (!file) return result(t.select);
       const history = await api.getHistory(file.id);
-      return result(t.history(history.commits, file.path, !!history.together.length), history.together);
+      return result(t.history(history.commits, file.path, !!history.together.length), history.together, undefined, t.checkedHistory);
     }
     case "explain": {
       if (!file) return result(t.select);
@@ -83,22 +118,28 @@ export async function answerFor(city: City, file: Block | undefined, q: IndexQue
           detail: symbol.subkind + " " + symbol.name,
           line: symbol.startLine,
         })),
-        info.symbolsTotal,
+        info.symbolsTotal, t.checkedOverview,
       );
     }
     case "authentication":
     case "search": {
       const term = q.action === "search" ? q.term : "authentication";
       if (!term) return result(t.askHelp);
-      const names = matches(city.blocks, term);
-      if (names.length) return result(t.paths(names.length, term), names);
+      const names = paths(city, term);
+      if (names.length) {
+        const only = names.length === 1 && (!partial || names[0].path === term);
+        return { ...result(t.paths(names.length, term), names), activity: t.matchedPaths, destination: only ? names[0] : undefined };
+      }
       const found = await api.searchNames(term, 50);
       if (found.cancelled) return result(t.replaced);
-      return result(
+      const hit = found.total === 1 && !found.truncated && !found.totalCapped ? found.hits[0] : undefined;
+      const answer = result(
         t.names(found.total, term),
         found.hits.map((h) => ({ id: h.id, path: h.path || h.text, detail: h.text })),
-        found.total,
+        found.total, t.checkedNames,
       );
+      if (hit) answer.destination = city.byId.get(hit.id) ?? city.blocks.find((b) => b.path === hit.path);
+      return answer;
     }
   }
 }

@@ -7,9 +7,9 @@ test("the idle map keeps file labels stable through a pointer press", async ({ p
   await shot("blocks-file-labels");
   await label.click({ delay: 100 });
   await expect(page.locator(".bw-pane")).toContainText("src/main.rs");
-  await page.getByRole("button", { name: "Ask", exact: true }).click();
+  await page.getByRole("button", { name: "Ask Atlas", exact: true }).click();
   await page.getByRole("button", { name: "Explain this file" }).click();
-  await expect(page.locator(".bw-content [role=status]")).toContainText("src/main.rs");
+  await expect(page.locator(".bw-ask [role=status]")).toContainText("src/main.rs");
   await page.getByRole("button", { name: "Debug", exact: true }).click();
   await page.getByLabel("Pasted evidence").fill("at run (src/main.rs:2:4)");
   await page.getByRole("button", { name: "Locate files" }).click();
@@ -25,7 +25,8 @@ test("block map connects visible files, the inspector, local questions and a pau
   const canvas = page.getByLabel("Interactive file blocks");
   await expect(canvas).toBeVisible();
   const ask = page.getByRole("textbox", { name: "Ask Atlas" });
-  expect((await ask.boundingBox())!.y).toBeLessThan((await canvas.boundingBox())!.y);
+  await expect(ask).toHaveCount(0);
+  await expect(button("Ask Atlas")).toBeInViewport();
   await shot("blocks-repository");
   await page.keyboard.press("Control+f");
   await page.getByLabel("Filter file paths").fill("crates/cli/tests/args_binary.rs");
@@ -36,9 +37,11 @@ test("block map connects visible files, the inspector, local questions and a pau
   await page.getByLabel("Note", { exact: true }).fill("Check the arguments");
   await button("Pin note").click();
   await expect(pane).toContainText("Check the arguments");
+  await button("Ask Atlas").click();
   await ask.fill("Largest files");
   await ask.press("Enter");
-  await expect(pane.locator(".bw-row")).toHaveCount(10);
+  await expect(page.locator(".bw-ask .bw-row")).toHaveCount(10);
+  await expect(pane).toHaveCount(0);
   await button("Flows").click();
   await pane.getByLabel("From", { exact: true }).fill("Cargo.toml");
   await pane.getByLabel("To", { exact: true }).fill(".github/workflows/ci.yml");

@@ -44,8 +44,6 @@
 }
 .bw > header,
 .bw footer,
-.bw-top,
-.bw-map form,
 .bw-heading,
 .bw > header strong {
   display: flex;
@@ -54,8 +52,7 @@
   flex: none;
 }
 .bw > header,
-.bw footer,
-.bw-top {
+.bw footer {
   padding: 0 16px;
   background: var(--deck);
   border-bottom: 1px solid var(--line);
@@ -164,7 +161,7 @@
   color: var(--soft);
 }
 .bw-content :is(input, textarea),
-.bw-top select {
+.bw-view select {
   border: 1px solid var(--line);
   background: var(--deck);
   color: var(--text);
@@ -238,8 +235,7 @@
   font: 12px var(--font-mono);
   color: var(--soft);
 }
-.bw-content .bw-primary,
-.bw-map form button:last-child {
+.bw-content .bw-primary {
   background: var(--mint);
   color: var(--deck);
   font-weight: 600;
@@ -250,41 +246,6 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-}
-.bw-top {
-  height: 62px;
-  background: var(--sheet);
-  font-size: 13px;
-  gap: 6px;
-}
-.bw-map form {
-  height: 42px;
-  gap: 6px;
-  width: min(680px, 68%);
-  margin: 0 auto;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 4px;
-  background: var(--deck);
-}
-.bw-map form:focus-within {
-  border-color: var(--mint);
-}
-.bw-map form button:first-child {
-  color: var(--mint);
-  font-weight: 600;
-  border-right: 1px solid var(--line);
-  border-radius: 0;
-}
-.bw-map form input {
-  flex: 1;
-  outline: none;
-}
-.bw-map form button:last-child {
-  height: 30px;
-  width: 30px;
-  font-size: 18px;
-  padding: 0;
 }
 .bw-stage,
 .bw-canvas {
@@ -342,7 +303,7 @@
   font: 12px var(--font-mono);
 }
 .bw-dock,
-.bw-zoom,
+.bw-view,
 .bw-error {
   position: absolute;
   display: flex;
@@ -356,10 +317,6 @@
 }
 .bw-dock {
   left: 14px;
-}
-.bw-zoom {
-  right: 14px;
-  flex-direction: column;
 }
 .bw-dock button,
 .bw-dock .rail-tool {
@@ -378,9 +335,6 @@
 .bw-dock svg {
   width: 16px;
   height: 16px;
-}
-.bw-zoom button {
-  font: 18px var(--font-mono);
 }
 .bw-error {
   padding: 16px;
@@ -420,13 +374,6 @@
   .bw footer span:nth-child(2) {
     display: none;
   }
-  .bw-top {
-    padding: 0 6px;
-  }
-  .bw-top button,
-  .bw-top select {
-    padding-inline: 6px;
-  }
   .bw footer {
     gap: 5px;
     justify-content: space-between;
@@ -445,12 +392,6 @@
 @media (max-width: 890px) {
   .bw > header {
     gap: 3px;
-  }
-  .bw-top form {
-    flex: 1;
-  }
-  .bw-top form input {
-    width: 50px;
   }
   .bw > header strong {
     font-size: 15px;

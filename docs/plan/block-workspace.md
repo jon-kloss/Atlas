@@ -7,7 +7,7 @@
 Build both layers as described in [AGENTS.md](../../AGENTS.md). Open a repository in overlay mode. To try the same files every time, use `testdata/fixture-repo`. The browser preview uses a separate mock index.
 
 1. Zoom toward a folder. Switch the label control to Files, then use Files in view to filter visible paths. Select a block or a filename to open the inspector. Use the normal repository search to look outside the viewport.
-2. With a file selected, use Ask Atlas at the top of the map and choose Explain this file. Choose a symbol to inspect the corresponding source line. Try History or paste a stack trace into Debug.
+2. Open **Ask Atlas** inside the map. In `testdata/fixture-repo`, type `Where is core/src/lib.rs?` or choose **Explain this file** with a file selected. Use a result to inspect its source. Press Escape to return to the map controls. The search field in the header still opens with Ctrl K or Cmd K.
 3. Open Flows and choose two indexed files. The arrows describe dependency direction. Atlas checks the reverse direction when no forward path exists. Follow the steps or play the path. Closing the panel pauses playback. In the search mock, trace `Cargo.toml` to `.github/workflows/ci.yml` and swap the endpoints to try a long cycle.
 4. Pin a note and export the investigation from Share. Notes are in memory for this session. JSON exports can include repository paths and note text. Review them before sharing.
 5. Use Native map for the original map and Block map to return.
@@ -17,7 +17,7 @@ Build both layers as described in [AGENTS.md](../../AGENTS.md). Open a repositor
 From the repository root on Windows, run `target\release\atlas-app.exe . --layout overlay`. To try a different repository, open the executable again and drop the repository folder on the opening screen, or pass its path in place of the dot.
 
 - Find `crates/atlas-index/src/cold.rs` and open Connections. Once link resolution finishes, the imports should include `crates/atlas-index/src/nodes.rs`. This should work on a cold open, before any file is saved. Link queries must use the latest graph even if the inspector still owns the original symbol lookup.
-- Trace those two files in Flows. The result should run from `cold.rs` to `nodes.rs`. Select `nodes.rs` and ask “What depends on this?” to check the reverse lookup.
+- Ask `Where is crates/atlas-index/src/nodes.rs?` and check that the camera frames the file. Ask `What depends on this?` for the reverse lookup. If several files match a name, choose a path from the results. Trace `cold.rs` to `nodes.rs` in Flows to inspect the dependency path.
 - Zoom into a file and save an ordinary source change. When the index refreshes, the map should keep its position relative to the nearest surviving file. Fit map returns to the overview.
 
 ## Windows verification on 18 December 2026

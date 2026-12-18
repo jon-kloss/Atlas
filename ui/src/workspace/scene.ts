@@ -192,16 +192,16 @@ export function createScene(
       if (options.labels === "Off" || occupied.length >= MAX_LABELS) return;
       const { x: px, y: py } = screen(item, y);
       const half = Math.min(104, Math.ceil(text.length * 3.8) + 10);
-      if (
-        px < half || px > width - half || py < 16 || py > height - 16 ||
-        (px - half < 300 && py < 74) || (px + half > width - 60 && py < 155) ||
-        (px + half > width - 310 && py > height - 198)
-      ) return;
+      if (px < half || px > width - half || py < 16 || py > height - 16) return;
       // On adjacent roofs a small vertical stagger keeps both names
       // readable while their anchors remain over the corresponding files.
       const offsets = unit >= 40 ? [0, -24, 24] : [0];
       const top = offsets.map((dy) => py + dy).find((y) =>
         y >= 16 && y <= height - 16 &&
+        // At narrow widths the view controls wrap below the left-hand dock.
+        !(px - half < 300 && y < (width < 740 ? 126 : 74)) &&
+        !(px + half > width - (width < 740 ? 150 : 445) && y < 74) &&
+        !(px + half > width - 310 && y > height - 198) &&
         !occupied.some(([x, other, w]) => Math.abs(px - x) < half + w + 6 && Math.abs(y - other) < 32));
       if (top === undefined) return;
       occupied.push([px, top, half]);

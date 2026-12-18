@@ -1,0 +1,181 @@
+.bw-stage {
+  container: stage / size;
+}
+.bw-view {
+  right: 146px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.bw-view :is(button, select) {
+  height: 34px;
+  padding: 4px 7px;
+}
+.bw-view button[aria-label] {
+  width: 32px;
+  font: 18px var(--font-mono);
+}
+.bw .bw-ask-trigger,
+.bw-ask {
+  position: absolute;
+  right: 14px;
+  border-radius: 9px;
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  box-shadow: 0 5px 19px var(--block-shadow);
+}
+.bw .bw-ask-trigger {
+  top: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 122px;
+  height: 44px;
+  color: var(--mint);
+  font-weight: 600;
+}
+.bw .bw-ask-trigger[aria-expanded="true"] {
+  border-color: var(--mint);
+}
+.bw-ask {
+  display: flex;
+  flex-direction: column;
+  z-index: 5;
+  top: 68px;
+  width: min(390px, 46%);
+  max-height: calc(100% - 198px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 0 14px;
+}
+.bw-ask-heading,
+.bw-ask form,
+.bw-ask-context {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  justify-content: space-between;
+}
+.bw-ask-heading,
+.bw-ask-context {
+  color: var(--soft);
+  font-size: 12px;
+  padding-block: 7px;
+}
+.bw-ask-heading button {
+  font-size: 18px;
+  padding: 0 6px;
+}
+.bw-ask-context span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+.bw-ask-context button {
+  color: var(--mint);
+  padding: 2px;
+  flex: none;
+}
+.bw-ask form {
+  border: 1px solid var(--line);
+  background: var(--deck);
+  border-radius: 7px;
+  padding: 5px;
+}
+.bw-ask form:focus-within {
+  border-color: var(--mint);
+}
+.bw-ask form input {
+  flex: 1;
+  outline: none;
+  font-size: 14px;
+  padding-inline: 6px;
+}
+.bw-ask form button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: var(--mint);
+  color: var(--deck);
+}
+.bw-ask-body {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  min-height: 86px;
+}
+.bw-ask-body p {
+  color: var(--soft);
+  margin: 0 6px 4px;
+}
+.bw-ask-body button,
+.bw-ask-body summary {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 7px 6px;
+  overflow-wrap: anywhere;
+}
+.bw-ask-body summary {
+  cursor: pointer;
+  color: var(--mint);
+}
+.bw-ask-body summary::after {
+  content: "+";
+  float: right;
+}
+.bw-ask-body details[open] summary::after { content: "−"; }
+.bw-ask-body [role="status"]:not(:empty) {
+  padding: 4px 6px 10px;
+}
+.bw-ask-body .bw-row {
+  display: grid;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  gap: 3px;
+}
+.bw-ask-body .bw-row b { font-weight: 500; }
+.bw-ask-body .bw-activity {
+  display: block;
+  color: var(--mint);
+  font-size: 12px;
+  margin-bottom: 5px;
+}
+.bw-checking::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--line);
+  border-top-color: var(--mint);
+  border-radius: 50%;
+  margin-right: 8px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bw-ask { animation: bw-ask-open 160ms ease-out; }
+  .bw-checking::before { animation: bw-check 800ms linear infinite; }
+  @keyframes bw-ask-open {
+    from { opacity: 0; transform: translateY(-5px); }
+  }
+  @keyframes bw-check {
+    to { transform: rotate(360deg); }
+  }
+}
+@container stage (width < 740px) {
+  .bw-view { left: 14px; right: auto; top: 66px; }
+  .bw-dock :is(button, .rail-tool) { padding-inline: 7px; }
+}
+@container stage (width < 615px) {
+  .bw-ask { width: calc(100% - 28px); top: 120px; max-height: calc(100% - 134px); }
+}
+@container stage (height < 470px) and (width >= 615px) {
+  .bw-ask { max-height: calc(100% - 82px); }
+}

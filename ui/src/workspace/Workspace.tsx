@@ -25,9 +25,10 @@ import { matches } from "./geometry";
 import { blocks as t } from "../strings/blocks";
 import { FileList, InvestigationPanel, useInvestigation, type Page } from "./Investigation";
 import { Flows, useFlow } from "./Flows";
-import { parseQuestion } from "./questions";
+import { AskAtlas } from "./AskAtlas";
 import { usePanelFocus } from "./usePanelFocus";
 import "./workspace.css";
+import "./ask.css";
 
 const icons = {
   Outline: "M5 3v18M5 6h5m-5 6h5m-5 6h5M11 4h9v4h-9zm0 6h9v4h-9zm0 6h9v4h-9z",
@@ -37,7 +38,6 @@ const icons = {
   Learn: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
   Notes: "M5 3h14v14l-4 4H5zM9 8h6m-6 4h4m2 9v-5h4",
   Share: "M4 13v7h16v-7M12 3v12m-5-7 5-5 5 5",
-  Ask: "M4 4h16v13H9l-5 4zM8 9h8m-8 4h5",
 };
 
 export default function Workspace({
@@ -72,11 +72,26 @@ export default function Workspace({
     closeTool();
     setPage(next);
   }
-  const investigation = useInvestigation(repo.rootLabel, city, current, show);
-  const { question, ask, submit, answer: { items: hits } } = investigation;
+  const asking = page === "Ask" && !tool;
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [previous, setPrevious] = useState<string>();
+  const investigation = useInvestigation(repo.rootLabel, city, current, show, {
+    open: asking && !search && !failure && !error && index.phase === "ready",
+    partial: !!result && result.total > result.city.blocks.length,
+    select(id) {
+      if (id !== active) setPrevious(active);
+      select(id, true);
+    },
+  });
+  const { submit, answer: { items: hits } } = investigation;
   const flow = useFlow(city, page === "Flows" && !tool, (id) => select(id, true));
   const { path } = flow;
-  const pane = usePanelFocus(tool ?? page, show);
+  const side = page === "Ask" ? undefined : page;
+  const pane = usePanelFocus(tool ?? side, show);
+  function closeAsk() {
+    show();
+    trigger.current?.focus();
+  }
   function toggle(next: Page) {
     if (!tool && page === next) return show();
     if (next === "Learn") return submit({ action: "start" }, next);
@@ -186,14 +201,15 @@ export default function Workspace({
       }
       if (e.key === "Escape" && (tool || page)) {
         e.preventDefault();
-        show();
+        if (page === "Ask" && !tool) closeAsk();
+        else show();
       }
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [tool, page, search, mode, navigate, selection]);
 
-  const title = tool || !page ? t.tools : page === "Ask" ? t.ask : t.pages[page];
+  const title = tool || !side ? t.tools : t.pages[side];
   return (
     <main className="bw overlay" data-panel>
       <header>
@@ -233,7 +249,7 @@ export default function Workspace({
             </button>
           ))}
         </nav>
-        {(page || tool) && (
+        {(side || tool) && (
           <aside ref={pane} className="bw-pane" aria-label={title}>
             <div className="bw-heading">
               <b>{title}</b>
@@ -242,7 +258,7 @@ export default function Workspace({
                 onClick={() => show()}
                 onKeyDown={(event) => {
                   // At narrow widths Inspect takes focus after the first Enter.
-                  if (page === "Inspect" && event.key === "Enter" && !event.repeat &&
+                  if (side === "Inspect" && event.key === "Enter" && !event.repeat &&
                       scene.current?.zoomEntered(event.timeStamp)) {
                     event.preventDefault();
                     show();
@@ -256,13 +272,13 @@ export default function Workspace({
               <div className="region-tool-panel">
                 <OpenToolPanel />
               </div>
-            ) : page === "Inspect" ? (
+            ) : side === "Inspect" ? (
               <div className="inspector-body">
                 <Inspector />
               </div>
             ) : (
               <div className="bw-content">
-                {page === "Outline" || page === "Files" ? (
+                {side === "Outline" || side === "Files" ? (
                   <>
                     <input
                       className="bw-filter"
@@ -272,16 +288,16 @@ export default function Workspace({
                       onChange={(e) => setFilter(e.target.value)}
                     />
                     <p>{t.files(filtered.length)}</p>
-                    {page === "Outline" ? (
+                    {side === "Outline" ? (
                       <BlockOutline files={filtered} metrics={metrics} heightMeans={info?.heightMeans}
                         incoming={files?.incoming} outgoing={files?.outgoing} pick={select} />
                     ) : <FileList items={filtered} pick={select} />}
                   </>
-                ) : page === "Flows" ? (
+                ) : side === "Flows" ? (
                   <Flows flow={flow} city={city} selected={current?.path} />
-                ) : page ? (
+                ) : side ? (
                   <InvestigationPanel
-                    page={page}
+                    page={side}
                     state={investigation}
                     pick={select}
                     file={selection?.kind === "file" ? selection : null}
@@ -294,39 +310,6 @@ export default function Workspace({
           </aside>
         )}
         <section className="bw-map" aria-label={t.map}>
-          <div className="bw-top">
-            <button onClick={() => scene.current?.center()}>{t.fit}</button>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                submit(parseQuestion(question));
-              }}
-            >
-              <button type="button" onClick={() => toggle("Ask")}>
-                {t.ask}
-              </button>
-              <input
-                aria-label={t.ask}
-                placeholder={t.askHint}
-                value={question}
-                onChange={(e) => ask(e.target.value)}
-              />
-              <button aria-label={t.submit}>↑</button>
-            </form>
-            <select
-              title={t.labels}
-              aria-label={t.labels}
-              value={labels}
-              onChange={(e) => setLabels(e.target.value as LabelMode)}
-            >
-              {Object.entries(t.labelModes).map(([id, label]) => (
-                <option key={id} value={id}>{label}</option>
-              ))}
-            </select>
-            <button onClick={() => void api.setMode(mode === "3d" ? "2d" : "3d")}>
-              {mode === "3d" ? t.mode["2d"] : t.mode["3d"]}
-            </button>
-          </div>
           <div className="bw-stage">
             <div className="bw-canvas" ref={map} />
             <div className="bw-dock">
@@ -335,17 +318,29 @@ export default function Workspace({
               </button>
               <RailButtons />
             </div>
+            <div className="bw-view">
+              <select title={t.labels} aria-label={t.labels} value={labels}
+                onChange={(e) => setLabels(e.target.value as LabelMode)}>
+                {Object.entries(t.labelModes).map(([id, label]) => (
+                  <option key={id} value={id}>{label}</option>
+                ))}
+              </select>
+              <button onClick={() => void api.setMode(mode === "3d" ? "2d" : "3d")}>
+                {mode === "3d" ? t.mode["2d"] : t.mode["3d"]}
+              </button>
+              <button onClick={() => scene.current?.center()}>{t.fit}</button>
+              <button aria-label={t.zoomOut} onClick={() => scene.current?.zoom(1 / 1.5)}>−</button>
+              <button aria-label={t.zoomIn} onClick={() => scene.current?.zoom(1.5)}>+</button>
+            </div>
+            <AskAtlas expanded={asking} trigger={trigger} state={investigation}
+              context={current?.path} pick={select} toggle={asking ? closeAsk : () => show("Ask")}
+              back={previous && previous !== active && city?.byId.has(previous) ? () => {
+                select(previous, true);
+                setPrevious(undefined);
+              } : undefined} />
             {city && !failure && !error && (
               <BlockLegend info={info} files={focus} failed={failed} busy={!metrics} />
             )}
-            <div className="bw-zoom">
-              <button aria-label={t.zoomIn} onClick={() => scene.current?.zoom(1.5)}>
-                +
-              </button>
-              <button aria-label={t.zoomOut} onClick={() => scene.current?.zoom(1 / 1.5)}>
-                −
-              </button>
-            </div>
             {(failure || error || !city?.blocks.length) && (
               <div className="bw-error" role="status">
                 {failure ? t.webGLFailed : error || (!city ? t.loading(t.phase[index.phase]) : t.empty)}
