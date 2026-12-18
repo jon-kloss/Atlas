@@ -223,6 +223,26 @@ test("a chip that lists nothing says so; Tab out and Shift+Tab back keeps the qu
   await expect(results(page).getByRole("group", { name: "Strong matches" })).toBeVisible();
 });
 
+test("immediate keyboard return beats the pending search pill clear (#622)", async ({ page, open }) => {
+  await open("search");
+  await page.keyboard.press("Control+K");
+  await field(page).fill("tests");
+  await expect(results(page).getByRole("group", { name: "Strong matches" })).toBeVisible();
+  // Return as soon as focus leaves the box, before the next frame.
+  await field(page).evaluate((input) => {
+    const next = document.createElement("button");
+    document.body.append(next);
+    next.addEventListener("focus", () => queueMicrotask(() => {
+      input.focus();
+      next.remove();
+    }), { once: true });
+    next.focus();
+  });
+  await expect(field(page)).toBeFocused();
+  await expect(field(page)).toHaveValue("tests");
+  await expect(results(page).getByRole("group", { name: "Strong matches" })).toBeVisible();
+});
+
 test("docked: Ctrl+End keeps the field's height; Tab out keeps the box; a chosen row's query comes back", async ({ page, open, shot }) => {
   await docked(page);
   await page.setViewportSize({ width: 400, height: 800 });

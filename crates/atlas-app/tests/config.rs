@@ -271,7 +271,7 @@ fn source_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 #[test]
-fn the_map_is_not_rendered_inside_the_webview() {
+fn webgl_is_confined_to_the_block_workspace_and_the_comparison_page() {
     let mut files = Vec::new();
     source_files(&ui_dir(), &mut files);
     // The default page only; the web map comparison page is separate (#16).
@@ -295,7 +295,8 @@ fn the_map_is_not_rendered_inside_the_webview() {
     // The minimap (#134, SDD 10) draws the city's outline, not the map, on a
     // 2D canvas: its files, and the end-to-end test that reads its pixels,
     // may use the 2D canvas words; so may the highlight test, which reads
-    // the minimap's marks (#348). WebGL and WebGPU stay forbidden everywhere.
+    // the minimap's marks (#348). Only the block scene uses Three.js.
+    // Native and docked views must remain independent of that renderer.
     let flat_canvas = [
         "<canvas",
         "HTMLCanvasElement",
@@ -309,12 +310,22 @@ fn the_map_is_not_rendered_inside_the_webview() {
             || path.ends_with("/e2e/minimap.spec.ts")
             || path.ends_with("/e2e/highlight.spec.ts");
         for word in forbidden {
+            if (file == ui_dir().join("package.json") && word == "\"three\"")
+                || (file == ui_dir().join("src/workspace/scene.ts")
+                    && matches!(word, "\"three\"" | "webgl" | "WebGL"))
+                || (file == ui_dir().join("src/workspace/sceneRibbons.ts")
+                    && matches!(word, "\"three\"" | "WebGL"))
+                || (file == ui_dir().join("src/workspace/scenePlan.test.ts") && word == "\"three\"")
+                || (file == ui_dir().join("src/strings/blocks.ts") && word == "WebGL")
+            {
+                continue;
+            }
             if minimap && flat_canvas.contains(&word) {
                 continue;
             }
             assert!(
                 !text.contains(word),
-                "{} contains {word}: the map never renders inside the webview",
+                "{} contains {word}: web rendering belongs in the block workspace",
                 file.display()
             );
         }

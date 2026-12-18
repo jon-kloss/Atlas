@@ -2,7 +2,10 @@
 // `getRepoOverview` and `listRankedFiles` with (#139): made up from the
 // scenario's file nodes, so the numbers agree with each other.
 
-import type { LensId, NodeRef, Overview } from "../bindings.ts";
+import { sampleColours } from "./fixturePalette.ts";
+import { mockEdges } from "./links.ts";
+import type { LinksApi } from "../links.ts";
+import type { LensId, NodeRef, Overview, Theme, TimeWindow } from "../bindings.ts";
 import type { NodeListFrame } from "../frame.ts";
 
 export const SMALL_REGION: NodeRef = { id: "0000000000000008", kind: "region", name: "", path: null };
@@ -43,10 +46,10 @@ function bigFiles(): MockFile[] {
   }));
 }
 
-function filesOf(all: readonly NodeRef[], container: NodeRef): MockFile[] {
+function filesOf(all: readonly NodeRef[], container: NodeRef, blockMap = false): MockFile[] {
   if (container.id === BIG_UNIT.id) return bigFiles();
   const mine = all
-    .filter((n) => n.kind === "file" && n.path != null && n.id !== "" && Number.parseInt(n.id, 16) < 0x1000)
+    .filter((n) => n.kind === "file" && n.path != null && n.id !== "" && (blockMap || Number.parseInt(n.id, 16) < 0x1000))
     .map((n, i) => ({ id: n.id, path: n.path as string, lines: linesOf(Number.parseInt(n.id, 16) + i), lang: lang(n.path as string) }));
   if (container.kind === "module") return mine.filter((f) => f.path.startsWith(`${container.path ?? ""}/`));
   return mine;
@@ -141,13 +144,114 @@ const HEIGHT_UNIT: Record<LensId, string> = {
  * Rows as Rust sends them: most lines first for Size, ties by path. The mock
  * has no connections, so the graph lenses' values are 0.
  */
-export function mockRankedFiles(all: readonly NodeRef[], node: NodeRef | null, lens: LensId): NodeListFrame {
+export function mockRankedFiles(all: readonly NodeRef[], node: NodeRef | null, lens: LensId, blockMap = false): NodeListFrame {
   // No container: every file of the repository, as the repository overview counts them.
-  const files = filesOf(all, node ?? SMALL_REGION)
+  const files = filesOf(all, node ?? SMALL_REGION, blockMap)
     .map((f) => ({ ...f, value: lens === "size" || lens === "language" ? f.lines : 0 }))
     .sort((a, b) => b.value - a.value || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return {
     meta: { total: files.length, valueUnit: HEIGHT_UNIT[lens] },
-    rows: files.slice(0, 10_000).map((f) => ({ id: f.id, kind: "file" as const, flags: 0, value: f.value, name: f.path })),
+    rows: files.slice(0, blockMap ? 65_536 : 10_000).map((f) => ({ id: f.id, kind: "file" as const, flags: 0, value: f.value, name: f.path })),
   };
+}
+
+/** Match the scenario's graph for graph lenses. The other metrics, like
+ * the mock inspector and legend, use deterministic sample values. */
+export async function mockBlockMetrics(
+  all: readonly NodeRef[],
+  ids: string[],
+  lens: LensId,
+  theme: Theme,
+  window: TimeWindow,
+  connected: boolean,
+  links: LinksApi,
+  manyImports = false,
+): Promise<NodeListFrame> {
+  const files = filesOf(all, SMALL_REGION, true);
+  const n = files.length;
+  const incoming = new Uint32Array(n);
+  const outgoing = new Uint32Array(n);
+  if (connected && lens === "dependencies") {
+    for (const e of mockEdges(n, manyImports)) {
+      if (e.confidence === "possible" || !["imports", "calls", "usesType", "inherits"].includes(e.kind)) continue;
+      incoming[e.dst]++;
+      outgoing[e.src]++;
+    }
+  }
+  const cycles = new Map<string, number>();
+  if (connected && lens === "cycles") {
+    const { rows, meta } = await links.listCycles(false, false);
+    if (meta.summary.query === "cycles") {
+      for (const r of rows) cycles.set(r.id, meta.summary.sizes[r.group]);
+    }
+  }
+  const unused = new Map(
+    connected && lens === "unused" ? (await links.listUnused(true)).rows.map((r) => [r.id, r] as const) : [],
+  );
+  const night = theme === "night";
+  const quiet = night ? sampleColours.night : sampleColours.blueprint;
+  const palette = [sampleColours.orange, sampleColours.sky, sampleColours.green];
+  const scale = (value: number, max: number) => Math.log1p(value) / Math.log1p(Math.max(1, max));
+  const ramp = (value: number, max: number, two = false) => {
+    const [a, b] = two
+      ? night ? [0x12405a, 0xe69f00] : [0xcfe3ee, 0xd55e00]
+      : night ? [0x10283a, 0x5cc8ff] : [0xd6e8f5, 0x0072b2];
+    const t = scale(value, max);
+    return "#" + [16, 8, 0].map((s) => {
+      const c = Math.round(((a >> s) & 255) * (1 - t) + ((b >> s) & 255) * t);
+      return c.toString(16).padStart(2, "0");
+    }).join("");
+  };
+  const maxDegree = (values: Uint32Array) => values.reduce((max, v) => Math.max(max, v), 0);
+  const fanIn = maxDegree(incoming);
+  const fanOut = maxDegree(outgoing);
+  const units = new Map<string, number>();
+  const byId = new Map(files.map((f, i) => [f.id, i]));
+  for (const f of files) {
+    const folder = f.path.split("/")[0];
+    if (!units.has(folder)) units.set(folder, units.size % palette.length);
+  }
+  function style(i: number): [number, string] {
+    const { id, lines, path, lang } = files[i];
+    switch (lens) {
+      case "structure":
+        // In mockEdges the first n-1 files form one ring, the last is isolated.
+        return [connected && n > 2 && i < n - 1 ? 1 : 0, palette[units.get(path.split("/")[0]) ?? 0]];
+      case "size":
+        return [scale(lines, 420), ramp(lines, 420)];
+      case "dependencies":
+        return [scale(incoming[i], fanIn), ramp(outgoing[i], fanOut, true)];
+      case "cycles":
+        return [scale(cycles.get(id) ?? 0, n), cycles.has(id) ? sampleColours.vermilion : quiet];
+      case "unused": {
+        const row = unused.get(id);
+        return [scale(row?.count ?? 0, 120), !row ? quiet : row.level === "unused" ? sampleColours.vermilion : sampleColours.peach];
+      }
+      case "language":
+        return [scale(lines, 420), lang === "Rust" ? sampleColours.orange : lang === "Python" ? sampleColours.blue : /[.]tsx?$/.test(path) ? sampleColours.sky : quiet];
+      case "churn": {
+        const commits = (i + 1) % { days30: 4, days90: 8, days365: 16, all: 24 }[window];
+        return [scale(commits * (i % 27 + 1), 621), ramp(commits, 23)];
+      }
+      case "age":
+        return [scale(i % 1460 + 10, 1470), ramp(i % 1460, 1460)];
+      case "owners":
+        return [scale(i % 4 + 1, 4), palette[i % 3]];
+      case "knowledgeRisk":
+        return [scale(lines / (i % 4 + 1), 420), ramp(100 / (i % 4 + 1), 100, true)];
+      case "complexity":
+        return [scale(i % 8 + 1, 8), ramp(i % 48 + 1, 48, true)];
+      case "publicApi":
+        return [scale(i % 3, 2), i % 3 ? sampleColours.blue : quiet];
+      case "custom":
+        return [0, quiet];
+    }
+  }
+  const rows = ids.flatMap((id) => {
+    const i = byId.get(id);
+    if (i == null) return [];
+    const [value, name] = style(i);
+    return [{ id, value, name, kind: "file" as const, flags: 0 }];
+  });
+  return { meta: { total: rows.length, valueUnit: "normalised height" }, rows };
 }

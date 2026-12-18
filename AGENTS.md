@@ -5,7 +5,7 @@ Read this first. It is short on purpose. Keep it current when a command or conve
 ## What Atlas is
 
 - Atlas turns any code repository into one continuous 3D city map a developer can fly through, question, and jump from into their editor.
-- Rust core, indexer and renderer (tree-sitter, wgpu). Tauri 2 interface in TypeScript and React, drawn as a transparent web layer over the natively rendered map.
+- Rust core, indexer and native renderer (tree-sitter, wgpu). Tauri 2 interface in TypeScript and React. The desktop overlay opens indexed repositories in the interactive Three.js block view. The native map remains available (decision 0044).
 - Local first. It never runs the code it analyses.
 - **Source of truth: `docs/SDD.md`.** Jon's answers to open questions are in `docs/decisions/`. Both outrank everything else, including this file.
 - `docs/prototype/atlas-prototype.html` is a mood reference only. Never reuse its code or data model.
@@ -164,6 +164,8 @@ Whoever adds or changes a command updates this table in the same pull request.
 | Line counts over test repos | `cargo test --release -p atlas-parse --test lines -- --ignored --nocapture` with `ATLAS_TEST_REPOS` set (checks total = blank + comment + code on tokio, django and excalidraw, and extraction time with and without counting) | yes |
 | Test repositories | `cargo run --release -p atlas-testrepos -- fetch [name...] [--all] [--dir <path>] [--history <N\|full>]`; also `list`, `verify-pins`. Manifest: `testdata/repos.toml`; its `history` key sets the default depth (2500 for excalidraw, django, tokio, ripgrep; linux and chromium stay at depth 1). Default folder: `$ATLAS_TEST_REPOS`, else the OS cache folder; never inside the repo | yes |
 | Web layer (`ui/`) | `pnpm --dir ui install --frozen-lockfile`, then `pnpm --dir ui build` (type-check and build into `ui/dist`) | yes |
+| Desktop with embedded web layer | After the web layer build, `cargo build --release --locked -p atlas-app --features tauri/custom-protocol -j 1`. Open `target/release/atlas-app testdata/fixture-repo --layout overlay` (add `.exe` on Windows). Rebuild both after web changes. | yes |
+| Interactive block map | `pnpm --dir ui dev`, then add `/?mock=search&blocks` to the local URL. Test with `pnpm --dir ui exec playwright test e2e/blocks.spec.ts`. See [the workspace notes](docs/plan/block-workspace.md). | yes |
 | Web layer tests | `pnpm --dir ui test` (Node tests, then the Vitest DOM tests; `pnpm --dir ui test:dom` runs the DOM tests alone) | yes |
 | Web layer end-to-end tests | `pnpm --dir ui e2e` (Playwright in Chromium against the mock backend; first time `pnpm --dir ui exec playwright install chromium`, or set `ATLAS_E2E_CHROMIUM` to an installed Chromium; report in `target/e2e/report/`). `pnpm --dir ui e2e:update` rewrites the reference screenshots (Linux only). Details: `ui/e2e/README.md` | yes |
 | Mock backend in a browser | `pnpm --dir ui dev`, then open `http://localhost:5173/?mock=small` (also `empty`, `gap`, `indexing`, `big`, `inspector`, `updating`, `problems`, `problems-many`, `error`, `nogit`, `lowpower`, `highlight`, `links`, `links-many`, `history`, `history-short`, `lenses`, `scip`, `briefing`, `briefing-nolinks`, `briefing-empty`; add `&intros=on` to see feature introduction cards, which the mock otherwise reports as already seen); the page answers API commands from fixtures with no native shell | yes |

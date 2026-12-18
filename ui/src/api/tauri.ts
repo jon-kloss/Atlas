@@ -5,6 +5,7 @@ import { commands, type Envelope } from "./bindings.ts";
 import { unwrap, type ApiBackend } from "./backend.ts";
 import {
   getBlastRadius,
+  getBlockMetrics,
   getBriefing,
   getConnections,
   getEdgeSites,
@@ -124,8 +125,9 @@ export function createTauriBackend(): ApiBackend {
     async getRepoOverview() {
       return unwrap(await commands.getRepoOverview());
     },
-    async listRankedFiles(container, lens) {
-      return unwrap(await listRankedFiles(container, lens));
+    getBlockMetrics: async (...args) => unwrap(await getBlockMetrics(...args)),
+    async listRankedFiles(container, lens, blockMap) {
+      return unwrap(await listRankedFiles(container, lens, blockMap));
     },
     async searchNames(query, limit) {
       return unwrap(await commands.searchNames(query, limit));

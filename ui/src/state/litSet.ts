@@ -29,18 +29,34 @@ export interface KeptSet {
   repo: string | null;
   nodes: NodeId[];
   tiers: number[] | null;
+  symbolPaths?: ReadonlyMap<NodeId, string>;
 }
 let kept: KeptSet | null = null;
+// The native mirror reports counts, while the block view needs file IDs.
+// Retain the writer's request only while it owns this repository's set.
+let requested: KeptSet | null = null;
+export function litFiles(label: string, find: (node: { id: NodeId; path?: string }) => NodeId | undefined) {
+  const set = requested ?? kept;
+  const files = new Set<NodeId>();
+  if (set?.label === label && set.repo === openRepo()) {
+    for (const id of set.nodes) {
+      const file = find({ id, path: set.symbolPaths?.get(id) });
+      if (file) files.add(file);
+    }
+  }
+  return files;
+}
 
 /**
  * A writer outside `litWriter` (the search box) records its write here,
  * before sending it. With `keep`, the set is the search's kept set (#609).
  * `null` records a clear and forgets the kept set.
  */
-export function noteLit(label: string | null, keep?: { nodes: NodeId[]; tiers?: number[] | null }): void {
+export function noteLit(label: string | null, keep?: Pick<KeptSet, "nodes" | "symbolPaths"> & { tiers?: number[] | null }): void {
   current = label;
+  requested = null;
   if (label == null) kept = null;
-  else if (keep != null) kept = { label, repo: openRepo(), nodes: [...keep.nodes], tiers: keep.tiers ?? null };
+  else if (keep != null) kept = { label, repo: openRepo(), nodes: [...keep.nodes], tiers: keep.tiers ?? null, symbolPaths: keep.symbolPaths };
 }
 
 /** The kept set now, to put back with `restoreKept` if a keep fails (#521). */
@@ -68,6 +84,7 @@ export function litWriter(): LitWriter {
     light(label, nodes, tiers) {
       mine = label;
       current = label;
+      requested = { label, nodes, tiers: tiers ?? null, repo: openRepo() };
       return api.setHighlight(label, nodes, tiers);
     },
     release() {
@@ -76,6 +93,7 @@ export function litWriter(): LitWriter {
       if (!stillOwns(current, label)) return;
       const back = kept != null && kept.repo === openRepo() ? kept : null;
       kept = back;
+      requested = null;
       if (back != null) {
         current = back.label;
         void api.setHighlight(back.label, back.nodes, back.tiers).catch((e: unknown) => console.warn("atlas: could not put the kept set back", e));

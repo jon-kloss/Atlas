@@ -16,6 +16,8 @@ import { searchResults as text } from "../strings/search-results.ts";
 export interface Light {
   nodes: NodeId[];
   tiers: number[];
+  /** Symbol ids remain the native search targets. Blocks use their containing paths. */
+  symbolPaths?: ReadonlyMap<NodeId, string>;
 }
 
 export const STRENGTH_TIER: Record<Strength, number> = { strong: 0, likely: 1, mentioned: 2 };
@@ -36,7 +38,9 @@ export function textLight(hits: readonly TextHit[]): Light {
 /** Name matches: each node once, at the brightest tier. */
 export function nameLight(hits: readonly NameHit[]): Light {
   const ids = [...new Set(hits.map((h) => h.id))];
-  return { nodes: ids, tiers: ids.map(() => 0) };
+  const symbolPaths = new Map<NodeId, string>();
+  for (const h of hits) if (h.kind === "symbol" && h.path) symbolPaths.set(h.id, h.path);
+  return { nodes: ids, tiers: ids.map(() => 0), ...(symbolPaths.size ? { symbolPaths } : {}) };
 }
 
 /** Text hits that have a word in one of the shown kinds; no kinds chosen shows all. */

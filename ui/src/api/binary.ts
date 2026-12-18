@@ -4,7 +4,7 @@
 // Rust side: crates/atlas-app/src/api/binary.rs. Frame format: frame.ts.
 
 import { invoke } from "@tauri-apps/api/core";
-import type { ApiError, Briefing, BytesMeta, EdgeKind, LensId, NodeId, SaveOutcome } from "./bindings.ts";
+import type { ApiError, Briefing, BytesMeta, EdgeKind, LensId, NodeId, SaveOutcome, Theme } from "./bindings.ts";
 import { briefingOf } from "./briefing.ts";
 import {
   decodeBytes,
@@ -84,8 +84,13 @@ export const listSymbols = (file: NodeId) =>
  * value (0 under the Structure lens), most first, ties by path. At most 10,000
  * rows; `meta.total` is how many files there are.
  */
-export const listRankedFiles = (container: NodeId | null, lens: LensId) =>
-  call("list_ranked_files", { container, lens }, undefined, decodeNodeList) as Promise<Result<NodeListFrame>>;
+export const listRankedFiles = (container: NodeId | null, lens: LensId, blockMap = false) =>
+  call("list_ranked_files", blockMap ? { container, lens, blockMap } : { container, lens }, undefined, decodeNodeList) as Promise<Result<NodeListFrame>>;
+
+/** Values for a fixed subset of ids. The row name is its #RRGGBB label,
+ * value is the calibrated height from zero to one. Missing ids are omitted. */
+export const getBlockMetrics = (ids: NodeId[], lens: LensId, theme: Theme) =>
+  call("get_block_metrics", encodeNodeIds(ids), { "x-atlas-view": JSON.stringify([lens, theme]) }, decodeNodeList) as Promise<Result<NodeListFrame>>;
 
 /** Debug builds only: a `nodeList` frame of `count` made-up rows. */
 export const debugNodeListFrame = (count: number) =>

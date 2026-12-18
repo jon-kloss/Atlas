@@ -123,6 +123,7 @@ export function LegendView({
   git = null,
   onClearHighlight = clearHighlight,
   focus = null,
+  showShapes = true,
   timeWindow = null,
 }: {
   lens: LensInfo | undefined;
@@ -138,6 +139,8 @@ export function LegendView({
   onClearHighlight?: () => void;
   /** A focus lit (#536) takes the first line's place. */
   focus?: ReactNode;
+  /** Only the native renderer uses different silhouettes for file kinds. */
+  showShapes?: boolean;
   /** The window choice, for a lens that uses one (story 15); `null` hides the control. */
   timeWindow?: { value: WindowChoice; onChange: (next: WindowChoice) => void } | null;
 }) {
@@ -193,7 +196,7 @@ export function LegendView({
           <strong>{active}</strong>
         </p>
       )}
-      <ShapeKey />
+      {showShapes && <ShapeKey />}
     </div>
   );
 }

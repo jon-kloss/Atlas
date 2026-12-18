@@ -33,7 +33,7 @@ import {
   type Scenario,
 } from "./fixture.ts";
 import { SYMBOL_KINDS } from "../../inspector/overview.ts";
-import { mockContainerOverview, mockRankedFiles, mockRepoOverview } from "./containers.ts";
+import { mockBlockMetrics, mockContainerOverview, mockRankedFiles, mockRepoOverview } from "./containers.ts";
 import { mockOverview, mockSymbols } from "./overview.ts";
 import { createMockFiles, type MockFiles } from "./files.ts";
 import { mockRects } from "./minimap.ts";
@@ -302,11 +302,16 @@ export function createMockBackend(
       }
       return structuredClone(mockRepoOverview(scenario.nodes, repo.name, scenario.units ?? 3));
     },
-    async listRankedFiles(container, lens) {
+    async getBlockMetrics(ids, lens, theme) {
+      const state = current();
+      if (state.repo == null) throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
+      return mockBlockMetrics(scenario.nodes, ids, lens, theme, state.timeWindow, connectedPhase(state.links.phase), links, scenario.manyImports);
+    },
+    async listRankedFiles(container, lens, blockMap) {
       if (current().repo == null) {
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
       }
-      if (container == null) return mockRankedFiles(scenario.nodes, null, lens);
+      if (container == null) return mockRankedFiles(scenario.nodes, null, lens, blockMap);
       const node = scenario.nodes.find((n) => n.id === container);
       if (!node || !["module", "unit", "region"].includes(node.kind)) {
         throw new ApiFailure({ code: "notFound", message: `mock: no container ${container}` });

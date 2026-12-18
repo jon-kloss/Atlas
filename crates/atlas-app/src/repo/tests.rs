@@ -175,6 +175,7 @@ pub(super) struct Main {
     /// Lens sets the scene sent (a lens shown or its values changed).
     lens_sets: usize,
     ready: Vec<OpenTiming>,
+    lookup: Option<Arc<RepoNodes>>,
     branch_seen: bool,
     git: Option<atlas_api::GitState>,
     frames: u64,
@@ -222,6 +223,7 @@ fn open_live(
         batches: 0,
         lens_sets: 0,
         ready: Vec::new(),
+        lookup: None,
         branch_seen: false,
         git: None,
         frames: 0,
@@ -266,7 +268,10 @@ impl Main {
                         }
                     }
                 }
-                RepoUpdate::Ready { timing, .. } => self.ready.push(timing),
+                RepoUpdate::Ready { timing, nodes } => {
+                    self.lookup = Some(nodes);
+                    self.ready.push(timing);
+                }
                 RepoUpdate::Branch(_) => self.branch_seen = true,
                 RepoUpdate::Detached(_) => {}
                 RepoUpdate::Git(g) => self.git = Some(g),
@@ -274,7 +279,10 @@ impl Main {
                 RepoUpdate::GitValues => {}
                 RepoUpdate::Live(l) => self.live.push(l),
                 RepoUpdate::Changed(c) => self.changes.push(c),
-                RepoUpdate::Nodes(_) => self.nodes_updates += 1,
+                RepoUpdate::Nodes(nodes) => {
+                    self.lookup = Some(nodes);
+                    self.nodes_updates += 1;
+                }
                 RepoUpdate::Lenses(l) => self.lenses.push(l),
                 RepoUpdate::Links(l) => self.links.push(l),
                 RepoUpdate::History(h) => self.history.push(h),
@@ -1687,6 +1695,15 @@ fn highways_follow_the_connections_and_the_zoom_level() {
     });
     // A new index holds no connections: no highways yet.
     assert!(m.ribbons.iter().all(|r| r.ribbons.is_empty()));
+    // The inspector holds the lookup from before background resolution.
+    let nodes = m.lookup.clone().unwrap();
+    let connections = || {
+        let query = super::queries::Query::Connections {
+            node: row(&fake_path(0)).id,
+        };
+        nodes.link_query_in(None, &query).unwrap().1
+    };
+    assert!(connections().is_empty());
     // The first pass finds an import between two modules: one highway.
     let c = ctl.clone();
     on_watcher(
@@ -1706,6 +1723,9 @@ fn highways_follow_the_connections_and_the_zoom_level() {
     assert_eq!(last.grain, Some(Grain::Module));
     assert_eq!(last.ribbons[0].count, 1);
     assert_eq!(last.ribbons[0].kind, atlas_core::EdgeKind::Imports);
+    let rows = connections();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, row(&fake_path(1)).id.0);
     // A save adds an import between two other modules: a second highway.
     let c = ctl.clone();
     on_watcher(

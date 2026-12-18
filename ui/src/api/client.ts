@@ -263,7 +263,9 @@ export interface Api extends LinksApi, BriefingApi, IntrosApi {
   /** The overview with nothing selected: the repository's Shape facts (#139). */
   getRepoOverview(): Promise<Overview>;
   /** The files below a container ranked for `lens` (#139); see `rankedRowsOf`. */
-  listRankedFiles(container: NodeId | null, lens: LensId): Promise<NodeListFrame>;
+  listRankedFiles(container: NodeId | null, lens: LensId, blockMap?: boolean): Promise<NodeListFrame>;
+  /** Calibrated lens height and sRGB label for each requested block. */
+  getBlockMetrics(ids: NodeId[], lens: LensId, theme: Theme): Promise<NodeListFrame>;
   /**
    * Search (#424): names on every keystroke; text and topics after a 150 ms
    * pause. A newer request of a kind answers instead of the older one, which
@@ -300,7 +302,20 @@ async function load(): Promise<ApiBackend> {
   if (choice.kind === "tauri") {
     return (await import("./tauri.ts")).createTauriBackend();
   }
-  return (await import("./mock/index.ts")).createMockBackend(choice.scenario);
+  const { createMockBackend, scenarios } = await import("./mock/index.ts");
+  // The block walkthrough uses the search corpus with its directed edges.
+  // Preserve the native layout's unlinked search-only fixture.
+  if (choice.scenario === "search" && new URLSearchParams(window.location.search).has("blocks")) {
+    const { search } = scenarios;
+    return createMockBackend({
+      ...search,
+      snapshot: {
+        ...search.snapshot,
+        links: { phase: "ready", measuresCurrent: true, generation: 1, nodes: [], more: false },
+      },
+    });
+  }
+  return createMockBackend(choice.scenario);
 }
 
 /** Wraps a backend with the subscription contract. */
@@ -341,7 +356,8 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     openInEditor: async (node, line, column) => (await backend).openInEditor(node, line, column),
     listSymbols: async (file) => (await backend).listSymbols(file),
     getRepoOverview: async () => (await backend).getRepoOverview(),
-    listRankedFiles: async (container, lens) => (await backend).listRankedFiles(container, lens),
+    listRankedFiles: async (...args) => (await backend).listRankedFiles(...args),
+    getBlockMetrics: async (...args) => (await backend).getBlockMetrics(...args),
     searchNames: async (query, limit) => (await backend).searchNames(query, limit),
     searchText: async (query, limit) => (await backend).searchText(query, limit),
     searchTopic: async (query, limit) => (await backend).searchTopic(query, limit),
@@ -412,7 +428,8 @@ export const api: Api = createApi({
   openInEditor: async (node, line, column) => (await backend()).openInEditor(node, line, column),
   listSymbols: async (file) => (await backend()).listSymbols(file),
   getRepoOverview: async () => (await backend()).getRepoOverview(),
-  listRankedFiles: async (container, lens) => (await backend()).listRankedFiles(container, lens),
+  listRankedFiles: async (...args) => (await backend()).listRankedFiles(...args),
+  getBlockMetrics: async (...args) => (await backend()).getBlockMetrics(...args),
   searchNames: async (query, limit) => (await backend()).searchNames(query, limit),
   searchText: async (query, limit) => (await backend()).searchText(query, limit),
   searchTopic: async (query, limit) => (await backend()).searchTopic(query, limit),

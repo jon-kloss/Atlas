@@ -22,7 +22,7 @@ use atlas_scene::worker::{SceneMsg, SceneWorker, WorkerConfig};
 use atlas_scene::{FloorTable, SceneStage};
 
 use super::live::{self, LiveIndex, LiveStarter, UpdateTiming};
-use super::nodes::RepoNodes;
+use super::nodes::{LinkGraph, RepoNodes};
 use super::pipeline::Pipeline;
 use super::place::{self, Placed};
 use super::progress::Progress;
@@ -228,6 +228,7 @@ struct State {
     /// The Git values last read, also shared with the interface's queries.
     git: Option<Arc<GitData>>,
     git_cell: GitCell,
+    link_graph: LinkGraph,
     /// Numbers Git reads; an older answer is dropped.
     git_seq: u64,
     /// The Custom lens's values, from the user's file (#561).
@@ -294,6 +295,7 @@ impl Driver {
             window: atlas_api::TimeWindow::default(),
             git: None,
             git_cell: GitCell::default(),
+            link_graph: LinkGraph::default(),
             git_seq: 0,
             d: self,
         };
@@ -872,6 +874,8 @@ impl State {
         let Some(s) = &self.shown else {
             return;
         };
+        self.link_graph
+            .publish_blocks(&s.graph, &s.input, self.custom.as_ref());
         let infos = super::lenses::lens_infos_with(
             &s.graph,
             &s.input,
@@ -1111,8 +1115,13 @@ impl State {
         self.links.edges = graph.out.target.len() as u64;
         let graph = Arc::new(graph);
         let input = Arc::new(input);
+        self.link_graph = LinkGraph::default();
+        self.link_graph
+            .publish_blocks(&graph, &input, self.custom.as_ref());
         let nodes = Arc::new(
-            RepoNodes::new(self.d.root.clone(), graph.clone()).with_git(self.git_cell.clone()),
+            RepoNodes::new(self.d.root.clone(), graph.clone())
+                .with_links(self.link_graph.clone())
+                .with_git(self.git_cell.clone()),
         );
         self.shown = Some(Shown {
             graph: graph.clone(),
@@ -1439,7 +1448,11 @@ impl State {
         self.links.phase = phase;
         self.links.files = files;
         if let LiveMode::On(li) = &self.live {
-            self.links.edges = li.snapshot().out.target.len() as u64;
+            // Make the query graph visible before the interface receives
+            // the notification and requests connections or a path.
+            let graph = li.snapshot();
+            self.links.edges = graph.out.target.len() as u64;
+            self.link_graph.publish(graph);
         }
         // Read by the session with the connections (#457).
         let scip = match &self.live {
@@ -1757,6 +1770,8 @@ impl State {
             return;
         }
         s.graph = Arc::clone(&graph);
+        self.link_graph
+            .publish_blocks(&graph, &s.input, self.custom.as_ref());
         let lens = scene_lens(self.d.lens);
         let extras = LensExtras {
             git: git_values(&self.git),
@@ -1803,8 +1818,11 @@ impl State {
             LiveMode::On(li) => li.snapshot(),
             _ => return,
         };
+        self.link_graph.publish(graph.clone());
         let (layout, report, moved_plots) = self.relayout(&graph, &change);
-        let input = scene_input(&graph, &layout);
+        let input = Arc::new(scene_input(&graph, &layout));
+        self.link_graph
+            .publish_blocks(&graph, &input, self.custom.as_ref());
         let lens = self.lens_values(&graph, &input, scene_lens(self.d.lens));
         let mut changed: Vec<u32> = change
             .added
@@ -1871,10 +1889,11 @@ impl State {
             || self.last_floors.is_none();
         let nodes = reload.then(|| {
             Arc::new(
-                RepoNodes::new(self.d.root.clone(), graph.clone()).with_git(self.git_cell.clone()),
+                RepoNodes::new(self.d.root.clone(), graph.clone())
+                    .with_links(self.link_graph.clone())
+                    .with_git(self.git_cell.clone()),
             )
         });
-        let input = Arc::new(input);
         // Highways (#454): a new table when plots or nodes changed, the
         // connections compared otherwise.
         let msg = if moved_plots || live::is_structural(&change) {
@@ -2066,7 +2085,9 @@ impl State {
             self.scene(m);
         }
         let nodes = Arc::new(
-            RepoNodes::new(self.d.root.clone(), Arc::new(graph)).with_git(self.git_cell.clone()),
+            RepoNodes::new(self.d.root.clone(), Arc::new(graph))
+                .with_links(self.link_graph.clone())
+                .with_git(self.git_cell.clone()),
         );
         self.emit(RepoUpdate::Nodes(nodes));
     }

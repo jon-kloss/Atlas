@@ -41,6 +41,7 @@ pub const BINARY_COMMANDS: &[&str] = &[
     "highlight_text",
     "list_parse_problems",
     "list_ranked_files",
+    "get_block_metrics",
     "list_symbols",
     "get_connections",
     "get_edge_sites",
@@ -63,6 +64,7 @@ pub const BINARY_COMMANDS: &[&str] = &[
     "highlight_text",
     "list_parse_problems",
     "list_ranked_files",
+    "get_block_metrics",
     "list_symbols",
     "get_connections",
     "get_edge_sites",
@@ -187,8 +189,18 @@ pub trait NodePaths: Send + Sync {
         &self,
         _container: Option<atlas_core::NodeId>,
         _lens: atlas_api::LensId,
+        _block_map: bool,
     ) -> Result<(Vec<crate::repo::overview::containers::Ranked>, u32), ApiError> {
         Err(ApiError::new(ErrorCode::NotFound, "the index is not ready"))
+    }
+    /// Display values for the requested file ids, in request order.
+    fn block_metrics(
+        &self,
+        _ids: &[atlas_core::NodeId],
+        _lens: atlas_api::LensId,
+        _theme: atlas_api::Theme,
+    ) -> Result<Vec<NodeRow>, ApiError> {
+        Err(ApiError::new(ErrorCode::NotFound, "the map is not ready"))
     }
     /// All symbols of a file in source order (#138).
     fn list_symbols(
@@ -446,12 +458,54 @@ pub async fn list_ranked_files<R: Runtime>(
     app: tauri::AppHandle<R>,
     container: Option<NodeId>,
     lens: atlas_api::LensId,
+    block_map: Option<bool>,
 ) -> Result<Response, ApiError> {
     let id = container.map(|c| c.parse()).transpose()?;
     let paths = node_paths(&app)?;
     let bytes = tauri::async_runtime::spawn_blocking(move || {
-        let (rows, total) = paths.ranked_files(id, lens)?;
+        let (rows, total) = paths.ranked_files(id, lens, block_map.unwrap_or_default())?;
         ranked_frame(&rows, total, lens)
+    })
+    .await
+    .map_err(internal)??;
+    Ok(Response::new(bytes))
+}
+
+/// A raw body of little-endian file ids, as for set_highlight. The
+/// x-atlas-view header is a JSON pair [lens, theme]. Each nodeList row
+/// carries the sRGB colour label (#RRGGBB) and normalised block height.
+#[tauri::command]
+pub async fn get_block_metrics<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    request: Request<'_>,
+) -> Result<Response, ApiError> {
+    let (lens, theme) = request
+        .headers()
+        .get("x-atlas-view")
+        .and_then(|header| {
+            serde_json::from_slice::<(atlas_api::LensId, atlas_api::Theme)>(header.as_bytes()).ok()
+        })
+        .ok_or_else(|| ApiError::new(ErrorCode::Refused, "expected a lens and theme"))?;
+    let body = request_bytes(request.body())?;
+    let (chunks, rest) = body.as_chunks::<8>();
+    if !rest.is_empty() || chunks.len() > atlas_api::overview::BLOCK_MAP_MAX {
+        return Err(ApiError::new(
+            ErrorCode::Refused,
+            "invalid block map id list",
+        ));
+    }
+    let ids: Vec<_> = chunks
+        .iter()
+        .map(|b| atlas_core::NodeId(u64::from_le_bytes(*b)))
+        .collect();
+    let paths = node_paths(&app)?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        let rows = paths.block_metrics(&ids, lens, theme)?;
+        let meta = NodeListMeta {
+            total: u32::try_from(rows.len()).unwrap_or(u32::MAX),
+            value_unit: "normalised height".into(),
+        };
+        encode_node_list(&meta, &rows).map_err(internal)
     })
     .await
     .map_err(internal)??;
@@ -487,6 +541,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         highlight_text,
         list_parse_problems,
         list_ranked_files,
+        get_block_metrics,
         list_symbols,
         super::links::get_connections,
         super::links::get_edge_sites,
@@ -512,6 +567,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         highlight_text,
         list_parse_problems,
         list_ranked_files,
+        get_block_metrics,
         list_symbols,
         super::links::get_connections,
         super::links::get_edge_sites,

@@ -1,6 +1,7 @@
 // Fixtures for the mock backend, typed by the generated bindings: a change
 // to a Rust type breaks this file at compile time. Plain data, no behaviour.
 
+import { sampleColours } from "./fixturePalette.ts";
 import type {
   Briefing,
   Envelope,
@@ -137,7 +138,7 @@ export function mockLenses(units: MockUnits | null, connected = true): LensInfo[
             kind: "classes",
             classes: [
               { name: "Not in a cycle", colour: null, files: connected ? files - 8 : files },
-              { name: "In a cycle", colour: "#D55E00", files: connected ? 8 : 0 },
+              { name: "In a cycle", colour: sampleColours.vermilion, files: connected ? 8 : 0 },
             ],
           }
         : { kind: "none" },
@@ -156,8 +157,8 @@ export function mockLenses(units: MockUnits | null, connected = true): LensInfo[
             kind: "classes",
             classes: [
               { name: "In use", colour: null, files: connected ? 109 : files },
-              { name: "Possibly unused", colour: "#EAAE7F", files: connected ? 7 : 0 },
-              { name: "Unused", colour: "#D55E00", files: connected ? 4 : 0 },
+              { name: "Possibly unused", colour: sampleColours.peach, files: connected ? 7 : 0 },
+              { name: "Unused", colour: sampleColours.vermilion, files: connected ? 4 : 0 },
             ],
           }
         : { kind: "none" },
@@ -185,9 +186,9 @@ export function mockLenses(units: MockUnits | null, connected = true): LensInfo[
         ? {
             kind: "classes",
             classes: [
-              { name: "Rust", colour: "#E69F00", files: 70 },
-              { name: "Python", colour: "#0072B2", files: 30 },
-              { name: "TypeScript", colour: "#56B4E9", files: 12 },
+              { name: "Rust", colour: sampleColours.orange, files: 70 },
+              { name: "Python", colour: sampleColours.blue, files: 30 },
+              { name: "TypeScript", colour: sampleColours.sky, files: 12 },
               { name: "Other", colour: null, files: 8 },
             ],
           }
@@ -206,7 +207,7 @@ export function mockLenses(units: MockUnits | null, connected = true): LensInfo[
             kind: "classes",
             classes: [
               { name: "Internal", colour: null, files: 84 },
-              { name: "Exports symbols", colour: "#0072B2", files: 36 },
+              { name: "Exports symbols", colour: sampleColours.blue, files: 36 },
             ],
           }
         : { kind: "none" },
@@ -265,9 +266,9 @@ export function mockGitLenses(values: boolean): LensInfo[] {
         ? {
             kind: "classes",
             classes: [
-              { name: "Author A", colour: "#E69F00", files: 61 },
-              { name: "Author B", colour: "#56B4E9", files: 37 },
-              { name: "Author C", colour: "#009E73", files: 15 },
+              { name: "Author A", colour: sampleColours.orange, files: 61 },
+              { name: "Author B", colour: sampleColours.sky, files: 37 },
+              { name: "Author C", colour: sampleColours.green, files: 15 },
               { name: "Others", colour: null, files: 5 },
               { name: "Not blamed", colour: "#5A6270", files: 2 },
             ],
