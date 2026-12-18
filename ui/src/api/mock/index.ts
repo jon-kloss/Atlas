@@ -300,6 +300,10 @@ export function createMockBackend(
       if (repo == null) {
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
       }
+      // The error fixture failed on first open, before any graph was ready.
+      if (scenario.firstOpenFailed && current().index.phase === "error") {
+        throw new ApiFailure({ code: "notFound", message: "mock: no index is ready" });
+      }
       return structuredClone(mockRepoOverview(scenario.nodes, repo.name, scenario.units ?? 3));
     },
     async getBlockMetrics(ids, lens, theme) {

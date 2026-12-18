@@ -31,6 +31,8 @@ export interface Scenario {
   lensUnits?: MockUnits;
   /** Units in the city the minimap shows (#134); default 3. Over 24 they are regions. */
   units?: number;
+  /** The index failed before the first repository graph was available. */
+  firstOpenFailed?: boolean;
   /** The first file imports 22 others (#480), so its Overview has a "Show all". */
   manyImports?: boolean;
   /** How many files `listParseProblems` names (made up, in path order). */
@@ -651,6 +653,7 @@ export const scenarios: Record<string, Scenario> = {
     // A first open that fails builds no city (crates/atlas-app/src/repo/tests.rs,
     // a_first_open_that_fails_reports_an_error): the minimap is empty (#520).
     units: 0,
+    firstOpenFailed: true,
   },
   nogit: {
     snapshot: {

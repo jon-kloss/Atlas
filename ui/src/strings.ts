@@ -97,7 +97,8 @@ export const statusStrings = {
   rebuild: "Rebuild index",
   rebuilding: "Rebuilding",
   rebuildFailed: "Could not start a rebuild.",
-  lastGoodMap: "If an earlier index exists, the map keeps showing it.",
+  lastGoodMap: "The map shows the last good index.",
+  noIndex: "No index is available yet.",
   // The parse-problem list.
   problemsTitle: "Parse problems",
   problemsClose: "Close",
