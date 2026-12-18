@@ -65,3 +65,55 @@ test("block map connects visible files, the inspector, local questions and a pau
   await button("Tools").click();
   await expect(page.locator(".region-tool-panel")).toBeVisible();
 });
+
+test("keyboard navigation opens a file without shrinking the map at minimum width", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?mock=small&blocks");
+  const canvas = page.getByLabel("Interactive file blocks");
+  await expect(canvas).toHaveAttribute("data-buildings", /^[1-9]/);
+  const width = (await canvas.boundingBox())!.width;
+  await canvas.focus();
+  await page.keyboard.press("Tab");
+  await expect(canvas).toHaveAttribute("data-focused", /^[0-9a-f]{16}$/);
+  const first = await canvas.getAttribute("data-focused");
+  await page.keyboard.press("ArrowRight");
+  if (first === await canvas.getAttribute("data-focused")) await page.keyboard.press("ArrowLeft");
+  await expect(canvas).not.toHaveAttribute("data-focused", first!);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".bw-pane")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Close panel" })).toBeFocused();
+  expect((await canvas.boundingBox())!.width).toBe(width);
+  await page.keyboard.press("Escape");
+  await expect(canvas).toBeFocused();
+  await page.keyboard.press("2");
+  await expect(page.getByRole("button", { name: "3D", exact: true })).toBeVisible();
+});
+
+test("search previews restore the camera and a committed file lights both directions", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?mock=search&blocks");
+  const canvas = page.getByLabel("Interactive file blocks");
+  await expect(canvas).toHaveAttribute("data-buildings", /^[1-9]/);
+  const position = () => canvas.evaluate(({ dataset: d }) => [d.x, d.z, d.zoom]);
+  const home = await position();
+  const search = page.getByRole("combobox", { name: /Search files/ });
+  const results = page.getByRole("listbox", { name: "Search results" });
+  for (const commit of [false, true]) {
+    await page.keyboard.press("Control+k");
+    await search.fill("args_binary");
+    await expect(results).toContainText("args_binary.rs");
+    await search.press("ArrowDown");
+    await expect(canvas).toHaveAttribute("data-preview", /^[0-9a-f]{16}$/);
+    await expect.poll(position).not.toEqual(home);
+    expect(Number(await canvas.getAttribute("data-labels"))).toBeLessThanOrEqual(60);
+    expect(Number(await canvas.getAttribute("data-buildings"))).toBeLessThanOrEqual(4000);
+    await search.press(commit ? "Enter" : "Escape");
+    await expect(canvas).toHaveAttribute("data-preview", "");
+    if (!commit) await expect.poll(position).toEqual(home);
+  }
+  await expect(canvas).toHaveAttribute("data-incoming", /^[1-9]/);
+  await expect(canvas).toHaveAttribute("data-outgoing", /^[1-9]/);
+  await page.getByLabel("Map legend").click();
+  await expect(page.getByLabel("Include possible connections")).toBeVisible();
+});

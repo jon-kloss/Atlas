@@ -5,7 +5,7 @@ Read this first. It is short on purpose. Keep it current when a command or conve
 ## What Atlas is
 
 - Atlas turns any code repository into one continuous 3D city map a developer can fly through, question, and jump from into their editor.
-- Rust core, indexer and renderer (tree-sitter, wgpu). Tauri 2 interface in TypeScript and React, drawn as a transparent web layer over the natively rendered map.
+- Rust core, indexer and native renderer (tree-sitter, wgpu). Tauri 2 interface in TypeScript and React. The desktop overlay opens indexed repositories in the interactive Three.js block view. The native map remains available (decision 0044).
 - Local first. It never runs the code it analyses.
 - **Source of truth: `docs/SDD.md`.** Jon's answers to open questions are in `docs/decisions/`. Both outrank everything else, including this file.
 - `docs/prototype/atlas-prototype.html` is a mood reference only. Never reuse its code or data model.

@@ -313,7 +313,8 @@ fn webgl_is_confined_to_the_block_workspace_and_the_comparison_page() {
             if (file == ui_dir().join("package.json") && word == "\"three\"")
                 || (file == ui_dir().join("src/workspace/scene.ts")
                     && matches!(word, "\"three\"" | "webgl" | "WebGL"))
-                || (file == ui_dir().join("src/workspace/Workspace.tsx") && word == "WebGL")
+                || (file == ui_dir().join("src/workspace/sceneRibbons.ts") && word == "\"three\"")
+                || (file == ui_dir().join("src/strings/blocks.ts") && word == "WebGL")
             {
                 continue;
             }

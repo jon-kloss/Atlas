@@ -144,6 +144,8 @@
   --text: #e4eaf2;
   --ground: #0b0f14;
   --block-shadow: #03050944;
+  --block-incoming: #6fdcff;
+  --block-outgoing: #ffc067;
 }
 
 [data-theme="blueprint"] .bw {
@@ -155,4 +157,6 @@
   --mint: #006955;
   --current: #d2f1ea;
   --ground: #dfe9f4;
+  --block-incoming: #006488;
+  --block-outgoing: #965000;
 }

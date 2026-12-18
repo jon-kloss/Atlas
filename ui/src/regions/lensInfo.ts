@@ -24,7 +24,7 @@ export interface LensInfos {
   loaded: boolean;
 }
 
-export function useLensInfos(): LensInfos {
+export function useLensInfos(retry = 0): LensInfos {
   const phase = useIndex().phase;
   const generation = useLayoutGeneration();
   // A change on disk can move the ranges without moving the layout.
@@ -54,6 +54,6 @@ export function useLensInfos(): LensInfos {
     return () => {
       live = false;
     };
-  }, [phase, generation, repoName, changed, measured, linksPhase, historyGeneration, historyPhase, timeWindow]);
+  }, [phase, generation, repoName, changed, measured, linksPhase, historyGeneration, historyPhase, timeWindow, retry]);
   return state;
 }

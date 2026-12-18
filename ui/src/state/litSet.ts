@@ -31,6 +31,13 @@ export interface KeptSet {
   tiers: number[] | null;
 }
 let kept: KeptSet | null = null;
+// The native mirror reports counts, while the block view needs file IDs.
+// Retain the writer's request only while it owns this repository's set.
+let requested: KeptSet | null = null;
+export function litNodes(label: string): readonly NodeId[] {
+  const set = requested ?? kept;
+  return set?.label === label && set.repo === openRepo() ? set.nodes : [];
+}
 
 /**
  * A writer outside `litWriter` (the search box) records its write here,
@@ -39,6 +46,7 @@ let kept: KeptSet | null = null;
  */
 export function noteLit(label: string | null, keep?: { nodes: NodeId[]; tiers?: number[] | null }): void {
   current = label;
+  requested = null;
   if (label == null) kept = null;
   else if (keep != null) kept = { label, repo: openRepo(), nodes: [...keep.nodes], tiers: keep.tiers ?? null };
 }
@@ -68,6 +76,7 @@ export function litWriter(): LitWriter {
     light(label, nodes, tiers) {
       mine = label;
       current = label;
+      requested = { label, nodes, tiers: tiers ?? null, repo: openRepo() };
       return api.setHighlight(label, nodes, tiers);
     },
     release() {
@@ -76,6 +85,7 @@ export function litWriter(): LitWriter {
       if (!stillOwns(current, label)) return;
       const back = kept != null && kept.repo === openRepo() ? kept : null;
       kept = back;
+      requested = null;
       if (back != null) {
         current = back.label;
         void api.setHighlight(back.label, back.nodes, back.tiers).catch((e: unknown) => console.warn("atlas: could not put the kept set back", e));

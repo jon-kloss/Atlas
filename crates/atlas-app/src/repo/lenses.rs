@@ -3,6 +3,8 @@
 //! the open repository. Built on the repository thread; the interface reads
 //! them with `list_lenses`.
 
+use std::sync::Arc;
+
 use atlas_api::{
     HeightRange, LegendClass, LegendEntry, LensHistory, LensInfo, LensScale, MAX_LEGEND_ENTRIES,
 };
@@ -16,6 +18,58 @@ use atlas_scene::{ClassColour, LegendScale};
 use super::windows::GitData;
 
 use super::{scene_lens, theme_ramps};
+
+/// A coherent scene revision. The page requests only the ids it placed,
+/// but calibration and class indices must match the full repository legend.
+#[derive(Clone)]
+pub(super) struct BlockSource {
+    pub graph: Arc<Graph>,
+    pub input: Arc<OwnedSceneInput>,
+    pub custom: Option<Arc<CustomValues>>,
+}
+
+impl BlockSource {
+    pub(super) fn rows(
+        &self,
+        ids: &[NodeId],
+        lens: atlas_api::LensId,
+        theme: atlas_api::Theme,
+        git: Option<&GitData>,
+    ) -> Result<Vec<atlas_api::frame::NodeRow>, atlas_api::ApiError> {
+        let values = lens_values_with(
+            &self.graph,
+            &self.input,
+            scene_lens(lens),
+            LensExtras {
+                git: git.map(|g| &g.values),
+                custom: self.custom.as_deref(),
+            },
+        );
+        let values = values.values();
+        let styles = atlas_scene::lens::BlockStyles::new(
+            &self.input.input(),
+            &values,
+            theme_ramps(theme),
+        )
+        .map_err(|e| atlas_api::ApiError::new(atlas_api::ErrorCode::Internal, e.to_string()))?;
+        // A save may remove a file between listing the ids and applying a
+        // lens. Omit that id until the next layout arrives.
+        Ok(ids
+            .iter()
+            .filter_map(|&id| {
+                let building = self.input.building_of(self.graph.ix(id)?)?;
+                let (height, colour) = styles.get(building)?;
+                Some(atlas_api::frame::NodeRow {
+                    id: id.0,
+                    kind: atlas_api::NodeKind::File,
+                    flags: 0,
+                    value: height,
+                    name: hex(colour),
+                })
+            })
+            .collect())
+    }
+}
 
 /// Every interface lens, in the lens table's order.
 pub const LENSES: [atlas_api::LensId; 13] = [

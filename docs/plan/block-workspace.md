@@ -1,6 +1,6 @@
 # Desktop block workspace
 
-Jon requested the interactive Three.js blocks in the desktop app on 18 December 2026. This branch adds that view to the React overlay and keeps the native wgpu map available. It does not change the docked surface, benchmarks, layout lock or snapshot viewer. Review the renderer choice against the SDD before merging.
+[Decision 0044](../decisions/0044-desktop-block-view.md) records the scope of the Three.js block view in the React overlay. The native wgpu map remains available. The docked surface, benchmarks, native layout lock and snapshot viewer are unchanged.
 
 ## Try it
 
@@ -26,7 +26,10 @@ On a Windows x64 development machine, the optimized executable opened `crates/at
 
 ## Data and limits
 
-- The block view requests a bounded ranked-file frame from the local index. Other callers retain their original limits. The view places the largest 65,536 files by line count at most, with the count shown in the footer. The 3D positions are specific to this view and can change when the file set changes. They are independent of the native layout lock.
+- The block view places up to 65,536 files by line count, with the count shown in the footer. Zoom in to expand groups. A frame can show at most 4,000 building instances, 60 labels and 150 ribbons. Use Files in view for names that do not fit.
+- Plot positions are reserved per repository in local webview storage. If storage is full or unavailable, reservations last for the session. The native layout lock stays independent.
+- Open the legend at the bottom right to see the current colour scale and height measure. Dashed cyan lines point in from dependants. Solid amber lines point out to dependencies. Search previews restore the previous camera on Escape.
+- On the canvas, use WASD to pan, Q/E to rotate and R/F to tilt. Tab moves focus to a building, arrow keys move between buildings, and Enter selects. Press 2 for a top-down view or Home to fit the map.
 - Ask Atlas uses local commands, deterministic prompt matching and indexed evidence. There is no model connection. The prototype's scripted conversations and simulated integrations are demo material. History, symbols and paths depend on what the index contains.
 - Flows follows one shortest indexed path between two files. It excludes Possible edges and cannot establish runtime order. [Issue #623](https://github.com/jon-kloss/Atlas/issues/623) covers exploring callers and methods without a known destination.
 - The browser preview and the Windows build exercise different data sources. Browser tests alone do not verify native indexing, WebView rendering, native shutdown or the performance gates.

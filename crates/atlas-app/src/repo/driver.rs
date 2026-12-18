@@ -874,6 +874,8 @@ impl State {
         let Some(s) = &self.shown else {
             return;
         };
+        self.link_graph
+            .publish_blocks(&s.graph, &s.input, self.custom.as_ref());
         let infos = super::lenses::lens_infos_with(
             &s.graph,
             &s.input,
@@ -1114,6 +1116,8 @@ impl State {
         let graph = Arc::new(graph);
         let input = Arc::new(input);
         self.link_graph = LinkGraph::default();
+        self.link_graph
+            .publish_blocks(&graph, &input, self.custom.as_ref());
         let nodes = Arc::new(
             RepoNodes::new(self.d.root.clone(), graph.clone())
                 .with_links(self.link_graph.clone())
@@ -1766,6 +1770,8 @@ impl State {
             return;
         }
         s.graph = Arc::clone(&graph);
+        self.link_graph
+            .publish_blocks(&graph, &s.input, self.custom.as_ref());
         let lens = scene_lens(self.d.lens);
         let extras = LensExtras {
             git: git_values(&self.git),
@@ -1814,7 +1820,9 @@ impl State {
         };
         self.link_graph.publish(graph.clone());
         let (layout, report, moved_plots) = self.relayout(&graph, &change);
-        let input = scene_input(&graph, &layout);
+        let input = Arc::new(scene_input(&graph, &layout));
+        self.link_graph
+            .publish_blocks(&graph, &input, self.custom.as_ref());
         let lens = self.lens_values(&graph, &input, scene_lens(self.d.lens));
         let mut changed: Vec<u32> = change
             .added
@@ -1886,7 +1894,6 @@ impl State {
                     .with_git(self.git_cell.clone()),
             )
         });
-        let input = Arc::new(input);
         // Highways (#454): a new table when plots or nodes changed, the
         // connections compared otherwise.
         let msg = if moved_plots || live::is_structural(&change) {

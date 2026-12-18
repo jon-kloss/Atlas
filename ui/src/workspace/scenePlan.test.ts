@@ -1,0 +1,91 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { layoutCity, saveLayout } from "./geometry.ts";
+import {
+  frameTiles, MAX_BUILDINGS, nearest, restoreView, ribbons, styleTree, tileTree, viewport, visibleIds,
+  type Display,
+} from "./scenePlan.ts";
+
+const row = (i: number, folder = "lib") => ({ path: folder + "/file" + i, id: String(i), value: i });
+const defaults: Display = { flat: false, labels: "Auto", route: [], lit: new Set() };
+
+test("an earlier-sorting file reuses a deletion and overflow never repacks surviving files", () => {
+  const first = layoutCity([row(1), row(2), row(3), row(4), row(5, "app")]);
+  const raw = saveLayout(first);
+  assert.ok(!raw.includes("file"));
+  const changed = [row(0), row(2), row(3), row(4), row(5, "app"), row(6, "new")];
+  for (let i = 7; i < 80; i++) changed.push(row(i));
+  const live = layoutCity(changed, first);
+  assert.deepEqual(live, layoutCity([...changed].reverse(), raw));
+  for (const b of first.blocks) {
+    const after = live.byId.get(b.id === "1" ? "0" : b.id)!;
+    assert.deepEqual([after.x, after.z], [b.x, b.z]);
+  }
+  assert.equal(new Set(live.blocks.map((b) => b.x + "/" + b.z)).size, changed.length);
+  const removed = changed.filter((r) => r.id !== "4" && r.id !== "2");
+  const holes = layoutCity(removed, live);
+  assert.deepEqual(layoutCity(removed, saveLayout(holes)), holes);
+  assert.deepEqual(layoutCity(removed, "invalid"), layoutCity(removed));
+  assert.deepEqual(layoutCity(removed, '[[0,0,1,1,"1"],[0,0,1,1,"2"]]'), layoutCity(removed));
+});
+
+test("a deleted anchor preserves absolute camera coordinates, zoom and orbit", () => {
+  const city = layoutCity([row(1)]);
+  const target = { x: 8, z: 12, yaw: 0.3, pitch: 1.5, zoom: 11 };
+  const saved = { ...target, anchor: "2", origin: { x: 7, z: 12 } };
+  assert.deepEqual(restoreView(city, saved), target);
+  const followed = restoreView(city, { ...saved, anchor: "1" });
+  assert.ok(Math.abs(followed.x - (1 + city.blocks[0].x)) < 1e-9);
+  assert.ok(Math.abs(followed.z - city.blocks[0].z) < 1e-9);
+});
+
+test("the 65,536-file overview keeps every file in budget, then refines a single visible group", () => {
+  const city = layoutCity(Array.from({ length: 65536 }, (_, i) => row(i)));
+  const tree = tileTree(city)!;
+  const all = () => true;
+  const crowded = frameTiles(tree, all, 64);
+  assert.ok(crowded.length <= MAX_BUILDINGS);
+  assert.equal(crowded.reduce((n, t) => n + t.count, 0), city.blocks.length);
+  const distant = frameTiles(tree, all, 1);
+  assert.ok(distant.length < crowded.length);
+  const group = distant.find((t) => t.children)!;
+  const inside = viewport(group, Math.PI / 2, 0, group.width, group.depth);
+  const near = frameTiles(tree, inside, 40);
+  assert.ok(near.every((t) => !t.children));
+  assert.equal(near.length, group.count);
+  assert.deepEqual(new Set(near.map((t) => t.sample.id)), visibleIds(tree, inside));
+  assert.equal(frameTiles(tree, viewport({ x: -80, z: -80 }, 1, 0, 12, 12), 30).length, 0);
+});
+
+test("metric height, flat view, highlights and directional keyboard focus apply to drawn tiles", () => {
+  const city = layoutCity([row(1), row(2), row(3)]);
+  const tree = tileTree(city)!;
+  const metrics = new Map([["2", { height: 8, color: "#ff4400" }]]);
+  styleTree(tree, { ...defaults, metrics, selection: "1" }, new Set());
+  assert.equal(tree.height, 8);
+  assert.equal(tree.sample.id, "1");
+  styleTree(tree, { ...defaults, metrics, flat: true, preview: "3" }, new Set());
+  assert.equal(tree.height, 0.05);
+  assert.equal(tree.sample.id, "3");
+  const tiles = frameTiles(tree, () => true, 50);
+  const items = tiles.map((tile, i) => ({ x: i * 20, y: i, tile }));
+  assert.equal(nearest(items, items[1], 1, 0), tiles[2]);
+  assert.equal(nearest(items, items[1], -1, 0), tiles[0]);
+  assert.equal(nearest(items, items[0], 0, -1), undefined);
+});
+
+test("focus and route ribbons share one budget and never bridge missing nodes", () => {
+  const city = layoutCity(Array.from({ length: 500 }, (_, i) => row(i)));
+  const route = city.blocks.map((b) => b.id);
+  const options = {
+    ...defaults, selection: "0", incoming: new Set(route.slice(1, 200)), outgoing: new Set(route.slice(200)),
+  };
+  const focus = ribbons(city, options);
+  assert.equal(focus.length, 150);
+  assert.equal(focus.filter((l) => l.kind === "incoming" && l.to.id === "0").length, 75);
+  assert.equal(focus.filter((l) => l.kind === "outgoing" && l.from.id === "0").length, 75);
+  const path = ribbons(city, { ...options, route });
+  assert.equal(path.length, 150);
+  assert.ok(path.every((l, i) => l.kind === "route" && l.from.id === route[i] && l.to.id === route[i + 1]));
+  assert.equal(ribbons(city, { ...defaults, route: ["1", "missing", "2"] }).length, 0);
+});

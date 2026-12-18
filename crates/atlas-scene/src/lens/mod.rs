@@ -1127,6 +1127,44 @@ pub fn rebuild_lens_set_tiered(
             got: plan.chunks.len(),
         });
     }
+    let (looks, scale) = calibrated(input, values, lit, tiers, ramps, percentiles);
+    let prev = prev.filter(|p| p.scale == scale);
+    let chunks: Vec<Arc<ChunkLens>> = data
+        .chunks
+        .iter()
+        .zip(&plan.chunks)
+        .map(|(c, p)| {
+            if let Some(old) = prev.filter(|_| !dirty.contains(&c.key)).and_then(|p| {
+                p.chunks
+                    .binary_search_by_key(&c.key, |l| l.key)
+                    .ok()
+                    .map(|i| &p.chunks[i])
+            }) {
+                Arc::clone(old)
+            } else {
+                Arc::new(chunk_lens(input, &data.ids, p, c, &looks))
+            }
+        })
+        .collect();
+    let (top, top_sums) = top_lens(data, &chunks, prev);
+    Ok(LensSet {
+        chunks,
+        top,
+        scale,
+        top_sums,
+        links: Some(Arc::clone(&data.links)),
+    })
+}
+
+/// The same calibration and palette for native buildings and the block map.
+fn calibrated<'a>(
+    input: &SceneInput<'_>,
+    values: &'a LensValues<'a>,
+    lit: Option<&'a [bool]>,
+    tiers: Option<&'a [u8]>,
+    ramps: ThemeRamps,
+    percentiles: Option<(f32, f32)>,
+) -> (Looks<'a>, Scale) {
     let ramp_values = match values.colour {
         ColourSource::Sequential(c) | ColourSource::TwoHue(c) => Some(c),
         ColourSource::Category(_) | ColourSource::Classes(..) => None,
@@ -1198,32 +1236,37 @@ pub fn rebuild_lens_set_tiered(
         tiers,
         tier_tables,
     };
-    let prev = prev.filter(|p| p.scale == scale);
-    let chunks: Vec<Arc<ChunkLens>> = data
-        .chunks
-        .iter()
-        .zip(&plan.chunks)
-        .map(|(c, p)| {
-            if let Some(old) = prev.filter(|_| !dirty.contains(&c.key)).and_then(|p| {
-                p.chunks
-                    .binary_search_by_key(&c.key, |l| l.key)
-                    .ok()
-                    .map(|i| &p.chunks[i])
-            }) {
-                Arc::clone(old)
-            } else {
-                Arc::new(chunk_lens(input, &data.ids, p, c, &looks))
-            }
-        })
-        .collect();
-    let (top, top_sums) = top_lens(data, &chunks, prev);
-    Ok(LensSet {
-        chunks,
-        top,
-        scale,
-        top_sums,
-        links: Some(Arc::clone(&data.links)),
-    })
+    (looks, scale)
+}
+
+/// File-level styles for a block map. Calibrate once over the whole scene,
+/// then sample only the buildings the view needs, independent of file rank.
+pub struct BlockStyles<'a>(Looks<'a>);
+
+impl<'a> BlockStyles<'a> {
+    /// # Errors
+    /// Returns a length mismatch if the lens does not cover the scene.
+    pub fn new(
+        input: &SceneInput<'_>,
+        values: &'a LensValues<'a>,
+        ramps: ThemeRamps,
+    ) -> Result<Self, LensError> {
+        check(input, values)?;
+        Ok(Self(calibrated(input, values, None, None, ramps, None).0))
+    }
+
+    /// Normalised height (0 to 1) and sRGB, by building index. All files
+    /// are blocks here, so no slab or tile overrides the metric height.
+    #[must_use]
+    pub fn get(&self, building: u32) -> Option<(f32, [u8; 3])> {
+        let i = building as usize;
+        self.0.values.height.get(i)?;
+        let (height, colour) = self.0.of(i, Shape::Tower);
+        Some((
+            (height - MIN_HEIGHT) / (MAX_HEIGHT - MIN_HEIGHT),
+            unpack(colour),
+        ))
+    }
 }
 
 /// The legend of a lens: its name, colour scale and height meaning with real

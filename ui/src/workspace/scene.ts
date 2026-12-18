@@ -1,17 +1,15 @@
 import * as T from "three";
+import { Key, keyOf } from "../input/message";
+import { mapTakesTab } from "../input/tabRule";
+import { blockSceneStrings as strings } from "../strings/blocksScene";
 import type { Block, City, Plot } from "./geometry";
+import {
+  frameTiles, heightOf, MAX_BUILDINGS, MAX_LABELS, nearest, restoreView, ribbons, styleTree,
+  tileTree, viewport, visibleIds, type Display, type MapView, type Point, type Projected, type Tile,
+} from "./scenePlan";
+import { ribbonLayer } from "./sceneRibbons";
 
-type Point = { x: number; z: number };
-export type MapView = Point & { zoom: number; yaw: number; pitch: number; anchor?: string };
-export type LabelMode = "Auto" | "Files" | "Folders" | "Off";
-export type Display = {
-  selection?: string;
-  flat: boolean;
-  labels: LabelMode;
-  heat?: Map<string, number>;
-  route: string[];
-  lit: Set<string>;
-};
+export type { Display, LabelMode, MapView } from "./scenePlan";
 
 export function createScene(
   host: HTMLElement,
@@ -20,82 +18,64 @@ export function createScene(
   visible: (ids: Set<string>) => void,
   failed: () => void,
   previous?: MapView,
+  clear?: () => void,
 ) {
+  const tree = tileTree(city);
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
   const canvas = renderer.domElement;
-  canvas.setAttribute("aria-label", "Interactive file blocks");
+  canvas.setAttribute("aria-label", strings.map);
+  canvas.setAttribute("aria-description", strings.help);
   canvas.tabIndex = 0;
   const labels = document.createElement("div");
   labels.className = "block-labels";
   const tooltip = document.createElement("div");
   tooltip.className = "block-tip";
   tooltip.hidden = true;
-  host.append(canvas, labels, tooltip);
-  const scene = new T.Scene(),
-    camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 5000);
+  const status = document.createElement("div");
+  status.className = "visually-hidden";
+  status.setAttribute("role", "status");
+  host.append(canvas, labels, tooltip, status);
+  const scene = new T.Scene();
+  const distance = Math.max(1500, Math.hypot(city.width, city.depth) * 2);
+  const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, distance * 3);
   const light = new T.DirectionalLight(0xfffaff, 2.15);
   light.position.set(-4, 10, 3);
   scene.add(light, new T.HemisphereLight(0xe1eaff, 0x56637f, 1.42));
   const cube = new T.BoxGeometry(1, 1, 1);
   const material = new T.MeshStandardMaterial({ roughness: 0.83 });
-  const buildings = new T.InstancedMesh(cube, material, city.blocks.length);
-  const plots = new T.InstancedMesh(cube, material, city.plots.length);
-  const obj = new T.Object3D(),
-    color = new T.Color();
-  const routeLine = new T.Line(
-    new T.BufferGeometry(),
-    new T.LineBasicMaterial({
-      color: 0x63fbd3,
-      depthTest: false,
-      transparent: true,
-      opacity: 0.92,
-    }),
-  );
-  routeLine.renderOrder = 4;
-  scene.add(plots, buildings, routeLine);
-  city.plots.forEach((p, i) => {
-    obj.position.set(p.x, -0.14, p.z);
-    obj.scale.set(p.width, 0.24, p.depth);
-    obj.updateMatrix();
-    plots.setMatrixAt(i, obj.matrix);
-    plots.setColorAt(i, color.set(0x233143));
-  });
+  const buildings = new T.InstancedMesh(cube, material, Math.min(MAX_BUILDINGS, city.blocks.length));
+  const plots = new T.InstancedMesh(cube, material, Math.min(MAX_BUILDINGS, city.plots.length));
+  const obj = new T.Object3D(), color = new T.Color(), high = new T.Color(0xb6c2da);
+  const arcs = ribbonLayer();
+  scene.add(plots, buildings, arcs.mesh);
   const initial = { x: city.width / 2, z: city.depth / 2, zoom: 1, yaw: 0.39, pitch: 0.93 };
-  // Keep the developer's position through a live reindex. If packing has
-  // moved a folder, follow the file nearest the old camera target.
-  const goal = { ...initial };
-  if (previous) {
-    const { anchor, x, z, zoom, yaw, pitch } = previous;
-    const file = anchor && city.byId.get(anchor);
-    if (file) Object.assign(goal, { x: file.x + x, z: file.z + z, zoom, yaw, pitch });
-    else Object.assign(goal, { yaw, pitch });
-  }
+  const goal = previous ? restoreView(city, previous) : { ...initial };
+  let beforePreview: typeof goal | undefined;
   const view = { ...goal };
   function saveView(): MapView {
-    if (goal.zoom <= 1) return { ...goal };
+    const target = beforePreview ?? goal;
     let closest: Block | undefined;
     let distance = Infinity;
     for (const b of city.blocks) {
-      const d = (goal.x - b.x) ** 2 + (goal.z - b.z) ** 2;
+      const d = (target.x - b.x) ** 2 + (target.z - b.z) ** 2;
       if (d < distance) {
         distance = d;
         closest = b;
       }
     }
     return closest
-      ? { ...goal, anchor: closest.id, x: goal.x - closest.x, z: goal.z - closest.z }
-      : { ...goal };
+      ? { ...target, anchor: closest.id, origin: { x: closest.x, z: closest.z } }
+      : { ...target };
   }
-  const project = new T.Vector3();
-  const pointer = new T.Vector2(),
-    ray = new T.Raycaster();
-  let frame = 0,
-    width = 1,
-    height = 1,
-    unit = 1;
+
+  const project = new T.Vector3(), pointer = new T.Vector2(), ray = new T.Raycaster();
+  let frame = 0, width = 1, height = 1, unit = 1;
   let options: Display = { flat: false, labels: "Auto", route: [], lit: new Set() };
+  let lines = ribbons(city, options);
+  let tiles: Tile[] = [];
+  let projected: Projected[] = [];
+  let focused: Tile | undefined;
   let drag: { x: number; y: number; orbit: boolean; start: typeof view; moved: boolean } | undefined;
-  let hovered: Block | undefined;
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const events = new AbortController();
   const signal = events.signal;
@@ -113,54 +93,146 @@ export function createScene(
   }
   const resizeObserver = new ResizeObserver(resize);
   resizeObserver.observe(host);
-  function center(item?: Point, span = 9) {
-    if (item)
-      Object.assign(goal, { x: item.x, z: item.z, zoom: Math.max(1, Math.max(city.width, city.depth) / span) });
-    else Object.assign(goal, initial);
+  const size = Math.max(city.width, city.depth, 1);
+  function target(item: Point, span: number) {
+    Object.assign(goal, { x: item.x, z: item.z, zoom: Math.max(1, size / span) });
     schedule();
+  }
+  function center(item?: Point, span = 9) {
+    beforePreview = undefined;
+    if (item) target(item, span);
+    else {
+      Object.assign(goal, initial);
+      schedule();
+    }
+  }
+  function preview(id?: string) {
+    const b = id && city.byId.get(id);
+    if (b) {
+      beforePreview ??= { ...goal };
+      target(b, 9);
+    } else if (beforePreview) {
+      Object.assign(goal, beforePreview);
+      beforePreview = undefined;
+      schedule();
+    }
   }
   function paint(next: Display) {
     options = next;
-    const route = new Set(next.route);
-    let peak = 1;
-    if (next.heat) for (const value of next.heat.values()) peak = Math.max(peak, value);
-    const mint = new T.Color(0x64e6c1),
-      high = new T.Color(0xb6c2da);
-    city.blocks.forEach((b, i) => {
-      const h = next.flat ? 0.05 : b.height;
-      obj.position.set(b.x, h / 2, b.z);
-      obj.scale.set(0.88, h, 0.88);
+    if (tree) styleTree(tree, next, new Set(next.route));
+    lines = ribbons(city, options);
+    schedule();
+  }
+
+  function submit() {
+    const ground = new Set<Plot>();
+    const dim = options.lit.size || options.incoming || options.outgoing;
+    tiles.forEach((t, i) => {
+      if (t.plot && ground.size + tiles.length < MAX_BUILDINGS) ground.add(t.plot);
+      obj.position.set(t.x, t.height / 2, t.z);
+      obj.scale.set(t.width, t.height, t.depth);
       obj.updateMatrix();
       buildings.setMatrixAt(i, obj.matrix);
-      color.set(0x657084).lerp(high, b.height / 5);
-      if (next.heat) color.set(0x384d67).lerp(mint, Math.sqrt(Math.max(0, next.heat.get(b.id) ?? 0) / peak));
-      if (next.lit.size && !next.lit.has(b.id)) color.multiplyScalar(0.34);
-      if (next.lit.has(b.id) || route.has(b.id)) color.copy(mint);
-      if (b.id === next.selection) color.set(0xffc067);
+      const metric = options.metrics?.get(t.sample.id);
+      if (metric) color.set(metric.color);
+      else color.set(0x657084).lerp(high, t.sample.height / 5);
+      if (t.priority === 5) color.set(0xffc067);
+      else if (t.priority === 4) color.set(0xf3f9ff);
+      else if (t.priority === 3) color.set(0x64e6c1);
+      else if (t.priority === 2) color.set(0x6fdcff);
+      else if (t.priority === 1) color.set(0xffc067);
+      else if (dim) color.multiplyScalar(0.34);
       buildings.setColorAt(i, color);
     });
-    buildings.instanceMatrix.needsUpdate = true;
-    if (buildings.instanceColor) buildings.instanceColor.needsUpdate = true;
-    buildings.computeBoundingSphere();
-    const nodes = next.route.map((id) => city.byId.get(id)).filter((b): b is Block => !!b);
-    routeLine.geometry.dispose();
-    const points: T.Vector3[] = [];
-    if (nodes.length > 1 && nodes.length === next.route.length) {
-      for (let i = 1; i < nodes.length; i++) {
-        const a = nodes[i - 1],
-          b = nodes[i];
-        points.push(
-          ...new T.QuadraticBezierCurve3(
-            new T.Vector3(a.x, next.flat ? 0.1 : a.height, a.z),
-            new T.Vector3((a.x + b.x) / 2, next.flat ? 0.1 : Math.max(a.height, b.height) + 2, (a.z + b.z) / 2),
-            new T.Vector3(b.x, next.flat ? 0.1 : b.height, b.z),
-          ).getPoints(24),
-        );
+    buildings.count = tiles.length;
+    plots.count = 0;
+    for (const p of ground) {
+      obj.position.set(p.x, -0.14, p.z);
+      obj.scale.set(p.width, 0.24, p.depth);
+      obj.updateMatrix();
+      plots.setMatrixAt(plots.count, obj.matrix);
+      plots.setColorAt(plots.count++, color.set(0x233143));
+    }
+    for (const mesh of [buildings, plots]) {
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    }
+    arcs.draw(lines, options, camera, unit);
+  }
+
+  function screen(item: Point, y: number) {
+    project.set(item.x, y, item.z).project(camera);
+    return { x: Math.round(((project.x + 1) * width) / 2), y: Math.round(((1 - project.y) * height) / 2) };
+  }
+  function groupName(t: Tile) {
+    return t.plot ? (t.plot.name === "." ? strings.root : t.plot.name) : strings.group(t.count);
+  }
+  function describe(t: Tile) {
+    return t.children ? strings.zoomGroup(groupName(t)) : strings.file(t.sample.path, t.sample.value);
+  }
+  function activate(t: Tile) {
+    if (!t.children) return pick(t.sample.id);
+    center(t, Math.min(size / (goal.zoom * 1.5), Math.max(t.width, t.depth) + 2));
+  }
+  function drawLabels() {
+    const occupied: number[][] = [];
+    const fragment = document.createDocumentFragment();
+    function label(item: Point, y: number, text: string, title: string, click: () => void, active = false) {
+      if (options.labels === "Off" || occupied.length >= MAX_LABELS) return;
+      const { x: px, y: py } = screen(item, y);
+      const half = Math.min(104, Math.ceil(text.length * 3.8) + 10);
+      if (
+        px < half || px > width - half || py < 16 || py > height - 16 ||
+        (px - half < 300 && py < 74) || (px + half > width - 60 && py < 155) ||
+        (px + half > width - 256 && py > height - 106)
+      ) return;
+      // On adjacent roofs a small vertical stagger keeps both names
+      // readable while their anchors remain over the corresponding files.
+      const offsets = unit >= 40 ? [0, -24, 24] : [0];
+      const top = offsets.map((dy) => py + dy).find((y) =>
+        y >= 16 && y <= height - 16 &&
+        !occupied.some(([x, other, w]) => Math.abs(px - x) < half + w + 6 && Math.abs(y - other) < 32));
+      if (top === undefined) return;
+      occupied.push([px, top, half]);
+      const button = document.createElement("button");
+      button.textContent = text;
+      button.title = title;
+      button.style.left = px + "px";
+      button.style.top = top + "px";
+      button.style.maxWidth = half * 2 + "px";
+      if (active) button.className = "active";
+      button.onclick = click;
+      fragment.append(button);
+    }
+    function fileLabel(b: Block, text: string, active: boolean) {
+      label(b, heightOf(b, options), text, b.path, () => pick(b.id), active);
+    }
+    for (const id of [options.selection, options.preview]) {
+      const b = id && city.byId.get(id);
+      if (b) fileLabel(b, b.name, true);
+    }
+    for (let i = 0; i < options.route.length && occupied.length < MAX_LABELS; i++) {
+      const b = city.byId.get(options.route[i]);
+      if (b) fileLabel(b, strings.step(i + 1, b.name), true);
+    }
+    const folders = new Set<Plot>();
+    const ordered = [...tiles].sort((a, b) => b.priority - a.priority || b.height - a.height);
+    for (const t of ordered) {
+      if (options.labels === "Off" || occupied.length >= MAX_LABELS) break;
+      const p = t.plot;
+      if (p && (options.labels === "Folders" || (options.labels === "Auto" && unit < 30 && p.files.length > 1))) {
+        if (!folders.has(p))
+          label(p, 0, groupName(t), p.name, () => center(p, Math.max(p.width, p.depth) + 2));
+        folders.add(p);
+      } else if (t.children) {
+        label(t, t.height, strings.group(t.count), describe(t), () => activate(t), !!t.priority);
+      } else if (options.labels !== "Folders") {
+        fileLabel(t.sample, t.sample.name, !!t.priority);
       }
     }
-    routeLine.visible = points.length > 0;
-    routeLine.geometry = new T.BufferGeometry().setFromPoints(points);
-    schedule();
+    labels.replaceChildren(fragment);
+    canvas.dataset.labels = String(occupied.length);
   }
 
   function draw() {
@@ -174,110 +246,90 @@ export function createScene(
         moving = true;
       }
     }
-    const pitch = options.flat ? Math.PI / 2 - 0.0001 : view.pitch,
-      yaw = options.flat ? 0 : view.yaw;
-    const cs = Math.cos(yaw),
-      sn = Math.sin(yaw);
-    unit =
-      0.93 *
-      view.zoom *
-      Math.min(width / (city.width + city.depth * 0.38), height / (city.depth * 0.81 + city.width * 0.31 + 1.2));
+    const pitch = options.flat ? Math.PI / 2 - 0.0001 : view.pitch;
+    const yaw = options.flat ? 0 : view.yaw;
+    const cs = Math.cos(yaw), sn = Math.sin(yaw);
+    unit = 0.93 * view.zoom * Math.min(
+      width / (city.width + city.depth * 0.38 || 1),
+      // The target sits at ground level. Reserve both half-extents for
+      // the projected height of a five-unit tower at the default pitch.
+      height / (city.depth * 0.81 + city.width * 0.31 + 6.2),
+    );
     camera.left = -width / 2 / unit;
     camera.right = -camera.left;
     camera.top = height / 2 / unit;
     camera.bottom = -camera.top;
     camera.position.set(
-      view.x + 1500 * sn * Math.cos(pitch),
-      1500 * Math.sin(pitch),
-      view.z + 1500 * cs * Math.cos(pitch),
+      view.x + distance * sn * Math.cos(pitch),
+      distance * Math.sin(pitch),
+      view.z + distance * cs * Math.cos(pitch),
     );
     camera.lookAt(view.x, 0, view.z);
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
+    const inView = viewport(view, pitch, yaw, width / unit, height / unit);
+    tiles = tree ? frameTiles(tree, inView, unit) : [];
+    submit();
     renderer.render(scene, camera);
-    const occupied: number[][] = [];
-    const fragment = document.createDocumentFragment();
-    const seen = new Set<string>();
-    function label(item: Plot | Block, text: string, active = false) {
-      if (options.labels === "Off" || occupied.length >= 90) return;
-      const y = "height" in item && !options.flat ? item.height : 0;
-      project.set(item.x, y, item.z).project(camera);
-      const px = Math.round(((project.x + 1) * width) / 2),
-        py = Math.round(((1 - project.y) * height) / 2);
-      const half = Math.min(104, Math.ceil(text.length * 3.8) + 10);
-      if (
-        px < half ||
-        px > width - half ||
-        py < 16 ||
-        py > height - 16 ||
-        (px - half < 300 && py < 74) ||
-        (px + half > width - 60 && py < 155)
-      )
-        return;
-      if (occupied.some(([x, y, w]) => Math.abs(px - x) < half + w + 6 && Math.abs(py - y) < 32)) return;
-      occupied.push([px, py, half]);
-      const button = document.createElement("button");
-      button.textContent = text;
-      button.title = "path" in item ? item.path : item.name;
-      button.style.left = px + "px";
-      button.style.top = py + "px";
-      button.style.maxWidth = half * 2 + "px";
-      if (active) button.className = "active";
-      button.onclick = () => ("id" in item ? pick(item.id) : center(item, Math.max(item.width, item.depth) + 2));
-      fragment.append(button);
+    drawLabels();
+    projected = tiles.map((tile) => ({ tile, ...screen(tile, tile.height / 2) }))
+      .filter((p) => p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height);
+    if (focused) {
+      const pos = projected.find((p) => p.tile === focused);
+      if (pos) tip(describe(focused), pos.x, pos.y);
+      else focusTile(undefined);
     }
-    const selected = options.selection && city.byId.get(options.selection);
-    if (selected) label(selected, selected.name, true);
-    options.route.forEach((id, i) => {
-      const b = city.byId.get(id);
-      if (b) label(b, i + 1 + "  " + b.name, true);
+    Object.assign(canvas.dataset, {
+      buildings: buildings.count, zoom: view.zoom, x: view.x, z: view.z, preview: options.preview ?? "",
+      ribbons: lines.length, incoming: lines.filter((l) => l.kind === "incoming").length,
+      outgoing: lines.filter((l) => l.kind === "outgoing").length,
     });
-    for (const p of city.plots) {
-      const folders =
-        options.labels === "Folders" || (options.labels === "Auto" && unit < 30 && p.files.length > 1);
-      if (folders) label(p, p.name === "." ? "Root" : p.name);
-      for (const b of p.files) {
-        project.set(b.x, options.flat ? 0 : b.height, b.z).project(camera);
-        if (Math.abs(project.x) > 1 || Math.abs(project.y) > 1) continue;
-        if (!moving && !drag) seen.add(b.id);
-        if (!folders) label(b, b.name, options.lit.has(b.id));
-      }
-    }
-    labels.replaceChildren(fragment);
     if (moving) schedule();
-    else if (!drag) visible(seen);
+    else if (!drag && tree) visible(visibleIds(tree, inView));
   }
 
   function ground(dx: number, dy: number) {
-    const a = options.flat ? 0 : view.yaw,
-      c = Math.cos(a),
-      s = Math.sin(a);
+    const a = options.flat ? 0 : view.yaw, c = Math.cos(a), s = Math.sin(a);
     const dz = dy / (options.flat ? 1 : Math.sin(view.pitch));
     return { x: (dx * c + dz * s) / unit, z: (dz * c - dx * s) / unit };
   }
   function zoom(factor: number, x = width / 2, y = height / 2) {
-    const k = 1 - 1 / factor,
-      d = ground(x - width / 2, y - height / 2);
-    const z = T.MathUtils.clamp(goal.zoom * factor, 0.55, Math.max(6, Math.max(city.width, city.depth) / 2));
-    if (z !== goal.zoom) {
-      goal.x += k * d.x;
-      goal.z += k * d.z;
-      goal.zoom = z;
-      schedule();
-    }
+    const z = T.MathUtils.clamp(goal.zoom * factor, 0.55, Math.max(6, size / 2));
+    if (z === goal.zoom) return;
+    const k = 1 - goal.zoom / z, d = ground(x - width / 2, y - height / 2);
+    goal.x += k * d.x;
+    goal.z += k * d.z;
+    goal.zoom = z;
+    schedule();
   }
-  function hit(e: PointerEvent) {
+  function hit(e: MouseEvent) {
     const r = canvas.getBoundingClientRect();
     pointer.set(((e.clientX - r.left) / width) * 2 - 1, 1 - ((e.clientY - r.top) / height) * 2);
     ray.setFromCamera(pointer, camera);
     const i = ray.intersectObject(buildings, false)[0]?.instanceId;
-    return i == null ? undefined : city.blocks[i];
+    return i == null ? undefined : tiles[i];
   }
+  function tip(text: string, x: number, y: number) {
+    tooltip.textContent = text;
+    tooltip.hidden = false;
+    tooltip.style.left = Math.max(4, Math.min(width - tooltip.offsetWidth - 6, x + 15)) + "px";
+    tooltip.style.top = Math.max(4, Math.min(height - tooltip.offsetHeight - 6, y + 15)) + "px";
+  }
+  function focusTile(tile?: Tile) {
+    focused = tile;
+    status.textContent = tile ? describe(tile) : "";
+    canvas.dataset.focused = tile ? (tile.children ? "group" : tile.sample.id) : "";
+    tooltip.hidden = true;
+    tooltip.style.outline = tile ? "2px solid var(--mint)" : "";
+    const pos = projected.find((p) => p.tile === tile);
+    if (pos && tile) tip(describe(tile), pos.x, pos.y);
+  }
+  canvas.addEventListener("blur", () => focusTile(), { signal });
   canvas.addEventListener(
     "wheel",
     (e) => {
       e.preventDefault();
-      tooltip.hidden = true;
+      focusTile();
       zoom(Math.exp(T.MathUtils.clamp(-e.deltaY * 0.0017, -0.6, 0.6)), e.offsetX, e.offsetY);
     },
     { passive: false, signal },
@@ -286,8 +338,9 @@ export function createScene(
   canvas.addEventListener(
     "pointerdown",
     (e) => {
+      if (e.button > 2) return;
       canvas.setPointerCapture(e.pointerId);
-      tooltip.hidden = true;
+      focusTile();
       drag = { x: e.clientX, y: e.clientY, orbit: e.shiftKey || e.button === 2, start: { ...view }, moved: false };
     },
     { signal },
@@ -297,8 +350,7 @@ export function createScene(
     "pointermove",
     (e) => {
       if (drag) {
-        const dx = e.clientX - drag.x,
-          dy = e.clientY - drag.y;
+        const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
         if (Math.abs(dx) + Math.abs(dy) < 4 && !drag.moved) return;
         drag.moved = true;
         const d = ground(dx, dy);
@@ -314,13 +366,10 @@ export function createScene(
       }
       cancelAnimationFrame(hoverFrame);
       hoverFrame = requestAnimationFrame(() => {
-        if (drag) return;
-        hovered = hit(e);
-        tooltip.hidden = !hovered;
-        if (!hovered) return;
-        tooltip.textContent = hovered.path + " · " + hovered.value + " lines";
-        tooltip.style.left = Math.max(4, Math.min(width - tooltip.offsetWidth - 6, e.offsetX + 15)) + "px";
-        tooltip.style.top = Math.max(4, Math.min(height - tooltip.offsetHeight - 6, e.offsetY + 15)) + "px";
+        if (drag || focused) return;
+        const hovered = hit(e);
+        if (hovered) tip(describe(hovered), e.offsetX, e.offsetY);
+        else tooltip.hidden = true;
       });
     },
     { signal },
@@ -329,7 +378,7 @@ export function createScene(
     "pointerleave",
     () => {
       cancelAnimationFrame(hoverFrame);
-      tooltip.hidden = true;
+      if (!focused) tooltip.hidden = true;
     },
     { signal },
   );
@@ -345,8 +394,10 @@ export function createScene(
     "pointerup",
     (e) => {
       if (drag && !drag.moved && !drag.orbit) {
-        const b = hit(e);
-        if (b) pick(b.id);
+        const tile = hit(e);
+        if (e.button === 1) center();
+        else if (tile) activate(tile);
+        else clear?.();
       }
       drag = undefined;
       schedule();
@@ -354,11 +405,64 @@ export function createScene(
     { signal },
   );
   canvas.addEventListener(
+    "dblclick",
+    (e) => {
+      const tile = hit(e);
+      if (!tile) zoom(0.5);
+      else if (!tile.children) center(tile, 5);
+    },
+    { signal },
+  );
+
+  let lastEnter = 0;
+  canvas.addEventListener(
     "keydown",
     (e) => {
-      if (e.key === "Home") center();
-      if (e.key === "+") zoom(1.4);
-      if (e.key === "-") zoom(1 / 1.4);
+      if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return;
+      const key = keyOf(e);
+      const middle = { x: width / 2, y: height / 2 };
+      if (key === Key.tab) {
+        if (!mapTakesTab(e, !!focused, false) || !projected.length) return;
+        focusTile(projected.find((p) => p.tile.sample.id === options.selection)?.tile ?? nearest(projected, middle));
+      } else if (key === Key.escape) {
+        if (focused) focusTile();
+        else if (clear) clear();
+        else return;
+      } else if (key === Key.enter) {
+        if (e.repeat) return;
+        const tile = focused ?? nearest(projected, middle);
+        if (!tile) return;
+        focusTile(tile);
+        if (!tile.children && lastEnter && e.timeStamp - lastEnter < 500) center(tile, 5);
+        else activate(tile);
+        lastEnter = e.timeStamp;
+      } else if (key === Key.home) center();
+      else if (key === Key.zoomIn) zoom(1.4);
+      else if (key === Key.zoomOut) zoom(1 / 1.4);
+      else if (key === Key.backspace) zoom(0.5);
+      else if (key === Key.rotateLeft || key === Key.rotateRight) {
+        goal.yaw += key === Key.rotateLeft ? -0.15 : 0.15;
+        schedule();
+      } else if (key === Key.tiltUp || key === Key.tiltDown) {
+        goal.pitch = T.MathUtils.clamp(goal.pitch + (key === Key.tiltUp ? 0.1 : -0.1), 0.32, 1.53);
+        schedule();
+      } else {
+        const dx = key === Key.left || key === Key.panLeft ? -1 : key === Key.right || key === Key.panRight ? 1 : 0;
+        const dy = key === Key.up || key === Key.panUp ? -1 : key === Key.down || key === Key.panDown ? 1 : 0;
+        if (!dx && !dy) return;
+        if (focused && key <= Key.right) {
+          const origin = projected.find((p) => p.tile === focused) ?? middle;
+          focusTile(nearest(projected, origin, dx, dy) ?? focused);
+        } else {
+          focusTile();
+          const d = ground(dx * 48, dy * 48);
+          goal.x += d.x;
+          goal.z += d.z;
+          schedule();
+        }
+      }
+      if (key !== Key.enter) lastEnter = 0;
+      e.preventDefault();
     },
     { signal },
   );
@@ -366,6 +470,7 @@ export function createScene(
   return {
     paint,
     center,
+    preview,
     zoom,
     saveView,
     dispose() {
@@ -377,12 +482,12 @@ export function createScene(
       material.dispose();
       buildings.dispose();
       plots.dispose();
-      routeLine.geometry.dispose();
-      routeLine.material.dispose();
+      arcs.dispose();
       renderer.dispose();
       canvas.remove();
       labels.remove();
       tooltip.remove();
+      status.remove();
     },
   };
 }

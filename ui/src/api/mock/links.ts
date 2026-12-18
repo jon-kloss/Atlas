@@ -227,16 +227,19 @@ export function createMockLinks(
           frontier = next;
         }
         if (!dist.has(y)) return [];
-        const back = (n: number, room: number): number[][] => {
-          if (n === x) return [[x]];
-          const out: number[][] = [];
-          for (const p of [...(parents.get(n) ?? [])].sort((u, v) => u - v)) {
-            for (const path of back(p, room - out.length)) out.push([...path, n]);
-            if (out.length >= room) break;
-          }
-          return out.slice(0, room);
-        };
-        return back(y, cap);
+        // A path can span thousands of files. Walk the parent lists in
+        // order with an explicit stack instead of one JS call per stop.
+        for (const ps of parents.values()) ps.sort((u, v) => u - v);
+        const out: number[][] = [];
+        const stack = [{ node: y, next: 0 }];
+        while (stack.length && out.length < cap) {
+          const top = stack[stack.length - 1]!;
+          const parent = parents.get(top.node)?.[top.next++];
+          if (top.node === x) out.push(stack.map((s) => s.node).reverse());
+          if (parent === undefined) stack.pop();
+          else stack.push({ node: parent, next: 0 });
+        }
+        return out;
       };
       const [x, y] = [a.at[0], b.at[0]];
       // As Rust: `null` or 0 asks for the default (at most 20).

@@ -566,6 +566,55 @@ mod containers_tests {
         );
     }
 
+    #[test]
+    fn blocks_keep_the_requested_equal_size_files_and_separate_height_from_colour() {
+        use crate::repo::lenses::BlockSource;
+        let graph = graph_with(&[
+            (NodeId(11), MetricKey::Reach, 4.0),
+            (NodeId(11), MetricKey::FanIn, 2.0),
+            (NodeId(15), MetricKey::FanOut, 3.0),
+        ]);
+        let files: Vec<_> = graph
+            .nodes()
+            .filter(|&ix| graph.kind(ix) == NodeKind::File)
+            .map(|ix| atlas_layout::model::FileIn {
+                id: graph.id(ix),
+                measure: atlas_layout::model::Measure::Lines(40),
+                first_commit: 0,
+                path: graph.path(ix).to_vec(),
+            })
+            .collect();
+        let plan = atlas_layout::plan_tree_named(
+            &files,
+            &[],
+            &atlas_layout::districts::Grouping::default(),
+            "repository",
+        );
+        let layout = atlas_layout::survey(&plan.tree);
+        let input = atlas_scene::from_graph::scene_input(&graph, &layout);
+        let source = BlockSource {
+            graph: graph.into(),
+            input: input.into(),
+            custom: None,
+        };
+        let ids = [NodeId(15), NodeId(11)];
+        let rows = |lens| {
+            source
+                .rows(&ids, lens, atlas_api::Theme::Night, None)
+                .unwrap()
+        };
+        let size = rows(LensId::Size);
+        assert_eq!(size[0].value.to_bits(), size[1].value.to_bits());
+        let structure = rows(LensId::Structure);
+        assert_eq!(structure[0].name, structure[1].name);
+        assert!(structure[0].value < structure[1].value);
+        let deps = rows(LensId::Dependencies);
+        assert_eq!((deps[0].id, deps[1].id), (15, 11));
+        assert!(deps[0].value < deps[1].value);
+        assert_eq!(deps[0].name, "#E69F00");
+        assert_eq!(deps[1].name, "#12405A");
+    }
+
     /// Once measured, a file's overview lists the graph lenses' values and
     /// names its class under Cycles and Unused (#444): colour is never the
     /// only signal.

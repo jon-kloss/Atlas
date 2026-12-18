@@ -11,6 +11,7 @@
 
 import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { useRepo } from "./state/selectors";
+import { blocks } from "./strings/blocks";
 import { closeTool, setSearchOpen } from "./state/store";
 import { ApiProbe } from "./ApiProbe";
 import { CodeGuard } from "./code/CodeGuard";
@@ -42,15 +43,15 @@ const Workspace = lazy(() => import("./workspace/Workspace"));
 
 function RepositorySurface() {
   const repo = useRepo();
-  const [blocks, setBlocks] = useState(() => inShell() || new URLSearchParams(location.search).has("blocks"));
+  const [showBlocks, setBlocks] = useState(() => inShell() || new URLSearchParams(location.search).has("blocks"));
   function switchView(next: boolean) {
     closeTool();
     setSearchOpen(false);
     setBlocks(next);
   }
-  if (repo && blocks) {
+  if (repo && showBlocks) {
     return (
-      <Suspense fallback={<div role="status">Opening workspace…</div>}>
+      <Suspense fallback={<div role="status">{blocks.opening}</div>}>
         <Workspace key={repo.rootLabel} repo={repo} native={() => switchView(false)} />
       </Suspense>
     );
@@ -60,7 +61,7 @@ function RepositorySurface() {
       <Layout />
       {repo && (inShell() || new URLSearchParams(location.search).has("blocks")) && (
         <button className="show-blocks" data-panel onClick={() => switchView(true)}>
-          Block map
+          {blocks.blockMap}
         </button>
       )}
     </>

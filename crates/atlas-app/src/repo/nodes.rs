@@ -17,19 +17,41 @@ use crate::session::NodeLookup;
 /// File edges resolve after the first city appears. Keep the current snapshot
 /// separate from the lookup graph, which also holds the loaded symbol floors.
 #[derive(Clone, Default)]
-pub(super) struct LinkGraph(Arc<RwLock<Option<Arc<Graph>>>>);
+pub(super) struct LinkGraph {
+    graph: Arc<RwLock<Option<Arc<Graph>>>>,
+    blocks: Arc<RwLock<Option<super::lenses::BlockSource>>>,
+}
 
 impl LinkGraph {
     pub(super) fn publish(&self, graph: Arc<Graph>) {
         *self
-            .0
+            .graph
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(graph);
     }
 
+    /// The layout and graph must come from the same scene revision. An
+    /// edge update can publish the next graph before its plots are ready.
+    pub(super) fn publish_blocks(
+        &self,
+        graph: &Arc<Graph>,
+        input: &Arc<atlas_scene::from_graph::OwnedSceneInput>,
+        custom: Option<&Arc<atlas_scene::CustomValues>>,
+    ) {
+        *self
+            .blocks
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some(super::lenses::BlockSource {
+                graph: graph.clone(),
+                input: input.clone(),
+                custom: custom.cloned(),
+            });
+    }
+
     fn snapshot(&self, fallback: &Arc<Graph>) -> Arc<Graph> {
         let current = self
-            .0
+            .graph
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         Arc::clone(current.as_ref().unwrap_or(fallback))
@@ -417,6 +439,24 @@ impl NodePaths for SharedPaths {
         block_map: bool,
     ) -> Result<(Vec<crate::repo::overview::containers::Ranked>, u32), ApiError> {
         self.nodes()?.ranked_files(container, lens, block_map)
+    }
+
+    fn block_metrics(
+        &self,
+        ids: &[atlas_core::NodeId],
+        lens: atlas_api::LensId,
+        theme: atlas_api::Theme,
+    ) -> Result<Vec<atlas_api::frame::NodeRow>, ApiError> {
+        let nodes = self.nodes()?;
+        let source = nodes
+            .links
+            .blocks
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "the map is not ready"))?;
+        let git = nodes.git.as_ref().and_then(super::windows::current);
+        source.rows(ids, lens, theme, git.as_deref())
     }
 
     fn link_query(
