@@ -87,6 +87,13 @@ impl Animations {
     /// cuts, drawn in one frame.
     pub fn set_reduced_motion(&mut self, on: bool) {
         self.reduced_motion = on;
+        if on {
+            // Finish a switch already in progress. Keep the final frame
+            // pending until it has actually been drawn.
+            for tween in self.lens.iter_mut().chain(&mut self.flat) {
+                tween.end_ms = tween.start_ms;
+            }
+        }
     }
 
     #[must_use]
@@ -336,6 +343,24 @@ mod tests {
         assert_eq!(a.lens_blend(50.0), 1.0);
         a.frame_drawn(50.0);
         assert!(!a.active(50.0));
+    }
+
+    #[test]
+    fn enabling_reduced_motion_finishes_active_switches_without_resuming_them() {
+        let mut a = Animations::new();
+        a.start_lens_blend(50.0, 1.0);
+        a.start_flat(50.0, 1.0);
+        assert!(a.lens_blend(150.0) < 1.0);
+        assert!(a.flat(150.0) < 1.0);
+        a.set_reduced_motion(true);
+        assert!(a.active(150.0));
+        assert_eq!(a.lens_blend(150.0), 1.0);
+        assert_eq!(a.flat(150.0), 1.0);
+        a.frame_drawn(150.0);
+        a.set_reduced_motion(false);
+        assert!(!a.active(150.0));
+        a.start_flat(160.0, 0.0);
+        assert_eq!(a.flat(160.0), 1.0);
     }
 
     #[test]

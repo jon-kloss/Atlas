@@ -50,6 +50,7 @@
     "timeWindow": "days90",
     "mode": "3d",
     "theme": "night",
+    "reducedMotion": false,
     "lowPower": false,
     "changedFiles": {
       "generation": 0,
@@ -160,6 +161,7 @@
     "timeWindow": "days90",
     "mode": "3d",
     "theme": "night",
+    "reducedMotion": false,
     "lowPower": false,
     "changedFiles": {
       "generation": 0,
@@ -568,6 +570,7 @@
     "timeWindow": "days90",
     "mode": "2d",
     "theme": "blueprint",
+    "reducedMotion": false,
     "lowPower": true,
     "changedFiles": {
       "generation": 1,

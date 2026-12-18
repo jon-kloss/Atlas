@@ -137,6 +137,7 @@ impl PageConfig {
             "opaquePage": self.opaque_page,
             "benchBusy": self.bench_busy,
             "samplePanels": self.sample_panels,
+            "motionOverride": crate::session::motion_override(),
             "theme": match self.theme {
                 Theme::Night => "night",
                 Theme::Blueprint => "blueprint",

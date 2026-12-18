@@ -59,6 +59,7 @@ pub const API_COMMANDS: &[&str] = &[
     "list_lenses",
     "set_mode",
     "set_theme",
+    "set_reduced_motion",
     "set_map_insets",
     "set_docked_sizes",
     "open_repository",
@@ -113,6 +114,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             lenses::list_lenses::<R>,
             set_mode::<R>,
             set_theme::<R>,
+            set_reduced_motion::<R>,
             set_map_insets::<R>,
             set_docked_sizes::<R>,
             open_repository::<R>,
@@ -265,6 +267,9 @@ impl Backend for AppBackend {
     }
     fn set_theme(&self, theme: Theme) -> Result<(), ApiError> {
         self.session.call(SessionCommand::SetTheme(theme))
+    }
+    fn set_reduced_motion(&self, on: bool) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::SetReducedMotion(on))
     }
     fn set_map_insets(&self, insets: MapInsets) -> Result<(), ApiError> {
         self.session.call(SessionCommand::SetMapInsets(insets))
@@ -492,6 +497,12 @@ pub async fn set_mode<R: Runtime>(app: AppHandle<R>, mode: MapMode) -> Result<()
 #[tauri::command]
 pub async fn set_theme<R: Runtime>(app: AppHandle<R>, theme: Theme) -> Result<(), ApiError> {
     on_backend(&app, move |b| b.set_theme(theme)).await
+}
+
+/// Reports the system motion preference to the map.
+#[tauri::command]
+pub async fn set_reduced_motion<R: Runtime>(app: AppHandle<R>, on: bool) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.set_reduced_motion(on)).await
 }
 
 /// Tells the map how much of the window the panels cover, in CSS pixels.

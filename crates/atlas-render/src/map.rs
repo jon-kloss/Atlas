@@ -306,6 +306,24 @@ impl MapRenderer {
         self.sync_pulses();
     }
 
+    /// Apply a live preference change. Returns whether the caller should
+    /// redraw, even when the map was idle with static arrows.
+    pub fn set_reduced_motion(&mut self, on: bool) -> bool {
+        if self.animations.reduced_motion() == on {
+            return false;
+        }
+        self.animations.set_reduced_motion(on);
+        if on {
+            self.floors.end_ms = self.floors.start_ms;
+            self.animations.cancel(FLOORS_ANIM);
+            self.animations.cancel(crate::labels::LABEL_FADE);
+            self.animations.cancel(FADE_ANIM);
+            self.prepared = None;
+        }
+        self.sync_pulses();
+        true
+    }
+
     /// Direction pulses on the ribbons ([`Renderer::set_ribbon_pulses`]):
     /// while they move (outside reduced motion, while the governor keeps
     /// them) they hold a continuous animation, so the loop draws every

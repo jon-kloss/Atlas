@@ -110,9 +110,13 @@ impl MainThreadState {
             actions = pointing.take(picker);
         }
         self.pointer.pointing = pointing;
+        let before = self.camera;
         for action in gone.into_iter().chain(actions) {
             changed |= self.with_nav(|s, ctx| s.pointer(action, Some(ctx), now));
         }
+        // A double-click cut already landed. No later flight frame will
+        // tell the shell to stop fitting the city as panel insets change.
+        self.user_camera |= self.camera != before;
         changed |= self.session.flush_hover(now);
         changed | self.sync_highlight()
     }
@@ -134,11 +138,12 @@ impl MainThreadState {
                 Pressed::Step(k) => s.history_step(k, ctx),
                 Pressed::Key(k) => s.key(k, ctx),
             });
-            // Starting a flight leaves the camera where it is; a key that
-            // moved it (a pan, the focus kept in view) is the user's move
-            // and stops any flight.
+            // Only arrow pans interrupt navigation. A zoom or history
+            // cut already recorded its destination.
             if self.camera != before {
-                self.session.nav_user_moved(&before, now);
+                if matches!(pressed, Pressed::Key(KeyAction::Move(_))) {
+                    self.session.nav_user_moved(&before, now);
+                }
                 changed = true;
                 if !self.user_camera {
                     self.user_camera = true;

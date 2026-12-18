@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { api } from "./api/client";
+import { watchMotion } from "./motion";
 import { atlasStore, connect } from "./state/store";
 import { applyTheme } from "./theme";
 import "./styles.css";
@@ -11,7 +12,13 @@ import "./styles.css";
 // while the snapshot is on its way.
 void connect(api);
 
-applyTheme(atlasStore.getState().local.shell.theme);
+const { region, theme } = atlasStore.getState().local.shell;
+// One reporter per window, including the top bar of a docked layout.
+if (region === "full" || region === "top") {
+  const stop = watchMotion(api);
+  if (stop) import.meta.hot?.dispose(stop);
+}
+applyTheme(theme);
 
 const root = document.getElementById("root");
 if (!root) {

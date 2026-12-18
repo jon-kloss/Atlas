@@ -71,6 +71,7 @@ impl SessionState {
     setter!(set_time_window, time_window: TimeWindow, TimeWindowChanged);
     setter!(set_mode, mode: MapMode, ModeChanged);
     setter!(set_theme, theme: Theme, ThemeChanged);
+    setter!(set_reduced_motion, reduced_motion: bool, ReducedMotionChanged);
     setter!(set_low_power, low_power: bool, LowPowerChanged);
     setter!(
         /// Panels' reach in CSS pixels (#127), capped by the session
@@ -227,6 +228,7 @@ mod tests {
         once(SessionState::set_lens, LensId::Size);
         once(SessionState::set_mode, MapMode::TwoD);
         once(SessionState::set_theme, Theme::Blueprint);
+        once(SessionState::set_reduced_motion, true);
         once(SessionState::set_low_power, true);
         once(
             SessionState::set_insets,

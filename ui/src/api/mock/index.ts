@@ -21,6 +21,7 @@ import type {
 } from "../bindings.ts";
 import { ApiFailure, type ApiBackend } from "../backend.ts";
 import { applyEvent } from "../../state/reduce.ts";
+import { motionPreference } from "../../motion.ts";
 import {
   INDEXING,
   SMALL_MODULE,
@@ -135,6 +136,8 @@ export function createMockBackend(
   const initial = scenario.highlight ? lightUp(scenario.highlight.label, scenario.highlight.nodes) : null;
   const start: Snapshot = {
     ...scenario.snapshot,
+    // Seed the page preference without advancing the scripted event sequence.
+    ...(typeof window !== "undefined" ? { reducedMotion: motionPreference().matches } : {}),
     ...(shellTheme === "night" || shellTheme === "blueprint" ? { theme: shellTheme } : {}),
     ...(initial ? { highlight: initial } : {}),
   };
@@ -497,6 +500,9 @@ export function createMockBackend(
     },
     async setTheme(theme) {
       await change("theme", theme, { type: "themeChanged", theme });
+    },
+    async setReducedMotion(reducedMotion) {
+      await change("reducedMotion", reducedMotion, { type: "reducedMotionChanged", reducedMotion });
     },
     async setDockedSizes({ left, right }) {
       // Clamped as Rust clamps (crates/atlas-app/src/layout.rs). The mock

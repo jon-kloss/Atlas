@@ -146,6 +146,49 @@ fn every_flight_ends_within_900_ms_on_its_target() {
 }
 
 #[test]
+fn reduced_motion_lands_on_the_same_poses_without_a_frame_of_travel() {
+    let mut animated = Rig::new();
+    let mut cut = Rig::new();
+    cut.nav.set_reduced_motion(true);
+    // Tours use FitAll and FlyTo with a level. Previews restore the pose
+    // without adding to history. Back and forward still visit each stop.
+    for command in [
+        fly_to(120, None),
+        NavCommand::Reveal(id(210)),
+        NavCommand::EndPreview { restore: true },
+        NavCommand::ZoomInto(id(120)),
+        NavCommand::JumpToLevel(to_api(ZoomLevel::Modules)),
+        NavCommand::FitAll,
+        fly_to(150, Some(to_api(ZoomLevel::Files))),
+        NavCommand::HistoryBack,
+        NavCommand::HistoryForward,
+    ] {
+        animated.go(command.clone());
+        cut.cmd(command.clone()).unwrap();
+        assert!(!cut.nav.flying(), "{command:?}");
+        assert_eq!(Pose::of(&cut.camera), Pose::of(&animated.camera));
+        let history = animated.nav.history().back_len();
+        assert_eq!(cut.nav.history().back_len(), history);
+    }
+}
+
+#[test]
+fn a_live_motion_change_lands_once_and_survives_a_new_repository() {
+    let mut rig = Rig::new();
+    rig.cmd(fly_to(200, None)).unwrap();
+    let end = rig.nav.destination().unwrap();
+    rig.nav.set_reduced_motion(true);
+    assert_eq!(rig.fly(), FRAME_MS);
+    assert_eq!(Pose::of(&rig.camera), end);
+    assert_eq!(rig.nav.history().back_len(), 1);
+    rig.nav.clear();
+    rig.nav.set_world(Arc::new(world()));
+    assert_eq!(rig.go(NavCommand::FitAll), 0.0);
+    rig.nav.set_reduced_motion(false);
+    assert!(rig.go(fly_to(120, None)) > 0.0);
+}
+
+#[test]
 fn user_input_cancels_a_flight_at_once() {
     let mut rig = Rig::new();
     rig.cmd(fly_to(200, None)).unwrap();
