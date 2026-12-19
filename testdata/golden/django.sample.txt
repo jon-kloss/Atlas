@@ -424,7 +424,7 @@ node 786ad189e33e5664 Symbol/Function path="django/core/mail/__init__.py" name="
 node 43f89897f8af1914 Symbol/Function path="django/core/mail/__init__.py" name="__getattr__" parent=636112875e4b1fa6 file=636112875e4b1fa6 lines=390-400 lang=Python flags=- hash=-
   metrics Complexity=2
 node ba70ab76f6407590 File/Source path="django/core/management/commands/loaddata.py" name="loaddata.py" parent=2e3b5c24cfe9555e file=- lines=0-0 lang=Python flags=- hash=641ec2e394410c05c03d73cd40a02038cb1c81d9d2a36192b55842d9abb51f6b
-  metrics Loc=363 Bytes=16008 TotalLines=433 FirstCommitTime=1705522552 SymbolCount=19 FileComplexity=82 ExportedCount=19 MaxComplexity=11 Reach=0 FanIn=1 FanOut=16 TestsReaching=11
+  metrics Loc=363 Bytes=16008 TotalLines=433 FirstCommitTime=1705522552 SymbolCount=19 FileComplexity=82 ExportedCount=19 MaxComplexity=11 Reach=0 FanIn=1 FanOut=15 TestsReaching=11
 node 366374b3c09a251a Symbol/Constant path="django/core/management/commands/loaddata.py" name="READ_STDIN" parent=ba70ab76f6407590 file=ba70ab76f6407590 lines=41-41 lang=Python flags=EXPORTED hash=-
 node 4556f4f717311bfe Symbol/Class path="django/core/management/commands/loaddata.py" name="Command" parent=ba70ab76f6407590 file=ba70ab76f6407590 lines=44-419 lang=Python flags=EXPORTED hash=-
 node bd2daec29bb6db89 Symbol/Method path="django/core/management/commands/loaddata.py" name="Command.add_arguments" parent=4556f4f717311bfe file=ba70ab76f6407590 lines=51-90 lang=Python flags=EXPORTED hash=-
@@ -632,7 +632,7 @@ node 74fe50ff4444abb2 Symbol/Method path="django/db/backends/base/operations.py"
 node 4bf3bf28d151c2b7 Symbol/Method path="django/db/backends/base/operations.py" name="BaseDatabaseOperations.compile_json_path" parent=0093850d168a7712 file=ad56ddc9726d255a lines=889-910 lang=Python flags=EXPORTED hash=-
   metrics Complexity=6
 node 6df5d9f6f48a9fe2 File/Source path="django/db/backends/oracle/client.py" name="client.py" parent=4d96104e8bb293f9 file=- lines=0-0 lang=Python flags=- hash=f0efe1bb219821d657179466048522ddb045225cb0b4e62fd35604e66f14c53c
-  metrics Loc=21 Bytes=784 TotalLines=27 FirstCommitTime=1705522552 SymbolCount=3 FileComplexity=3 ExportedCount=3 MaxComplexity=2 Reach=634 FanIn=3 FanOut=3 CycleSize=348 TestsReaching=1489
+  metrics Loc=21 Bytes=784 TotalLines=27 FirstCommitTime=1705522552 SymbolCount=3 FileComplexity=3 ExportedCount=3 MaxComplexity=2 Reach=634 FanIn=3 FanOut=2 CycleSize=348 TestsReaching=1489
 node cff4ec1a44218d3f Symbol/Class path="django/db/backends/oracle/client.py" name="DatabaseClient" parent=6df5d9f6f48a9fe2 file=6df5d9f6f48a9fe2 lines=6-27 lang=Python flags=EXPORTED hash=-
 node 2ac17c1ad165685b Symbol/Method path="django/db/backends/oracle/client.py" name="DatabaseClient.connect_string" parent=cff4ec1a44218d3f file=6df5d9f6f48a9fe2 lines=10-18 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
@@ -651,7 +651,7 @@ node c6474ac50b0caff1 File/Source path="django/forms/templates/django/forms/erro
 node d2b16874b59fc0c0 File/Source path="django/forms/templates/django/forms/widgets/checkbox.html" name="checkbox.html" parent=a16faa1155bda14d file=- lines=0-0 lang=Other flags=STRUCTURE_ONLY hash=951ce021a97264705cc6b5825e64f211911b841d173db10cab82237062433cc7
   metrics Loc=1 Bytes=48 TotalLines=1 FirstCommitTime=1705522552 SymbolCount=0 Reach=0 TestsReaching=0
 node b9874d64e6e98a5f File/Source path="django/forms/widgets.py" name="widgets.py" parent=1e271a52e908e078 file=- lines=0-0 lang=Python flags=- hash=ddbc7b31494aa46820573f5f564ff0dde4c9f1044e78f045a780dc5f7551fd43
-  metrics Loc=1062 Bytes=42721 TotalLines=1324 FirstCommitTime=1705522552 SymbolCount=148 FileComplexity=285 ExportedCount=130 MaxComplexity=10 Reach=634 FanIn=72 FanOut=17 CycleSize=348 TestsReaching=1489
+  metrics Loc=1062 Bytes=42721 TotalLines=1324 FirstCommitTime=1705522552 SymbolCount=148 FileComplexity=285 ExportedCount=130 MaxComplexity=10 Reach=634 FanIn=72 FanOut=16 CycleSize=348 TestsReaching=1489
 node d5fe8285470c5917 Symbol/Constant path="django/forms/widgets.py" name="MEDIA_TYPES" parent=b9874d64e6e98a5f file=b9874d64e6e98a5f lines=59-59 lang=Python flags=- hash=-
   metrics Unused=2
 node 724825a071275662 Symbol/Class path="django/forms/widgets.py" name="MediaOrderConflictWarning" parent=b9874d64e6e98a5f file=b9874d64e6e98a5f lines=62-63 lang=Python flags=- hash=-
@@ -2556,7 +2556,7 @@ node bd919fa7c59e9561 File/Test path="tests/mail/attachments/file.eml" name="fil
 node 668dfcff6cbf3296 File/Test path="tests/max_lengths/__init__.py" name="__init__.py" parent=91a77735ca0cfcd4 file=- lines=0-0 lang=Python flags=TEST hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
   metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 ExportedCount=0 Reach=0 TestsReaching=0
 node c6f20095f17d3da6 File/Test path="tests/messages_tests/base.py" name="base.py" parent=0ebe8b72c01cbc8d file=- lines=0-0 lang=Python flags=TEST hash=dfe6cc586c0ca6eae4eb446b0576dd2c279cbd7fbf47c8a522705e5260ab5c5e
-  metrics Loc=326 Bytes=13980 TotalLines=384 FirstCommitTime=1705522552 SymbolCount=31 FileComplexity=50 ExportedCount=31 MaxComplexity=5 Reach=0 FanIn=3 FanOut=15 TestsReaching=3
+  metrics Loc=326 Bytes=13980 TotalLines=384 FirstCommitTime=1705522552 SymbolCount=31 FileComplexity=50 ExportedCount=31 MaxComplexity=5 Reach=0 FanIn=3 FanOut=14 TestsReaching=3
 node 1ce4dfde8e49beb9 Symbol/Function path="tests/messages_tests/base.py" name="add_level_messages" parent=c6f20095f17d3da6 file=c6f20095f17d3da6 lines=11-21 lang=Python flags=EXPORTED hash=-
   metrics Complexity=1
 node 07f8401d6ea7a97f Symbol/Class path="tests/messages_tests/base.py" name="BaseTests" parent=c6f20095f17d3da6 file=c6f20095f17d3da6 lines=24-384 lang=Python flags=EXPORTED hash=-
