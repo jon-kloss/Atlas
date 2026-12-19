@@ -6,9 +6,9 @@ commit = "839abf0081a919cce3b73c11830df1a3482f2443"
 atlas_version = "0.0.0"
 dump_format = "atlas-graph-dump 2"
 extract_format = 16
-digest = "blake3:a1a0382fb128774ec1d2e3f52eff06c945438a1d5b52acd16ee4527c7e8b9d4c"
-dump_lines = 443438
-dump_bytes = 35153626
+digest = "blake3:27589acfa6834537408cce032fa0e1652b870d3820d8d4544351a16f3a076d95"
+dump_lines = 443832
+dump_bytes = 35165479
 sample_files = 200
 
 [counts]
@@ -16,7 +16,7 @@ files = 7016
 units = 1
 modules = 3264
 symbols = 45426
-edges = 152899
+edges = 153293
 sites = 195026
 text_rows = 47754
 generated = 2

@@ -16,6 +16,43 @@ from tempfile import TemporaryDirectory
 MUTABLE = "django/contrib/gis/geos/mutable_list.py"
 
 
+class Dump:
+    """Method calls and their context in an Atlas graph dump."""
+
+    def __init__(self, filename):
+        self.paths = {}
+        self.names = {}
+        self.python = set()
+        self.methods = set()
+        self.calls = {}
+        self.imports = set()
+        self.edge_counts = Counter()
+        self.landmarks = []
+        self.metrics = {}
+        with open(filename, encoding="utf-8") as dump:
+            for line in dump:
+                if line.startswith("meta landmarks "):
+                    self.landmarks = line.split('"')[1].split(",")
+                elif line.startswith("node "):
+                    _, node, kind, rest = line.split(" ", 3)
+                    self.paths[node] = rest.split('"')[1]
+                    self.names[node] = rest.split(' name="')[1].split('"')[0]
+                    if " lang=Python " in rest:
+                        self.python.add(node)
+                        if kind == "Symbol/Method":
+                            self.methods.add(node)
+                elif line.startswith("  metrics ") and kind.startswith("File/"):
+                    if self.paths[node] == MUTABLE:
+                        self.metrics = dict(pair.split("=") for pair in line.split()[1:])
+                elif line.startswith("edge "):
+                    _, src, dst, kind, confidence, _ = line.split()
+                    self.edge_counts[kind] += 1
+                    if kind == "Imports":
+                        self.imports.add((self.paths[src], self.paths[dst]))
+                    elif kind == "Calls" and dst in self.methods:
+                        self.calls[src, dst] = confidence
+
+
 def score_fixture(atlas):
     """Use the pinned job's CLI to index the same inputs as the Rust regression."""
     fixture = Path(__file__).parent / "fixtures" / "py_receivers"
@@ -25,7 +62,7 @@ def score_fixture(atlas):
             [atlas, "index", fixture, "--links", "--cache-dir", temp, "--dump", dump, "--quiet"],
             check=True,
         )
-        lines = dump.read_text(encoding="utf-8").splitlines()
+        graph = Dump(dump)
 
     # In use.py only fill receives a builtin list. Score calls to ListMixin
     # methods, excluding constructors, imports and the calls to the helpers.
@@ -34,65 +71,48 @@ def score_fixture(atlas):
         ("imported", "ListMixin.insert"),
         ("forward", "ListMixin.extend"),
     }
-    names, predicted = {}, set()
-    for line in lines:
-        if line.startswith("node "):
-            names[line.split()[1]] = line.split(' name="')[1].split('"')[0]
-        elif line.startswith("edge "):
-            _, src, dst, kind, confidence, _ = line.split()
-            if kind == "Calls" and names[dst].startswith("ListMixin.") and confidence != "Possible":
-                predicted.add((names[src], names[dst]))
-    hits = len(truth & predicted)
-    print(f"Fixture Likely+: precision {hits}/{len(predicted)}, recall {hits}/{len(truth)}")
+    for label, levels in [
+        ("Resolved+", {"Resolved", "Exact"}),
+        ("Likely+", {"Likely", "Resolved", "Exact"}),
+        ("Any", {"Possible", "Likely", "Resolved", "Exact"}),
+    ]:
+        predicted = {
+            (graph.names[src], graph.names[dst])
+            for (src, dst), confidence in graph.calls.items()
+            if confidence in levels and graph.names[dst].startswith("ListMixin.")
+        }
+        hits = len(truth & predicted)
+        print(f"Fixture {label}: precision {hits}/{len(predicted)}, recall {hits}/{len(truth)}")
 
 
 def report(filename):
-    path_by_node, methods, calls, imports = {}, {}, {}, set()
-    edge_counts = Counter()
-    with open(filename, encoding="utf-8") as dump:
-        for line in dump:
-            if line.startswith("meta landmarks "):
-                landmarks = line.split('"')[1].split(",")
-            elif line.startswith("node "):
-                _, node, kind, rest = line.split(" ", 3)
-                # Both files and symbols carry the source path in the dump.
-                path_by_node[node] = rest.split('"')[1]
-                if kind == "Symbol/Method" and " lang=Python " in rest:
-                    methods[node] = rest.split(' name="')[1].split('"')[0]
-            elif line.startswith("  metrics ") and kind.startswith("File/"):
-                if path_by_node[node] == MUTABLE:
-                    metrics = dict(pair.split("=") for pair in line.split()[1:])
-            elif line.startswith("edge "):
-                _, src, dst, kind, confidence, _ = line.split()
-                edge_counts[kind] += 1
-                if kind == "Imports":
-                    imports.add((path_by_node[src], path_by_node[dst]))
-                elif kind == "Calls" and dst in methods:
-                    calls[src, dst] = confidence
-
-    print("Edges:", edge_counts)
-    print("Landmarks:", [path_by_node[node] for node in landmarks])
+    graph = Dump(filename)
+    metrics = graph.metrics
+    print("Edges:", graph.edge_counts)
+    print("Landmarks:", [graph.paths[node] for node in graph.landmarks])
     print("mutable_list.py reach", metrics["Reach"], "fan-in", metrics.get("FanIn", 0))
     evidence, mixin, callers = Counter(), Counter(), set()
-    for (src, dst), confidence in calls.items():
-        pair = path_by_node[src], path_by_node[dst]
+    for (src, dst), confidence in graph.calls.items():
+        pair = graph.paths[src], graph.paths[dst]
         if confidence == "Likely":
-            if pair[0] == pair[1]:
+            if src not in graph.python:
+                evidence["non-Python caller"] += 1
+            elif pair[0] == pair[1]:
                 evidence["same file"] += 1
-            elif pair in imports:
+            elif pair in graph.imports:
                 evidence["imported file"] += 1
             else:
                 evidence["other file without import"] += 1
-        if pair[1] == MUTABLE and methods[dst] in ("ListMixin.extend", "ListMixin.insert"):
-            mixin[methods[dst], confidence] += 1
+        if pair[1] == MUTABLE and graph.names[dst] in ("ListMixin.extend", "ListMixin.insert"):
+            mixin[graph.names[dst], confidence] += 1
             if confidence == "Likely":
                 callers.add(pair[0])
-    print("Python method calls:", Counter(calls.values()))
+    print("Calls to Python methods (all languages):", Counter(graph.calls.values()))
     print("Likely by visibility:", evidence)
     print("ListMixin:", mixin, "distinct Likely caller files:", len(callers))
     if len(callers) <= 10:
         print("Remaining Likely callers:", sorted(callers))
-    return calls, methods
+    return graph.calls, graph.names
 
 
 if __name__ == "__main__":
