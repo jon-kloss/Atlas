@@ -39,7 +39,9 @@ impl WriteTx<'_> {
             .collect();
         lines.sort_unstable();
         for c in &calls.rows {
-            if lines.binary_search(&(c.src, c.line, c.dst)).is_err()
+            let owner = c.edge_source();
+            if lines.binary_search(&(owner, c.line, c.dst)).is_err()
+                || (c.projected_src.is_some() && (c.src != file || c.column.is_some()))
                 || (c.line == 0 && c.column.is_some())
             {
                 return Err(AtlasError::Invalid(format!("invalid call site in {file}")));
@@ -57,16 +59,28 @@ impl WriteTx<'_> {
         let tx = self.tx;
         let mut st = tx
             .prepare_cached(
-                "INSERT INTO call_site (file, src, line, byte_col, dst, confidence) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO call_site (file, src, line, byte_col, dst, confidence, projected_src) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             )
             .map_err(db_err)?;
         for c in &calls.rows {
             let src = self.num(c.src, "call source")?;
             let dst = self.num(c.dst, "call target")?;
             let col = c.column.map_or(-1, i64::from);
-            st.execute(params![f, src, c.line, col, dst, c.confidence.value()])
-                .map_err(db_err)?;
+            let owner = c
+                .projected_src
+                .map(|id| self.num(id, "edge source"))
+                .transpose()?;
+            st.execute(params![
+                f,
+                src,
+                c.line,
+                col,
+                dst,
+                c.confidence.value(),
+                owner
+            ])
+            .map_err(db_err)?;
         }
         Ok(())
     }
@@ -120,6 +134,10 @@ fn candidate_row(r: &rusqlite::Row<'_>) -> Result<CallRow> {
     let confidence = r.get(4).map_err(db_err)?;
     Ok(CallRow {
         src: NodeId::from_i64(r.get(0).map_err(db_err)?),
+        projected_src: r
+            .get::<_, Option<i64>>(7)
+            .map_err(db_err)?
+            .map(NodeId::from_i64),
         line: r.get(1).map_err(db_err)?,
         column: r.get(2).map_err(db_err)?,
         dst: NodeId::from_i64(r.get(3).map_err(db_err)?),
@@ -129,9 +147,10 @@ fn candidate_row(r: &rusqlite::Row<'_>) -> Result<CallRow> {
 }
 
 const SELECT: &str = "SELECT a.hash, c.line, nullif(c.byte_col, -1), b.hash, c.confidence, \
-    v.content_hash, f.hash FROM call_site c \
-    JOIN node a ON a.id = c.src JOIN node b ON b.id = c.dst \
-    JOIN node f ON f.id = c.file JOIN call_revision v ON v.file = c.file ";
+    v.content_hash, f.hash, p.hash FROM call_site c \
+    CROSS JOIN node a ON a.id = c.src CROSS JOIN node b ON b.id = c.dst \
+    CROSS JOIN node f ON f.id = c.file CROSS JOIN call_revision v ON v.file = c.file \
+    LEFT JOIN node p ON p.id = c.projected_src ";
 
 impl Store {
     /// Index writer's comparison read, including the original revision
@@ -159,35 +178,44 @@ impl Store {
         self.calls(
             "c.file = (SELECT coalesce(file, id) FROM node WHERE hash = ?1) \
              AND c.src = (SELECT id FROM node WHERE hash = ?1)",
+            "c.line, c.byte_col, b.hash",
             src,
             min,
             limit,
         )
     }
 
-    /// Incoming sites for just this target. The reverse index selects a
-    /// bounded prefix in store order, returned in stable caller/source order.
+    /// Incoming sites for just this target in stable caller/source order.
+    /// The destination index restricts the sort to this target's incoming sites.
     pub fn calls_to(&self, dst: NodeId, min: Confidence, limit: usize) -> Result<Calls> {
         self.calls(
             "c.dst = (SELECT id FROM node WHERE hash = ?1)",
+            "a.hash, c.line, c.byte_col",
             dst,
             min,
             limit,
         )
     }
 
-    fn calls(&self, filter: &str, id: NodeId, min: Confidence, limit: usize) -> Result<Calls> {
+    fn calls(
+        &self,
+        filter: &str,
+        order: &str,
+        id: NodeId,
+        min: Confidence,
+        limit: usize,
+    ) -> Result<Calls> {
         let limit = limit.min(MAX_CALL_ROWS);
         let mut st = self
             .conn
             .prepare_cached(&format!(
                 "{SELECT} WHERE {filter} AND c.confidence >= ?2 \
-                 AND v.content_hash IS f.content_hash \
-                 ORDER BY c.file, c.src, c.line, c.byte_col, c.dst LIMIT ?3"
+                 AND (c.projected_src IS NULL OR p.id IS NOT NULL) AND v.content_hash IS f.content_hash \
+                 ORDER BY {order} LIMIT ?3"
             ))
             .map_err(db_err)?;
         let mut rows = st
-            .query(params![id.as_i64(), min.value(), limit + 1])
+            .query(params![id.as_i64(), min.value(), limit as i64 + 1])
             .map_err(db_err)?;
         let mut out = Calls::default();
         let mut count = 0;
@@ -230,19 +258,6 @@ impl Store {
                     candidates: vec![target],
                 });
             }
-        }
-        for sites in [&mut out.ordered, &mut out.unordered] {
-            for site in sites.iter_mut() {
-                site.candidates.sort_unstable_by_key(|t| t.dst.as_i64());
-            }
-            sites.sort_unstable_by_key(|s| {
-                (
-                    s.src.as_i64(),
-                    s.line,
-                    s.column,
-                    s.candidates[0].dst.as_i64(),
-                )
-            });
         }
         Ok(out)
     }

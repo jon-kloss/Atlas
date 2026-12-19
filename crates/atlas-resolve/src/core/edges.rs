@@ -79,6 +79,7 @@ impl Collector {
                 column: column.filter(|_| line != 0),
                 dst,
                 confidence: c,
+                projected_src: None,
             });
         }
         self.raw

@@ -139,6 +139,27 @@ fn occurrences_become_exact_edges_by_the_kind_of_their_target() {
 }
 
 #[test]
+fn a_shared_scip_line_cannot_identify_the_calling_method() {
+    let (index, mut repo) = setup();
+    let symbols = &mut repo.files[0].symbols;
+    symbols[0].end_line = 1;
+    symbols.push(sym(12, "first", SymbolKind::Function, 2, 2));
+    symbols.push(sym(13, "second", SymbolKind::Function, 2, 2));
+    let map = map_index(&index, &repo);
+    let f = scip_edges(&index, &map, &repo, 0, 0, &[]);
+    assert_eq!(f.edges.calls.len(), 1);
+    let c = f.edges.calls[0];
+    assert_eq!((c.src, c.dst, c.line, c.column), (id(1), id(20), 2, None));
+    assert_eq!(c.projected_src, Some(id(12)));
+    assert!(
+        f.edges
+            .sites
+            .iter()
+            .any(|s| s.src == id(12) && s.dst == id(20))
+    );
+}
+
+#[test]
 fn a_file_with_a_document_but_no_edges_gives_none() {
     let (index, repo) = setup();
     let map = map_index(&index, &repo);

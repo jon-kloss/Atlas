@@ -126,7 +126,7 @@ impl WriteTx<'_> {
             };
             if kind == EdgeKind::Calls {
                 self.tx
-                    .prepare_cached("DELETE FROM call_site WHERE dst = ?1 AND src = ?2")
+                    .prepare_cached("DELETE FROM call_site WHERE dst = ?1 AND coalesce(projected_src, src) = ?2")
                     .and_then(|mut st| st.execute(params![d, s]))
                     .map_err(db_err)?;
             }

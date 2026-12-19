@@ -1885,7 +1885,7 @@ fn kill_rows(
     }
     stats.killed += (n - links.edges.len()) as u64;
     links.sites.retain(|s| keep(s.src, s.dst));
-    links.calls.rows.retain(|c| keep(c.src, c.dst));
+    links.calls.rows.retain(|c| keep(c.edge_source(), c.dst));
     Ok(Some(FileRows {
         file,
         links: Some(links),

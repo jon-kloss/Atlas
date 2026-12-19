@@ -83,6 +83,7 @@ fn calls_filter_each_candidate_and_require_a_current_revision() {
     let mut c = edge(A.0, C.0, EdgeKind::Calls);
     c.confidence = Confidence::Possible;
     let row = |dst, column, confidence| CallRow {
+        projected_src: None,
         src: A,
         line: 1,
         column,
@@ -136,6 +137,44 @@ fn calls_filter_each_candidate_and_require_a_current_revision() {
 }
 
 #[test]
+fn limited_reads_use_stable_ids_before_truncating() {
+    use atlas_core::edge::CallRow;
+    use atlas_graph::calls::FileCalls;
+
+    for ids in [[A, B, C], [C, B, A]] {
+        let mut s = Store::in_memory().unwrap();
+        add_nodes(&mut s, ids.map(|id| id.0));
+        for src in [A, B] {
+            let targets = if src == A { vec![B, C] } else { vec![C] };
+            let edges: Vec<_> = targets
+                .iter()
+                .map(|d| edge(src.0, d.0, EdgeKind::Calls))
+                .collect();
+            let sites: Vec<_> = edges.iter().map(|e| site(e, src, 1)).collect();
+            let rows = edges
+                .iter()
+                .map(|e| CallRow {
+                    src,
+                    line: 1,
+                    column: None,
+                    dst: e.dst,
+                    confidence: e.confidence,
+                    projected_src: None,
+                })
+                .collect();
+            s.write(|tx| tx.replace_file_links(src, &edges, &sites, &FileCalls::new(rows, None)))
+                .unwrap();
+        }
+        let incoming = s.calls_to(C, Confidence::Possible, 1).unwrap();
+        assert!(incoming.truncated);
+        assert_eq!(incoming.unordered[0].src, A);
+        let outgoing = s.calls_from(A, Confidence::Possible, 1).unwrap();
+        assert!(outgoing.truncated);
+        assert_eq!(outgoing.unordered[0].candidates[0].dst, C);
+    }
+}
+
+#[test]
 fn unlocated_calls_stay_file_only_and_unordered() {
     use atlas_core::edge::CallRow;
     use atlas_graph::calls::FileCalls;
@@ -144,6 +183,7 @@ fn unlocated_calls_stay_file_only_and_unordered() {
     let e = edge(A.0, B.0, EdgeKind::Calls);
     let calls = FileCalls::new(
         vec![CallRow {
+            projected_src: None,
             src: A,
             line: 0,
             column: None,

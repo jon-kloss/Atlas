@@ -59,6 +59,16 @@ pub struct CallRow {
     pub column: Option<u32>,
     pub dst: crate::NodeId,
     pub confidence: Confidence,
+    /// Only for ambiguous SCIP lines. Keeps the legacy edge's owner for
+    /// replacement, while the actual evidence names only the file.
+    pub projected_src: Option<crate::NodeId>,
+}
+
+impl CallRow {
+    /// Owner of the legacy line projection when replacing or removing links.
+    pub fn edge_source(&self) -> crate::NodeId {
+        self.projected_src.unwrap_or(self.src)
+    }
 }
 
 #[cfg(test)]

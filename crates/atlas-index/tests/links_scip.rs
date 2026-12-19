@@ -149,7 +149,7 @@ fn a_covered_file_keeps_no_lower_confidence_import_call_or_type_edge() {
         store
             .for_each_edge(|e| {
                 if e.kind == EdgeKind::Calls {
-                    let calls = store.calls_from(e.src, Confidence::Possible, 100).unwrap();
+                    let calls = store.calls_to(e.dst, Confidence::Possible, 100).unwrap();
                     assert!(calls.ordered.is_empty());
                     assert!(calls.unordered.iter().any(|site| {
                         site.column.is_none()

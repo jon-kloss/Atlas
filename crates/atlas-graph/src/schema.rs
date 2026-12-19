@@ -96,7 +96,8 @@ CREATE TABLE edge_site (
 CREATE TABLE call_revision (file INTEGER PRIMARY KEY, content_hash BLOB);
 CREATE TABLE call_site (
   file INTEGER, src INTEGER, line INTEGER, byte_col INTEGER, dst INTEGER,
-  confidence INTEGER NOT NULL,
+  -- Only ambiguous SCIP calls have a different legacy edge source.
+  confidence INTEGER NOT NULL, projected_src INTEGER,
   PRIMARY KEY (file, src, line, byte_col, dst)
 ) WITHOUT ROWID;
 CREATE INDEX call_dst ON call_site(dst);

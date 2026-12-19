@@ -156,7 +156,7 @@ impl ScipLive {
                 fe.edges
                     .retain(|e| !gone.contains(&e.src) && !gone.contains(&e.dst));
                 fe.calls
-                    .retain(|c| !gone.contains(&c.src) && !gone.contains(&c.dst));
+                    .retain(|c| !gone.contains(&c.edge_source()) && !gone.contains(&c.dst));
                 fe.sites
                     .retain(|s| !gone.contains(&s.src) && !gone.contains(&s.dst));
             }
