@@ -609,6 +609,84 @@ fn resolved(edges: &[String], from: &str, to: &str) -> bool {
     has(edges, &format!("Calls Resolved {from} -> {to}"))
 }
 
+/// Issue #585. The only calls into ListMixin at runtime are from typed,
+/// imported and forward. The calls in fill operate on a builtin list.
+#[test]
+fn unique_method_names_on_unknown_receivers() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/py_receivers");
+    let l = load_disk(&root);
+    let repo = l.repo(false);
+    let edges = render(&repo, &resolve_all(&repo, &l.registry(), 1));
+    let calls: Vec<_> = edges
+        .lines()
+        .filter(|line| line.contains(" -> mutable_list.py#ListMixin."))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            "Calls Likely use.py#imported -> mutable_list.py#ListMixin.insert x1",
+            "Calls Possible helpers.py#fill -> mutable_list.py#ListMixin.extend x1",
+            "Calls Possible helpers.py#fill -> mutable_list.py#ListMixin.insert x1",
+            "Calls Possible helpers.py#forward -> mutable_list.py#ListMixin.extend x1",
+            "Calls Resolved use.py#typed -> mutable_list.py#ListMixin.extend x1",
+        ]
+    );
+}
+
+#[test]
+fn unit_only_method_rule_leaves_other_name_matches_alone() {
+    let e = edges_of(&[
+        ("pyproject.toml", ""),
+        (
+            "model.py",
+            "class QuerySet:
+    def annotate(self):
+        pass
+
+    def order_by(self):
+        pass
+
+    def get(self):
+        pass
+
+    def discard(self):
+        pass
+
+    def strip(self):
+        pass
+
+def local(view):
+    view.get()
+
+def append():
+    pass
+",
+        ),
+        (
+            "draw.py",
+            "def draw(view):
+    view.annotate()
+    view.order_by()
+    view.get()
+    view.discard()
+    view.strip()
+    view.append()
+",
+        ),
+    ]);
+    for call in [
+        "Calls Likely draw.py#draw -> model.py#QuerySet.annotate",
+        "Calls Likely draw.py#draw -> model.py#QuerySet.order_by",
+        "Calls Possible draw.py#draw -> model.py#QuerySet.get",
+        "Calls Possible draw.py#draw -> model.py#QuerySet.discard",
+        "Calls Possible draw.py#draw -> model.py#QuerySet.strip",
+        "Calls Likely model.py#local -> model.py#QuerySet.get",
+        "Calls Likely draw.py#draw -> model.py#append",
+    ] {
+        assert!(has(&e, call), "{e:#?}");
+    }
+}
+
 #[test]
 fn module_global_bound_once_is_typed_and_twice_is_not() {
     let e = edges_of(&[
