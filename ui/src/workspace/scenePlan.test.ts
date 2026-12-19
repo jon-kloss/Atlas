@@ -4,12 +4,63 @@ import { OrthographicCamera } from "three";
 import { layoutCity, saveLayout } from "./geometry.ts";
 import { ribbonLayer } from "./sceneRibbons.ts";
 import {
-  frameTiles, MAX_BUILDINGS, nearest, restoreView, ribbons, styleTree, tileTree, viewport, visibleIds,
+  frameTiles, MAX_BUILDINGS, nearest, offerLabels, restoreView, ribbons, styleTree, tileTree, viewport, visibleIds,
   type Display,
 } from "./scenePlan.ts";
 
 const row = (i: number, folder = "lib") => ({ path: folder + "/file" + i, id: String(i), value: i });
 const defaults: Display = { flat: false, labels: "Auto", route: [], lit: new Set() };
+
+test("overview marks follow measured file ids even inside a group and clear on refresh", () => {
+  const city = layoutCity([row(1), row(2), row(3)]);
+  const metric = { height: 1, color: "#000", landmark: false, hub: false };
+  const metrics = new Map([
+    ["1", { ...metric, landmark: true, hub: true }],
+    ["2", { ...metric, hub: true }],
+    ["3", { ...metric, height: 5 }],
+    ["removed", { ...metric, landmark: true }],
+  ]);
+  const tree = tileTree(city)!;
+  styleTree(tree, { ...defaults, metrics }, new Set());
+  const tiles = frameTiles(tree, () => true, 0.1);
+  assert.equal(tiles.length, 1);
+  function candidates(mode: Display["labels"], slots = 60) {
+    const offered: string[] = [];
+    offerLabels(tiles, () => true, mode, 0.1, (t, kind) => {
+      offered.push(kind === "file" || kind === "hub" ? t.sample.id : kind);
+    }, () => offered.length >= slots);
+    return offered;
+  }
+  assert.deepEqual(candidates("Auto"), ["1", "folder", "2"]);
+  assert.deepEqual(candidates("Auto", 2), ["1", "folder"]);
+  assert.deepEqual(candidates("Off"), []);
+  assert.deepEqual(candidates("Folders"), ["folder"]);
+  assert.deepEqual(candidates("Files"), ["1", "2", "group"]);
+  styleTree(tree, defaults, new Set());
+  assert.deepEqual(candidates("Auto"), ["folder"]);
+});
+
+test("colliding hubs cannot consume unbounded placement attempts", () => {
+  const city = layoutCity(Array.from({ length: 1000 }, (_, i) => row(i)));
+  const metrics = new Map(city.blocks.map((b) => [b.id, { height: 1, color: "#000", hub: true, landmark: false }]));
+  const tree = tileTree(city)!;
+  styleTree(tree, { ...defaults, metrics }, new Set());
+  const attempts: string[] = [];
+  offerLabels([tree], () => true, "Auto", 1, (t, kind) => {
+    if (kind === "hub") attempts.push(t.sample.id);
+  }, () => false);
+  assert.equal(attempts.length, 10);
+  const leaves = frameTiles(tree, () => true, 64);
+  const files = new Set<string>();
+  let marked = 0;
+  offerLabels(leaves, () => true, "Files", 64, (t, kind) => {
+    if (kind === "hub") marked++;
+    assert.ok(!files.has(t.sample.id));
+    files.add(t.sample.id);
+  }, () => false);
+  assert.equal(marked, 10);
+  assert.equal(files.size, city.blocks.length);
+});
 
 test("an earlier-sorting file reuses a deletion and overflow never repacks surviving files", () => {
   const first = layoutCity([row(1), row(2), row(3), row(4), row(5, "app")]);
@@ -62,7 +113,7 @@ test("the 65,536-file overview keeps every file in budget, then refines a single
 test("metric height, flat view, highlights and directional keyboard focus apply to drawn tiles", () => {
   const city = layoutCity([row(1), row(2), row(3)]);
   const tree = tileTree(city)!;
-  const metrics = new Map([["2", { height: 8, color: "#ff4400" }]]);
+  const metrics = new Map([["2", { height: 8, color: "#ff4400", landmark: false, hub: false }]]);
   styleTree(tree, { ...defaults, metrics, selection: "1" }, new Set());
   assert.equal(tree.height, 8);
   assert.equal(tree.sample.id, "1");
