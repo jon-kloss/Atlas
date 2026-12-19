@@ -165,7 +165,8 @@ fn check_session(s: &Session, tasks: &Tasks) -> Result<usize> {
     ensure!(s.attempt.len() == 6, "expected six attempts");
     let mut skipped = 0;
     let limit = tasks.time_limit_seconds;
-    for (block, attempts) in slot.order.iter().zip(s.attempt.chunks_exact(3)) {
+    let (blocks, _) = s.attempt.as_chunks::<3>();
+    for (block, attempts) in slot.order.iter().zip(blocks) {
         let mut set = tasks.set(&block.set)?;
         if s.familiar_with.contains(&set.repo) {
             set = tasks.substitute(set)?;
