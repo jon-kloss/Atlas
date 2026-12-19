@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createServer } from "vite";
-import { display, fixture, group, neighbours, pair } from "./trail-prototype/fixture";
+import { display, fixture, group, neighbours, pair, preview } from "./trail-prototype/fixture";
 import { ribbons } from "../src/workspace/scenePlan";
 
 test("known sites stay directed and distinct on both maps", () => {
@@ -25,6 +25,8 @@ test("known sites stay directed and distinct on both maps", () => {
       const file = { file: graph.initial.file };
       const fan = neighbours(graph, file, false, false);
       expect(fan.outgoing.length).toBe(260);
+      expect(preview(fan.outgoing, "outgoing", "File", 5).map(s => s.to.file.id))
+        .toEqual(["10", "11", "12", "13", "14"]);
       const lines = ribbons(graph.city, display(file, fan, false));
       expect(lines.length).toBeLessThanOrEqual(150);
       expect(lines.some(line => line.bundle)).toBe(true);
@@ -146,6 +148,7 @@ test("explore a fork, reverse, cycle and drill down without shipping a new route
     expect(parseInt(await page.locator(".camera small").innerText())).toBeLessThanOrEqual(150);
     await button("Fit map").click();
     await expect(map).toHaveAttribute("data-zoom", "1");
+    await expect(map).toHaveAttribute("data-ribbons", "7");
     const costs = await map.evaluate(el => Object.fromEntries(["buildings", "labels", "ribbons"]
       .map(key => [key, Number(el.getAttribute("data-" + key))])));
     expect(costs.buildings).toBeGreaterThan(0);
@@ -155,6 +158,10 @@ test("explore a fork, reverse, cycle and drill down without shipping a new route
     expect(costs.ribbons).toBeLessThanOrEqual(150);
     await info.attach("large-frame.json", { body: JSON.stringify(costs), contentType: "application/json" });
     await shot("large-map");
+    await button("Show all (cap 150)").click();
+    await expect(map).toHaveAttribute("data-ribbons", "150");
+    await button("Preview page").click();
+    await expect(map).toHaveAttribute("data-ribbons", "7");
     await page.getByLabel("Start at").selectOption({ label: "File · src/group7/f7.rs" });
     await button("Show hub · 4096").click();
     await expect(incoming).toContainText("4096 refs");

@@ -133,6 +133,17 @@ export function pair(site: Site) {
   return site.from.file.path + " → " + site.to.file.path;
 }
 
+export const pageSize = 5;
+
+// Match the list's top-level ordering. A service bundle can itself span
+// hundreds of files, so limit the preview within that page as well.
+export function preview(sites: Site[], direction: Direction, grain: Grain, offset: number) {
+  if (grain === "Method") return sites.slice(offset, offset + pageSize);
+  const rows = group(sites, grain === "File" ? pair : site => name(peer(site, direction), grain));
+  const page = rows.slice(offset, offset + pageSize).flatMap(([, refs]) => refs);
+  return group(page, pair).slice(0, pageSize).flatMap(([, refs]) => refs);
+}
+
 // Never draw a reverse walk as a directed call, or invent a representative
 // source file for a container. Highlight member files for container focus.
 export function display(selection: Selection, links: ReturnType<typeof neighbours>, flat: boolean): Display {

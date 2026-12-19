@@ -22,7 +22,7 @@
   position: absolute;
   inset: auto 0 12px;
   padding-inline: 12px;
-  justify-content: center;
+  justify-content: safe center;
 }
 .investigation small { display: block; color: var(--soft); font-size: 13px; line-height: 1.6; }
 .investigation h1, .investigation h2 { margin: 4px 0 8px; font-size: 17px; }

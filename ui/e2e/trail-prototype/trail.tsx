@@ -4,7 +4,10 @@ import { createRoot } from "react-dom/client";
 import { createScene, type MapView } from "../../src/workspace/scene";
 import { ribbons } from "../../src/workspace/scenePlan";
 import { Branches } from "./branches";
-import { display, fixture, name, neighbours, origins, peer, type Direction, type Grain, type Selection, type Site } from "./fixture";
+import {
+  display, fixture, name, neighbours, origins, pageSize, peer, preview,
+  type Direction, type Grain, type Selection, type Site,
+} from "./fixture";
 import "../../src/styles/fonts.css";
 import "../../src/styles/tokens.css";
 import "../../src/styles/base.css";
@@ -18,6 +21,7 @@ type Step = {
   flat: boolean;
   grain: Grain;
 };
+const firstPage = { incoming: 0, outgoing: 0, full: false };
 
 function Source({ site, close }: { site: Site; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -48,7 +52,14 @@ function Trail({ large, resize }: { large: boolean; resize: () => void }) {
   const [at, setAt] = useState(0);
   const { node, flat, grain, via } = steps[at];
   const links = useMemo(() => neighbours(graph, node, possible, hubs), [graph, node, possible, hubs]);
-  const paint = useMemo(() => display(node, links, flat), [node, links, flat]);
+  const [page, setPage] = useState(firstPage);
+  useLayoutEffect(() => { setPage(firstPage); }, [links, grain, at]);
+  const dense = "file" in node && Math.max(links.incoming.length, links.outgoing.length) > pageSize;
+  const paint = useMemo(() => display(node, !dense || page.full ? links : {
+    incoming: preview(links.incoming, "incoming", grain, page.incoming),
+    outgoing: preview(links.outgoing, "outgoing", grain, page.outgoing),
+    hidden: links.hidden,
+  }, flat), [node, links, flat, dense, page, grain]);
   const trail = steps.slice(0, at + 1).map(step => step.node);
 
   function focus() {
@@ -124,6 +135,7 @@ function Trail({ large, resize }: { large: boolean; resize: () => void }) {
   }
   const branch = (direction: Direction) => <Branches
     key={[direction, at, name(node), possible, hubs, grain].join("/")}
+    paging={{ offset: page[direction], move: offset => setPage({ ...page, [direction]: offset }) }}
     {...{ direction, grain, trail, follow, inspect }} sites={links[direction]} />;
   const count = ribbons(graph.city, paint).length;
   return <div className="bw investigation">
@@ -143,7 +155,7 @@ function Trail({ large, resize }: { large: boolean; resize: () => void }) {
         {["Service", "Module", "File", "Method"].map(label => <option key={label}>{label}</option>)}
       </select></label>
       <label><input type="checkbox" checked={possible} onChange={() => setPossible(!possible)} /> Possible</label>
-      {graph.hub && <button aria-pressed={hubs} onClick={() => setHubs(!hubs)}>
+      {graph.hub && (hubs || links.hidden > 0) && <button aria-pressed={hubs} onClick={() => setHubs(!hubs)}>
         {hubs ? "Hide hub" : "Show hub · " + links.hidden}</button>}
     </header>
     <nav aria-label="History">
@@ -165,6 +177,10 @@ function Trail({ large, resize }: { large: boolean; resize: () => void }) {
           <button onClick={() => scene.current?.zoom(1.4)}>Zoom in</button>
           <button onClick={() => scene.current?.zoom(1 / 1.4)}>Zoom out</button>
           <button onClick={() => setSteps(update({ flat: !flat }))}>{flat ? "3D" : "2D"}</button>
+          {dense && <button aria-pressed={page.full} onClick={() => setPage({ ...page, full: !page.full })}>
+            {page.full ? "Preview page" : "Show all (cap 150)"}
+          </button>}
+          {dense && !page.full && <small>Page · up to 5 per side</small>}
           <small>{failed ? "Map unavailable" : count + " ribbons"}</small>
         </div>
       </div>

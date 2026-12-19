@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from "react";
-import { group, name, pair, peer, type Direction, type Grain, type Selection, type Site } from "./fixture";
+import { group, name, pageSize, pair, peer, type Direction, type Grain, type Selection, type Site } from "./fixture";
+
+type Paging = { offset: number; move: (offset: number) => void };
 
 type Props = {
   direction: Direction;
@@ -8,17 +10,18 @@ type Props = {
   trail: Selection[];
   follow: (site: Site, direction: Direction, repeat: number) => void;
   inspect: (site: Site) => void;
+  paging: Paging;
 };
 
-function Page<T>({ rows, render }: { rows: T[]; render: (row: T) => ReactNode }) {
-  const [offset, setOffset] = useState(0);
-  const size = 5;
+function Page<T>({ rows, render, paging }: { rows: T[]; render: (row: T) => ReactNode; paging?: Paging }) {
+  const [local, setLocal] = useState(0);
+  const { offset, move } = paging ?? { offset: local, move: setLocal };
   return <>
-    {rows.slice(offset, offset + size).map(render)}
-    {rows.length > size && <div className="paging">
-      <button disabled={!offset} onClick={() => setOffset(offset - size)}>Previous</button>
-      {offset + 1}–{Math.min(rows.length, offset + size)} of {rows.length}
-      <button disabled={offset + size >= rows.length} onClick={() => setOffset(offset + size)}>Show more</button>
+    {rows.slice(offset, offset + pageSize).map(render)}
+    {rows.length > pageSize && <div className="paging">
+      <button disabled={!offset} onClick={() => move(offset - pageSize)}>Previous</button>
+      {offset + 1}–{Math.min(rows.length, offset + pageSize)} of {rows.length}
+      <button disabled={offset + pageSize >= rows.length} onClick={() => move(offset + pageSize)}>Show more</button>
     </div>}
   </>;
 }
@@ -46,18 +49,18 @@ export function Branches(props: Props) {
   const { direction, grain, sites } = props;
   const incoming = direction === "incoming";
   function evidence(rows: Site[]) {
-    return <Page rows={rows} render={site =>
+    return <Page rows={rows} paging={grain === "Method" ? props.paging : undefined} render={site =>
       <Evidence key={pair(site) + "/" + site.line + "/" + site.column} site={site} props={props} />} />;
   }
   function pairs(rows: Site[]) {
-    return <Page rows={group(rows, pair)} render={([key, refs]) =>
+    return <Page rows={group(rows, pair)} paging={grain === "File" ? props.paging : undefined} render={([key, refs]) =>
       <details key={key}>
-        <summary>{key} · {refs.length} refs</summary>
+        <summary>{key} · {refs.length} {refs.length === 1 ? "ref" : "refs"}</summary>
         {evidence(refs)}
       </details>} />;
   }
   function bundles() {
-    return <Page rows={group(sites, site => name(peer(site, direction), grain))} render={([key, refs]) =>
+    return <Page rows={group(sites, site => name(peer(site, direction), grain))} paging={props.paging} render={([key, refs]) =>
       <details key={key}>
         <summary><b>{key}</b> · {group(refs, pair).length} pairs · {refs.length} refs
           <small>{group(refs, s => s.kind + " · " + s.confidence).map(([kind, r]) =>
