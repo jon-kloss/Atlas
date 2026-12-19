@@ -83,7 +83,9 @@ export type Graph = ReturnType<typeof fixture>;
 export function origins(graph: Graph, query: string) {
   const needle = query.trim().toLowerCase();
   const matches = (s: string) => s.toLowerCase().includes(needle);
-  const result = graph.starts.filter(n => matches(name(n))).slice(0, 24);
+  const exact = (n: Selection) => Number(name(n).toLowerCase() === needle);
+  const result = graph.starts.filter(n => matches(name(n)))
+    .sort((a, b) => exact(b) - exact(a)).slice(0, 24);
   for (const file of graph.files) {
     if (matches(file.path)) result.push({ file });
     if (result.length === 48) break;

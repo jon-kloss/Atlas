@@ -181,7 +181,7 @@ function Trail({ large, resize }: { large: boolean; resize: () => void }) {
             {page.full ? "Preview page" : "Show all (cap 150)"}
           </button>}
           {dense && !page.full && <small>Page · up to 5 per side</small>}
-          <small>{failed ? "Map unavailable" : count + " ribbons"}</small>
+          <small className="ribbon-count">{failed ? "Map unavailable" : count + " ribbons"}</small>
         </div>
       </div>
       <div className="explore">

@@ -134,6 +134,9 @@ test("explore a fork, reverse, cycle and drill down without shipping a new route
     await search.fill("f65535.rs");
     await search.press("Enter");
     await expect(heading).toHaveText("src/group2047/f65535.rs");
+    await search.fill("src/group1");
+    await page.getByLabel("Start at").selectOption({ label: "Module · src/group1" });
+    await expect(heading).toHaveText("src/group1");
     await search.fill("src/group2047");
     await page.getByLabel("Start at").selectOption({ label: "Module · src/group2047" });
     await expect(heading).toHaveText("src/group2047");
@@ -144,8 +147,7 @@ test("explore a fork, reverse, cycle and drill down without shipping a new route
     await expect(out.locator("summary")).toHaveCount(5);
     await out.getByText("Show more").click();
     await expect(out).toContainText("6–10 of 259");
-    await expect(page.locator(".camera small")).toHaveText(/^[0-9]+ ribbons$/);
-    expect(parseInt(await page.locator(".camera small").innerText())).toBeLessThanOrEqual(150);
+    await expect(page.locator(".ribbon-count")).toHaveText("7 ribbons");
     await button("Fit map").click();
     await expect(map).toHaveAttribute("data-zoom", "1");
     await expect(map).toHaveAttribute("data-ribbons", "7");
