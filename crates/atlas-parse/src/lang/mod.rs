@@ -54,7 +54,7 @@ use crate::Symbol;
 /// Version of what [`crate::extract_file`] produces from the same tree. Bump
 /// it whenever extraction changes its output for the same query, so cached
 /// parses ([`Queries::fingerprint`]) are thrown away.
-pub const EXTRACT_FORMAT: u32 = 16;
+pub const EXTRACT_FORMAT: u32 = 17;
 
 /// The tree-sitter and grammar crate versions compiled in, as pinned in
 /// `Cargo.toml` (a test keeps the two in step). Part of every fingerprint, so
@@ -267,7 +267,7 @@ pub struct FileState {
     /// Per-file answers about container nodes, keyed by node id, so a
     /// question about a container with many members is answered once per
     /// file rather than once per member (issue #162).
-    pub(crate) container_memo: HashMap<usize, bool>,
+    container_memo: HashMap<usize, rust::TestCfg>,
 }
 
 /// The language table: every language [`crate::extract_file`] supports.

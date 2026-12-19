@@ -3,11 +3,11 @@
 //!
 //! A test file is a live file with the `TEST` flag, which the index sets by
 //! the SDD 4.1 path rule or by the test marker the parser finds in the file
-//! (a Rust `#[test]` function outside `#[cfg(test)]`, a Python `pytest` or
+//! (Rust file-level `#![cfg(test)]` or a standalone test function, a Python `pytest` or
 //! `unittest` import, a JavaScript or TypeScript test-framework import).
 //!
 //! **Inline tests (issue #479).** Test code inside a Rust source file (a
-//! `#[cfg(test)]` module, an item under `#[cfg(test)]` or `#![cfg(test)]`,
+//! `#[cfg(test)]` module, an item under a module's `#![cfg(test)]`,
 //! a `#[test]` function in such a module) does not make it a test file: the
 //! lenses and the unused rules read the file's flag. The parser flags each
 //! such symbol `TEST`, and an edge from inside it starts at the symbol, so
