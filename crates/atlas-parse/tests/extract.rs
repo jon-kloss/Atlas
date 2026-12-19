@@ -110,14 +110,14 @@ fn typescript_and_tsx_basics() {
 }
 
 #[test]
-fn c_stays_on_the_counting_path() {
+fn c_extracts_symbols_without_changing_the_m0_counter() {
     let q = Queries::new().unwrap();
-    assert!(!q.extracts(Lang::C));
+    assert!(q.extracts(Lang::C) && q.extracts_refs(Lang::C));
     let mut ctx = ThreadCtx::new(&q);
-    let src = b"int add(int a, int b) { return a + b; }\nstruct p { int x; };\n";
+    let src = b"int add(int a, int b);\nint add(int a, int b) { return a + b; }\n";
     let fp = extract_file(&mut ctx, Lang::C, src);
-    assert!(fp.symbols.is_empty());
-    assert_eq!(fp.outcome, parse_file(&mut ctx, Lang::C, src));
+    assert_eq!(parse_file(&mut ctx, Lang::C, src).symbols, 1);
+    assert_eq!(fp.symbols[1].ordinal, 1);
     assert_eq!(fp.outcome.symbols, 2);
 }
 
@@ -262,7 +262,7 @@ fn parse_each_is_independent_of_thread_count() {
     assert_eq!(s1.files_skipped, 60);
     // Every parsed file was delivered; skipped ones were not.
     assert_eq!(r1.iter().filter(|r| r.is_some()).count(), 240);
-    // Rust: struct + method; Python: class + method; JS: 1; C: counted, 1.
+    // Rust: struct + method; Python: class + method; JS and C: 1 each.
     assert_eq!(s1.symbols, 60 * 2 + 60 * 2 + 60 + 60);
 }
 

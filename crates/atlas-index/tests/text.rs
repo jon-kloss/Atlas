@@ -534,7 +534,7 @@ fn prefixes_and_word_lists() {
         .map(|h| s.node(h.node).unwrap().unwrap().name)
         .collect();
     got.sort();
-    assert_eq!(got, ["ConnectionPool", "slab.c"]);
+    assert_eq!(got, ["ConnectionPool", "kmalloc_pages"]);
 }
 
 #[test]
