@@ -89,7 +89,7 @@
   align-items: flex-start;
   gap: 6px;
   background: var(--sheet);
-  box-shadow: 0 5px 14px #0002;
+  box-shadow: 0 5px 14px var(--block-shadow);
   padding: 4px 5px 4px 12px;
   border-radius: 7px;
   border: 1px solid var(--mint);
