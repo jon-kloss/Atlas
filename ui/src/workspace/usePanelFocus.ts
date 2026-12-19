@@ -1,9 +1,11 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 
 // This is a non-modal panel. On narrow windows move keyboard focus into
 // the overlay and restore it when dismissed. A tab into the covered map
 // should reveal the newly focused control, not leave it behind the panel.
-export function usePanelFocus(name: string | undefined, close: () => void) {
+export function usePanelFocus(
+  name: string | undefined, close: () => void, askTrigger: RefObject<HTMLButtonElement | null>,
+) {
   const pane = useRef<HTMLElement>(null);
   const previous = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -18,7 +20,8 @@ export function usePanelFocus(name: string | undefined, close: () => void) {
     const input = panel.querySelector<HTMLInputElement>(".bw-filter");
     const overlay = window.matchMedia("(width < 1200px)");
     function focusPanel() {
-      if (!panel || (!overlay.matches && !input) || panel.contains(document.activeElement)) return;
+      const fromAsk = name === "Inspect" && document.activeElement === askTrigger.current;
+      if (!panel || (!overlay.matches && !input && !fromAsk) || panel.contains(document.activeElement)) return;
       if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body)
         previous.current = document.activeElement;
       (input ?? panel.querySelector("button"))?.focus();
@@ -35,6 +38,6 @@ export function usePanelFocus(name: string | undefined, close: () => void) {
       overlay.removeEventListener("change", focusPanel);
       document.removeEventListener("focusin", reveal);
     };
-  }, [name]);
+  }, [name, askTrigger]);
   return pane;
 }

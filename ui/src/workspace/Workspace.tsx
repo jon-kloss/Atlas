@@ -10,7 +10,7 @@ import {
   useActiveTheme,
   useOpenTool,
 } from "../state/selectors";
-import { closeTool } from "../state/store";
+import { closeTool, setSearchOpen } from "../state/store";
 import { Inspector } from "../inspector/Inspector";
 import { SearchBox, SearchKey, useSearchReselect } from "../search/SearchBox";
 import { SearchRegion } from "../regions/Regions";
@@ -25,19 +25,20 @@ import { matches } from "./geometry";
 import { blocks as t } from "../strings/blocks";
 import { FileList, InvestigationPanel, useInvestigation, type Page } from "./Investigation";
 import { Flows, useFlow } from "./Flows";
-import { parseQuestion } from "./questions";
+import { AskAtlas, HeaderAsk, askShortcut } from "./AskAtlas";
 import { usePanelFocus } from "./usePanelFocus";
 import "./workspace.css";
+import "./ask.css";
 
 const icons = {
   Outline: "M5 3v18M5 6h5m-5 6h5m-5 6h5M11 4h9v4h-9zm0 6h9v4h-9zm0 6h9v4h-9z",
+  Ask: "M3 20V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7zM8 8h8M8 12h5",
   Flows: "M3 4h5v5H3zM16 15h5v5h-5zM8 6.5h7q4 0 4 4v2m-3-3 3 3 3-3M5 12v5h7m-3-3 3 3-3 3",
   Debug: "M12 3 2 20h20zM12 9v5m0 2v2",
   History: "M4 4v6h6M4 10a9 9 0 1 1 1 7M12 7v6l4 2",
   Learn: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
   Notes: "M5 3h14v14l-4 4H5zM9 8h6m-6 4h4m2 9v-5h4",
   Share: "M4 13v7h16v-7M12 3v12m-5-7 5-5 5 5",
-  Ask: "M4 4h16v13H9l-5 4zM8 9h8m-8 4h5",
 };
 
 export default function Workspace({
@@ -68,15 +69,79 @@ export default function Workspace({
   const expected = useRef("");
   const { active, preview, find, highlighted, files, failed } = useBlockFocus(city);
   const current = active ? city?.byId.get(active) : undefined;
+  const [quickAsk, setQuickAsk] = useState(false);
+  const askOpener = useRef<HTMLElement | null>(null);
   function show(next?: Page) {
+    setQuickAsk(false);
     closeTool();
     setPage(next);
   }
-  const investigation = useInvestigation(repo.rootLabel, city, current, show);
-  const { question, ask, submit, answer: { items: hits } } = investigation;
+  const asking = page === "Ask" && !tool;
+  const trigger = useRef<HTMLButtonElement>(null);
+  // SearchKey owns Ctrl/Cmd K. Capture only the shifted chord, including
+  // while the ordinary search results or a code editor have focus.
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.altKey || !event.shiftKey ||
+          !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k") return;
+      event.preventDefault();
+      event.stopPropagation();
+      const active = document.activeElement;
+      if (active?.closest(".bw-header-ask")) {
+        active.closest(".bw-header-ask")?.querySelector("textarea")?.focus();
+        return;
+      }
+      askOpener.current = active instanceof HTMLElement && active !== document.body &&
+        !active.closest(".region-search") ? active : null;
+      setSearchOpen(false);
+      setPage((p) => p === "Ask" ? undefined : p);
+      setQuickAsk(true);
+    }
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+  useEffect(() => {
+    if (search) setQuickAsk(false);
+  }, [search]);
+  function cancelQuickAsk() {
+    setQuickAsk(false);
+    const target = askOpener.current;
+    (target?.isConnected ? target : trigger.current)?.focus();
+  }
+  const [previous, setPrevious] = useState<{ id?: string; view: MapView }>();
+  const investigation = useInvestigation(repo.rootLabel, city, current, show, {
+    open: asking && !search && !failure && !error && index.phase === "ready",
+    partial: !!result && result.total > result.city.blocks.length,
+    select(id) {
+      if (id !== active && scene.current) setPrevious({ id: active, view: scene.current.saveView() });
+      select(id, true);
+    },
+  });
+  const { submit, answer: { items: hits } } = investigation;
   const flow = useFlow(city, page === "Flows" && !tool, (id) => select(id, true));
   const { path } = flow;
-  const pane = usePanelFocus(tool ?? page, show);
+  const pane = usePanelFocus(tool ?? page, show, trigger);
+  function inspectResult(id: string) {
+    // The result button unmounts as the inspector opens. Give the focus
+    // manager a persistent return target, even on wide screens.
+    trigger.current?.focus();
+    select(id);
+  }
+  function closeAsk() {
+    show();
+    trigger.current?.focus();
+  }
+  function backFromAsk() {
+    if (!previous) return;
+    investigation.cancelNavigation();
+    if (previous.id && city?.byId.has(previous.id)) select(previous.id, true);
+    else {
+      expected.current = "";
+      void api.clearSelection();
+      scene.current?.restore(previous.view);
+    }
+    setPrevious(undefined);
+  }
   function toggle(next: Page) {
     if (!tool && page === next) return show();
     if (next === "Learn") return submit({ action: "start" }, next);
@@ -115,7 +180,10 @@ export default function Workspace({
           setSeen((old) => (old.size === ids.size && Array.from(old).every((id) => ids.has(id)) ? old : ids)),
         () => fail(true),
         lastView.current,
-        () => void api.clearSelection(),
+        () => {
+          investigation.cancelNavigation();
+          void api.clearSelection();
+        },
         (delta) => onNavigate.current(delta),
       );
       scene.current = instance;
@@ -130,6 +198,24 @@ export default function Workspace({
       fail(true);
     }
   }, [city]);
+  // Collect control bounds on layout changes only, never in the frame loop.
+  useEffect(() => {
+    const stage = map.current?.parentElement;
+    const instance = scene.current;
+    if (!stage || !instance) return;
+    const controls = Array.from(stage.querySelectorAll<HTMLElement>(
+      ":scope > :is(.bw-legend, .bw-dock, .bw-view)",
+    ));
+    function measure() {
+      instance?.reserve(controls.map((el) =>
+        new DOMRect(el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight)));
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(stage);
+    for (const el of controls) observer.observe(el);
+    return () => observer.disconnect();
+  }, [city, failure, error]);
   const route = useMemo(() => (page === "Flows" && !tool ? path.map((b) => b.id) : []), [path, page, tool]);
   const routeConfidence = useMemo(() => path.map((stop) => stop.confidence), [path]);
   const filtered = useMemo(() => {
@@ -186,14 +272,15 @@ export default function Workspace({
       }
       if (e.key === "Escape" && (tool || page)) {
         e.preventDefault();
-        show();
+        if (page === "Ask" && !tool) closeAsk();
+        else show();
       }
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [tool, page, search, mode, navigate, selection]);
 
-  const title = tool || !page ? t.tools : page === "Ask" ? t.ask : t.pages[page];
+  const title = tool || !page ? t.tools : asking ? t.ask : t.pages[page];
   return (
     <main className="bw overlay" data-panel>
       <header>
@@ -207,7 +294,14 @@ export default function Workspace({
           {repo.name}　{repo.branch}
         </span>
         <SearchRegion open={search}>
-          <SearchBox onCommit={onSearchCommit} />
+          <div hidden={quickAsk && !search}>
+            <SearchBox onCommit={onSearchCommit} />
+          </div>
+          {quickAsk && !search && (
+            <div className="bw-ask-slot">
+              <HeaderAsk state={investigation} cancel={cancelQuickAsk} close={() => setQuickAsk(false)} />
+            </div>
+          )}
         </SearchRegion>
         <SearchKey />
         <button data-search-fallback onClick={native}>{t.nativeMap}</button>
@@ -218,7 +312,11 @@ export default function Workspace({
       <div className="bw-body">
         <nav aria-label={t.workspace}>
           {(Object.keys(icons) as (keyof typeof icons)[]).map((n) => (
-            <button key={n} aria-pressed={page === n && !tool} onClick={() => toggle(n)}>
+            <button key={n} aria-pressed={page === n && !tool} onClick={() => toggle(n)}
+              ref={n === "Ask" ? trigger : undefined}
+              aria-label={n === "Ask" ? t.pages.Ask : undefined}
+              aria-keyshortcuts={n === "Ask" ? "Control+Shift+K Meta+Shift+K" : undefined}
+              title={n === "Ask" ? t.ask + " · " + t.headerAsk + " · " + askShortcut : undefined}>
               <svg
                 width="20"
                 viewBox="0 0 24 24"
@@ -234,12 +332,12 @@ export default function Workspace({
           ))}
         </nav>
         {(page || tool) && (
-          <aside ref={pane} className="bw-pane" aria-label={title}>
+          <aside ref={pane} className={asking ? "bw-pane bw-ask-pane" : "bw-pane"} aria-label={title}>
             <div className="bw-heading">
               <b>{title}</b>
               <button
                 aria-label={t.close}
-                onClick={() => show()}
+                onClick={asking ? closeAsk : () => show()}
                 onKeyDown={(event) => {
                   // At narrow widths Inspect takes focus after the first Enter.
                   if (page === "Inspect" && event.key === "Enter" && !event.repeat &&
@@ -256,6 +354,10 @@ export default function Workspace({
               <div className="region-tool-panel">
                 <OpenToolPanel />
               </div>
+            ) : page === "Ask" ? (
+              <AskAtlas state={investigation} context={current?.path} pick={inspectResult}
+                back={previous && previous.id !== active ? backFromAsk : undefined}
+                backLabel={previous?.id ? t.askBack : t.askReturn} />
             ) : page === "Inspect" ? (
               <div className="inspector-body">
                 <Inspector />
@@ -294,39 +396,6 @@ export default function Workspace({
           </aside>
         )}
         <section className="bw-map" aria-label={t.map}>
-          <div className="bw-top">
-            <button onClick={() => scene.current?.center()}>{t.fit}</button>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                submit(parseQuestion(question));
-              }}
-            >
-              <button type="button" onClick={() => toggle("Ask")}>
-                {t.ask}
-              </button>
-              <input
-                aria-label={t.ask}
-                placeholder={t.askHint}
-                value={question}
-                onChange={(e) => ask(e.target.value)}
-              />
-              <button aria-label={t.submit}>↑</button>
-            </form>
-            <select
-              title={t.labels}
-              aria-label={t.labels}
-              value={labels}
-              onChange={(e) => setLabels(e.target.value as LabelMode)}
-            >
-              {Object.entries(t.labelModes).map(([id, label]) => (
-                <option key={id} value={id}>{label}</option>
-              ))}
-            </select>
-            <button onClick={() => void api.setMode(mode === "3d" ? "2d" : "3d")}>
-              {mode === "3d" ? t.mode["2d"] : t.mode["3d"]}
-            </button>
-          </div>
           <div className="bw-stage">
             <div className="bw-canvas" ref={map} />
             <div className="bw-dock">
@@ -335,17 +404,23 @@ export default function Workspace({
               </button>
               <RailButtons />
             </div>
+            <div className="bw-view">
+              <select title={t.labels} aria-label={t.labels} value={labels}
+                onChange={(e) => setLabels(e.target.value as LabelMode)}>
+                {Object.entries(t.labelModes).map(([id, label]) => (
+                  <option key={id} value={id}>{label}</option>
+                ))}
+              </select>
+              <button onClick={() => void api.setMode(mode === "3d" ? "2d" : "3d")}>
+                {mode === "3d" ? t.mode["2d"] : t.mode["3d"]}
+              </button>
+              <button onClick={() => scene.current?.center()}>{t.fit}</button>
+              <button aria-label={t.zoomOut} onClick={() => scene.current?.zoom(1 / 1.5)}>−</button>
+              <button aria-label={t.zoomIn} onClick={() => scene.current?.zoom(1.5)}>+</button>
+            </div>
             {city && !failure && !error && (
               <BlockLegend info={info} files={focus} failed={failed} busy={!metrics} />
             )}
-            <div className="bw-zoom">
-              <button aria-label={t.zoomIn} onClick={() => scene.current?.zoom(1.5)}>
-                +
-              </button>
-              <button aria-label={t.zoomOut} onClick={() => scene.current?.zoom(1 / 1.5)}>
-                −
-              </button>
-            </div>
             {(failure || error || !city?.blocks.length) && (
               <div className="bw-error" role="status">
                 {failure ? t.webGLFailed : error || (!city ? t.loading(t.phase[index.phase]) : t.empty)}

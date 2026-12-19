@@ -186,6 +186,7 @@ export function createScene(
     if (!t.children) return pick(t.sample.id);
     center(t, Math.min(size / (goal.zoom * 1.5), Math.max(t.width, t.depth) + 2));
   }
+  let reserved: DOMRect[] = [];
   function drawLabels(inView: (tile: Tile) => boolean) {
     const activeKey = labels.contains(document.activeElement) ? focusKey() : restoreKey;
     const occupied: number[][] = [];
@@ -209,8 +210,8 @@ export function createScene(
       const offsets = landmark ? [0, -32, 32, -64, 64, -96, 96] : unit >= 40 ? [0, -24, 24] : [0];
       const top = offsets.map((dy) => py + dy).find((y) =>
         y >= 16 && y <= height - 16 &&
-        !(px - half < 300 && y < 74) && !(px + half > width - 60 && y < 155) &&
-        !(px + half > width - 310 && y > height - 198) &&
+        !reserved.some((r) => px + half > r.left - 6 && px - half < r.right + 6 &&
+          y > r.top - 16 && y < r.bottom + 16) &&
         !occupied.some(([x, other, w]) => Math.abs(px - x) < half + w + 6 && Math.abs(y - other) < 32));
       if (top === undefined) return;
       placed.add(key);
@@ -467,10 +468,19 @@ export function createScene(
   resize();
   return {
     paint,
+    reserve(rects: DOMRect[]) {
+      reserved = rects;
+      schedule();
+    },
     center,
     preview,
     zoom,
     saveView,
+    restore(saved: MapView) {
+      beforePreview = undefined;
+      Object.assign(goal, restoreView(city, saved));
+      schedule();
+    },
     zoomEntered,
     focusKey,
     focus(key: string) {

@@ -24,8 +24,8 @@ export function useQuery(query: Query | undefined, loading: string, failure: str
     });
     return () => { current = false; };
   }, [request, failure]);
-  if (last?.request === request) return { answer: last.answer, settled: true };
-  if (!query) return { answer: undefined, settled: false };
+  if (last?.request === request) return { answer: last.answer, settled: true, checking: false };
+  if (!query) return { answer: undefined, settled: false, checking: false };
   const message = phase === "ready" ? loading : phase === "updating" ? t.linksUpdating : t.linksOff;
-  return { answer: result(message), settled: false };
+  return { answer: result(message), settled: false, checking: phase === "ready" };
 }
