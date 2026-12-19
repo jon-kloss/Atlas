@@ -182,6 +182,7 @@ export function SearchButton({ store = atlasStore }: { store?: AtlasStore }) {
     <button
       type="button"
       className="rail-tool"
+      data-search-fallback
       aria-expanded={open}
       aria-keyshortcuts="Control+K Meta+K"
       // A press while open must not first close the box by taking its focus.
@@ -297,11 +298,15 @@ export function SearchBox({ docked = false, store = atlasStore, storage, onCommi
     // Something else took the focus meanwhile (a command's own panel): leave it.
     const now = document.activeElement;
     if (now !== inputRef.current && now !== document.body) return;
-    // Nothing had the focus when the box opened: the map's surface takes it, so
-    // the next Tab starts from the map rather than from the top (#492).
-    const fallback = document.querySelector<HTMLElement>(".input-surface");
-    if (back?.isConnected) back.focus();
-    else if (fallback) fallback.focus();
+    if (back?.isConnected && back !== document.body) {
+      back.focus();
+      if (document.activeElement === back) return;
+    }
+    // Start the next Tab on the map (#492). The docked rail has its own
+    // webview, and the block canvas may still be loading or unavailable.
+    const fallback = document.querySelector<HTMLElement>(".input-surface, [data-search-map]")
+      ?? document.querySelector<HTMLElement>("[data-search-fallback]");
+    if (fallback) fallback.focus();
     else inputRef.current?.blur();
   }, []);
   const listId = useId();

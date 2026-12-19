@@ -458,6 +458,11 @@ fn floors_fade_in_at_symbols() {
         let mut now = 1_000.0;
         map.frame(&near, now);
         assert!(map.zoom_level().unwrap() >= ZoomLevel::Symbols);
+        if reduced {
+            // The native shell wakes from the animation clock alone.
+            assert!(map.animations().active(now));
+            assert_eq!(map.renderer().floors_factor(), 0.0);
+        }
         let start = now;
         let mut seen = vec![map.floors_factor()];
         now += FRAME_MS;
@@ -472,6 +477,8 @@ fn floors_fade_in_at_symbols() {
         let between = seen.iter().filter(|&&f| f > 0.0 && f < 1.0).count();
         if reduced {
             assert_eq!(between, 0, "{seen:?}");
+            assert_eq!(map.renderer().floors_factor(), 1.0);
+            assert!(!map.animations().active(now));
         } else {
             assert!(between >= 10, "{seen:?}");
             assert!(seen.windows(2).all(|w| w[0] <= w[1]), "{seen:?}");

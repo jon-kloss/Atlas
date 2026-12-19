@@ -13,8 +13,8 @@ use atlas_core::{
 };
 use atlas_graph::{NodeRow, Store};
 use atlas_index::{CANCELLED, IndexEvent, IndexSummary, Stage};
-use atlas_scene::SceneStage;
 use atlas_scene::diff::SceneDiff;
+use atlas_scene::{LabelKind, LabelSource, LabelTarget, SceneStage};
 
 use super::pipeline::Pipeline;
 use super::*;
@@ -172,6 +172,8 @@ pub(super) struct Main {
     index: Vec<IndexState>,
     stages: Vec<SceneStage>,
     batches: usize,
+    labels: Option<Box<labels::RepoLabels>>,
+    spots: Arc<[atlas_scene::Spot]>,
     /// Lens sets the scene sent (a lens shown or its values changed).
     lens_sets: usize,
     ready: Vec<OpenTiming>,
@@ -221,6 +223,8 @@ fn open_live(
         index: Vec::new(),
         stages: Vec::new(),
         batches: 0,
+        labels: None,
+        spots: Arc::default(),
         lens_sets: 0,
         ready: Vec::new(),
         lookup: None,
@@ -258,10 +262,14 @@ impl Main {
         for u in got {
             match u {
                 RepoUpdate::Index(s) => self.index.push(s),
-                RepoUpdate::Scene(b) => {
+                RepoUpdate::Scene(b, labels) => {
+                    if labels.is_some() {
+                        self.labels = labels;
+                    }
                     self.batches += 1;
                     for d in &b.diffs {
                         match d {
+                            SceneDiff::Snapshot(s) => self.spots = s.data.spots.clone(),
                             SceneDiff::Stage(s) => self.stages.push(*s),
                             SceneDiff::LensSet { .. } => self.lens_sets += 1,
                             _ => {}
@@ -569,13 +577,16 @@ fn validate_root_takes_folders_only() {
 fn the_frame_budget_spreads_large_scenes() {
     let (tx, rx) = std::sync::mpsc::channel();
     let big = |v: u64| {
-        RepoUpdate::Scene(atlas_scene::DiffBatch {
-            version: v,
-            diffs: vec![SceneDiff::Floors {
-                offset: 0,
-                words: vec![0u32; FRAME_BUDGET_BYTES / 4 / 2 + 1].into(),
-            }],
-        })
+        RepoUpdate::Scene(
+            atlas_scene::DiffBatch {
+                version: v,
+                diffs: vec![SceneDiff::Floors {
+                    offset: 0,
+                    words: vec![0u32; FRAME_BUDGET_BYTES / 4 / 2 + 1].into(),
+                }],
+            },
+            None,
+        )
     };
     for v in 1..=3 {
         tx.send(big(v)).unwrap();
@@ -1000,6 +1011,18 @@ fn the_catch_up_is_not_timed_as_a_save() {
     assert!(save.line().starts_with("atlas update: files=1 "));
 }
 
+fn label(m: &Main, kind: LabelKind, index: u32) -> (NodeId, String) {
+    let labels = m.labels.as_ref().expect("scene has a label source");
+    let mut name = String::new();
+    let target = LabelTarget {
+        kind,
+        index,
+        floor: 0,
+    };
+    labels.text(target, &mut name);
+    (NodeId(labels.id(kind, index)), name)
+}
+
 #[test]
 fn adding_and_deleting_files_change_the_layout() {
     let (_tmp, _root, _cache, mut m, ctl) = open_with_live(9);
@@ -1025,6 +1048,8 @@ fn adding_and_deleting_files_change_the_layout() {
         |m| !m.changes.is_empty(),
     );
     assert!(m.changes[0].layout_changed, "a new plot");
+    let added = (new_id, "new.rs".to_owned());
+    assert!((0..10).any(|i| label(&m, LabelKind::File, i) == added));
     assert!(
         m.changes[0]
             .nodes
@@ -1054,6 +1079,9 @@ fn adding_and_deleting_files_change_the_layout() {
     assert!(del.layout_changed, "a plot freed");
     assert!(del.files.contains(&atlas_api::NodeId::from(gone)));
     assert!(del.nodes.as_ref().unwrap().file_path(gone).is_none());
+    assert!((0..9).any(|i| label(&m, LabelKind::File, i) == added));
+    assert!((0..10).all(|i| label(&m, LabelKind::File, i).0 != gone));
+    assert!(label(&m, LabelKind::File, 9).1.is_empty());
 }
 
 #[test]
@@ -1563,18 +1591,44 @@ fn link_changes_reach_the_interface_and_measures_wait_for_quiet() {
     );
 }
 
+fn block_flags(m: &Main, id: NodeId) -> u8 {
+    use crate::api::NodePaths;
+    use atlas_api::frame::{NodeListMeta, decode_node_list, encode_node_list};
+
+    let paths = nodes::SharedPaths::default();
+    paths.set(m.lookup.clone().unwrap());
+    let rows = paths
+        .block_metrics(&[id], LensId::Size, atlas_api::Theme::Blueprint)
+        .unwrap();
+    let meta = NodeListMeta {
+        total: 1,
+        value_unit: "normalised height".into(),
+    };
+    let bytes = encode_node_list(&meta, &rows).unwrap();
+    let (_, decoded) = decode_node_list(&bytes).unwrap();
+    assert_eq!(decoded[0].id, id.0);
+    decoded[0].flags
+}
+
 /// #444: when a measure run lands, the shown lens is sent to the scene
 /// again with the new values and the legends carry the new ranges, with no
 /// file change needed.
 #[test]
 fn new_measures_reach_the_lenses() {
     use atlas_api::LensScale;
-    let (_tmp, _root, _cache, mut m, ctl) = open_with_live(9);
+    let (_tmp, _root, _cache, mut m, ctl) = open_with_live(11);
     let id = row(&fake_path(4)).id;
+    assert!(m.spots.is_empty());
+    assert_eq!(block_flags(&m, id), 0);
+    assert!(!label(&m, LabelKind::District, 0).1.is_empty());
+    let mut modules: Vec<_> = (0..3).map(|i| label(&m, LabelKind::Module, i).1).collect();
+    modules.sort();
+    assert_eq!(modules, ["m0", "m1", "m2"]);
     ctl.quietly(|w| {
         w.set_metrics(&[
             (id, atlas_core::MetricKey::FanOut, 4.0),
             (id, atlas_core::MetricKey::Reach, 6.0),
+            (id, atlas_core::MetricKey::Hub, 1.0),
         ])
     });
     let before = m.lens_sets;
@@ -1592,6 +1646,35 @@ fn new_measures_reach_the_lenses() {
     assert!(m.links.last().unwrap().measures_current);
     // Structure (shown) reads reach: the scene got the new values.
     m.until(LIMIT, |m| m.lens_sets > before);
+    assert_eq!(m.spots.len(), 1);
+    let spot = m.spots[0];
+    assert_eq!(spot.flags, 0x30);
+    assert_eq!(block_flags(&m, id), 0x30);
+    let file = label(&m, LabelKind::File, spot.file);
+    assert_eq!(file, (id, "f4.rs".to_owned()));
+
+    // A new measure on a lens that doesn't use links still replaces marks.
+    let before = m.lens_sets;
+    m.repo.set_lens(LensId::Size);
+    m.repo.set_theme(atlas_api::Theme::Blueprint);
+    m.until(LIMIT, |m| m.lens_sets > before);
+    assert_eq!(label(&m, LabelKind::File, spot.file), file);
+    let higher: Vec<_> = (0..11)
+        .map(|i| row(&fake_path(i)).id)
+        .filter(|&other| other != id)
+        .map(|other| (other, MetricKey::Reach, 8.0))
+        .collect();
+    ctl.quietly(|w| {
+        w.delete_metrics(&[id], &[MetricKey::Hub])?;
+        w.set_metrics(&higher)
+    });
+    ctl.links(vec![id], 0);
+    m.until(LIMIT, |m| m.spots.len() == 10);
+    for s in m.spots.iter() {
+        assert_ne!(label(&m, LabelKind::File, s.file).0, id);
+    }
+    assert_eq!(block_flags(&m, id), 0);
+    assert_eq!(label(&m, LabelKind::File, spot.file), file);
 }
 
 fn ask(label: &str, nodes: Vec<NodeId>) -> Option<crate::session::HighlightAsk> {

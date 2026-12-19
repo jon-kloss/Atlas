@@ -304,7 +304,7 @@ export default function Workspace({
           )}
         </SearchRegion>
         <SearchKey />
-        <button onClick={native}>{t.nativeMap}</button>
+        <button data-search-fallback onClick={native}>{t.nativeMap}</button>
         <button onClick={() => void api.setTheme(theme === "night" ? "blueprint" : "night")}>
           {theme === "night" ? t.light : t.dark}
         </button>

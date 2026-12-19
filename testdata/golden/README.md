@@ -17,4 +17,10 @@ and are checked with the same flags (`--check-golden <name>`; without `--links` 
 - Where to read: `sample.txt` holds every row of 200 files chosen by hash; it holds no edge or site rows. Edges and sites are in the full dump only; their digests are the `#edges` and `#sites` lines of `files.txt`, so a change in any edge shows there and in the `digest` of `summary.toml`. The hand check of edges is in `docs/reports/m2/golden-edge-review.md`.
 - The committed `digest` equals `dump_blake3` of `atlas-bench links-determinism` for the same repository, commit and depth.
 
-`fixture-repo.*` and `fixture-repo-links.dump.txt` are checked in CI on every push; the four repository snapshots are not, because CI does not fetch the test repositories.
+The workspace tests check `fixture-repo.*` and `fixture-repo-links.dump.txt`. The pinned index workflow checks all four repository snapshots on pull requests matching its path filters.
+
+## Rust test detection (#616)
+
+A file-level `#![cfg(test)]` makes the file a test file. A production file with a `#[cfg(test)]` module stays source and counts as tested when that module contains a test-marked symbol. A `cfg(not(test))` guard excludes the items it covers from test evidence. Atlas recognises these predicates directly and as terms of `all(...)`. It does not evaluate arbitrary build configurations.
+
+Atlas reads macros as written (SDD §21). A `#[test]` function created only by expanding `macro_rules!` contributes no test symbol, even when the invocation is in a `#[cfg(test)]` module. With no other test evidence the file can therefore appear untested.

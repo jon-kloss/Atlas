@@ -58,6 +58,28 @@ impl OwnedSceneInput {
     pub fn input(&self) -> crate::SceneInput<'_> {
         self.source.input()
     }
+
+    /// After background measurement, replace just the two measured bits.
+    /// The caller must have checked that file indexes still match the graph.
+    #[must_use]
+    pub fn refreshed_marks(&self, graph: &Graph) -> Option<Self> {
+        let marks = measured_marks(graph, &self.graph_ix);
+        let mask = BuildingFlags::HUB.0 | BuildingFlags::LANDMARK.0;
+        if self
+            .source
+            .files
+            .iter()
+            .zip(&marks)
+            .all(|(f, m)| f.flags.0 & mask == m.0)
+        {
+            return None;
+        }
+        let mut next = self.clone();
+        for (file, mark) in Arc::make_mut(&mut next.source.files).iter_mut().zip(marks) {
+            file.flags.0 = (file.flags.0 & !mask) | mark.0;
+        }
+        Some(next)
+    }
 }
 
 fn ghost_flags() -> NodeFlags {
@@ -156,17 +178,10 @@ pub fn scene_input(graph: &Graph, layout: &Layout) -> OwnedSceneInput {
 
     let mut files = Vec::with_capacity(city.buildings.len());
     let mut graph_ix = Vec::with_capacity(city.buildings.len());
-    let mut reach: Vec<(f64, Ix)> = Vec::new();
     for (b, &node) in city.buildings.iter().zip(&city.building_nodes) {
         // Every plot kept above is a file, so the lookup succeeds.
         let ix = graph.ix(node).unwrap_or(NONE);
-        let (shape, mut flags) = shape_and_flags(graph, ix);
-        if is_hub(graph, ix) {
-            flags |= BuildingFlags::HUB;
-        }
-        if let Some(r) = graph.metric(MetricKey::Reach, ix).filter(|&r| r > 0.0) {
-            reach.push((r, ix));
-        }
+        let (shape, flags) = shape_and_flags(graph, ix);
         // A file whose module is unknown goes to the first district.
         let unit = city
             .modules
@@ -182,24 +197,8 @@ pub fn scene_input(graph: &Graph, layout: &Layout) -> OwnedSceneInput {
         });
         graph_ix.push(ix);
     }
-    // The ten landmarks (SDD 10): highest reach, ties by path bytes, as
-    // `atlas_graph::query::reach::landmarks` orders them. The measure stage
-    // stores that order; the reach column gives it back without the store.
-    let order = |a: &(f64, Ix), b: &(f64, Ix)| {
-        b.0.total_cmp(&a.0)
-            .then_with(|| graph.path(a.1).cmp(graph.path(b.1)))
-    };
-    if reach.len() > LANDMARKS {
-        reach.select_nth_unstable_by(LANDMARKS - 1, order);
-        reach.truncate(LANDMARKS);
-    }
-    if !reach.is_empty() {
-        let top: std::collections::HashSet<Ix> = reach.iter().map(|&(_, ix)| ix).collect();
-        for (f, &ix) in files.iter_mut().zip(&graph_ix) {
-            if top.contains(&ix) {
-                f.flags |= BuildingFlags::LANDMARK;
-            }
-        }
+    for (file, mark) in files.iter_mut().zip(measured_marks(graph, &graph_ix)) {
+        file.flags |= mark;
     }
     let file_count = graph
         .nodes()
@@ -223,6 +222,31 @@ pub fn scene_input(graph: &Graph, layout: &Layout) -> OwnedSceneInput {
         plots_without_file: dropped,
         by_ix,
     }
+}
+
+/// Same order on open and remeasurement: positive reach, ties by path bytes.
+fn measured_marks(graph: &Graph, graph_ix: &[Ix]) -> Vec<BuildingFlags> {
+    let mut marks = vec![BuildingFlags::EMPTY; graph_ix.len()];
+    let mut reach = Vec::new();
+    for (i, &ix) in graph_ix.iter().enumerate() {
+        if is_hub(graph, ix) {
+            marks[i] |= BuildingFlags::HUB;
+        }
+        if let Some(r) = graph.metric(MetricKey::Reach, ix).filter(|&r| r > 0.0) {
+            reach.push((r, i));
+        }
+    }
+    if reach.len() > LANDMARKS {
+        reach.select_nth_unstable_by(LANDMARKS - 1, |a, b| {
+            b.0.total_cmp(&a.0)
+                .then_with(|| graph.path(graph_ix[a.1]).cmp(graph.path(graph_ix[b.1])))
+        });
+        reach.truncate(LANDMARKS);
+    }
+    for (_, i) in reach {
+        marks[i] |= BuildingFlags::LANDMARK;
+    }
+    marks
 }
 
 /// Per-file lens values of `lens`, one entry per building of `input`,

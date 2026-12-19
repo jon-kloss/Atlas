@@ -8,6 +8,7 @@ import { useState, useSyncExternalStore } from "react";
 import { api } from "../../api/client.ts";
 import type { History, IndexError } from "../../api/client.ts";
 import { editorNotice } from "../../editor/openInEditor.ts";
+import { useRetainedOverview } from "../../inspector/useRetainedOverview.ts";
 import { statusStrings as t, editorStrings } from "../../strings.ts";
 import { historyDate, type NoticeId } from "./status.ts";
 
@@ -15,14 +16,19 @@ interface Props {
   ids: NoticeId[];
   error: IndexError | null;
   history?: History;
+  onDismiss: () => void;
 }
 
-export function Notices({ ids, error, history }: Props) {
+export function Notices({ ids, error, history, onDismiss }: Props) {
   const [dismissed, setDismissed] = useState<ReadonlySet<NoticeId>>(new Set());
   const shown = ids.filter((id) => id === "index-error" || !dismissed.has(id));
   const editorMessage = useSyncExternalStore(editorNotice.subscribe, editorNotice.get);
   if (shown.length === 0 && editorMessage == null) return null;
-  const dismiss = (id: NoticeId) => setDismissed(new Set([...dismissed, id]));
+  const dismiss = (id: NoticeId | "editor") => {
+    if (id === "editor") editorNotice.set(null);
+    else setDismissed(new Set([...dismissed, id]));
+    onDismiss();
+  };
 
   return (
     <div className="status-notices" role="region" aria-label={t.noticesLabel}>
@@ -35,7 +41,7 @@ export function Notices({ ids, error, history }: Props) {
           aria-label={editorStrings.noticeLabel}
         >
           <p>{editorMessage}</p>
-          <button type="button" className="status-button" onClick={() => editorNotice.set(null)}>
+          <button type="button" className="status-button" onClick={() => dismiss("editor")}>
             {t.dismiss}
           </button>
         </div>
@@ -70,6 +76,7 @@ function noticeText(id: NoticeId, history: History | undefined): string {
 }
 
 function ErrorNotice({ error }: { error: IndexError | null }) {
+  const retained = useRetainedOverview(error);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const rebuild = () => {
@@ -101,7 +108,7 @@ function ErrorNotice({ error }: { error: IndexError | null }) {
           <span className="status-selectable status-mono">{error.logPath}</span>
         </p>
       )}
-      <p className="status-quiet">{t.lastGoodMap}</p>
+      {retained !== undefined && <p className="status-quiet">{retained ? t.lastGoodMap : t.noIndex}</p>}
       {failed && <p>{t.rebuildFailed}</p>}
       <button type="button" className="status-button" disabled={busy} onClick={rebuild}>
         {busy ? t.rebuilding : t.rebuild}

@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
-use atlas_core::{Confidence, EdgeKind, MetricKey, NodeKind, RepoPath};
+use atlas_core::{Confidence, EdgeKind, FileKind, MetricKey, NodeFlags, NodeKind, RepoPath};
 use atlas_graph::memory::{Graph, Load};
 use atlas_graph::{EdgeRow, Store};
 use atlas_index::measure::{self, MeasureSummary};
@@ -418,13 +418,20 @@ fn rust_inline_tests_count_as_test_origins() {
     let mut store = Store::create(&tmp.path().join("index.db")).unwrap();
     let s = index(&root, &mut store, 2);
 
-    // No file but the one under tests/ became a test file.
+    // File-level #![cfg(test)] makes g.rs a test file. A test module
+    // inside a production file leaves it source.
     for p in ["src/a.rs", "src/d.rs", "src/g.rs", "src/n.rs", "src/u.rs"] {
         let id = store
             .node_by_path(&RepoPath::try_from(p).unwrap(), NodeKind::File)
             .unwrap()
             .unwrap();
-        assert!(!id.flags.contains(atlas_core::NodeFlags::TEST), "{p}");
+        let kind = if p == "src/g.rs" {
+            FileKind::Test
+        } else {
+            FileKind::Source
+        };
+        assert_eq!(id.subkind, kind.into(), "{p}");
+        assert_eq!(id.flags.contains(NodeFlags::TEST), p == "src/g.rs");
     }
     let edges: Vec<(String, String)> = tests_edges(&store)
         .into_iter()
@@ -455,7 +462,8 @@ fn rust_inline_tests_count_as_test_origins() {
         ("src/d.rs", 2.0),
         // d.rs, tests/it.rs through d.rs, g.rs.
         ("src/e.rs", 3.0),
-        ("src/g.rs", 1.0),
+        // A test file does not count itself.
+        ("src/g.rs", 0.0),
         ("src/n.rs", 1.0),
         // Itself and n.rs.
         ("src/u.rs", 2.0),
@@ -471,8 +479,8 @@ fn rust_inline_tests_count_as_test_origins() {
             "{path}"
         );
     }
-    assert_eq!(s.test_files, 1, "{s:?}");
-    assert_eq!(s.inline_test_files, 5, "{s:?}");
+    assert_eq!(s.test_files, 2, "{s:?}");
+    assert_eq!(s.inline_test_files, 4, "{s:?}");
     // helper.rs, lib.rs, lone.rs and Cargo.toml.
     assert_eq!(s.untested_files, 4, "{s:?}");
 
@@ -482,6 +490,46 @@ fn rust_inline_tests_count_as_test_origins() {
         measure::measure(&mut store, threads).unwrap();
         assert_eq!(dump_string(&store).unwrap(), before, "threads {threads}");
     }
+}
+
+/// Neither a disabled function nor one that only exists after expansion
+/// should create a test file, an inline origin or a Tests edge (#616).
+fn assert_no_test_origin(src: &str) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"guards\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/lib.rs"), format!("pub mod dep;\n{src}")).unwrap();
+    std::fs::write(root.join("src/dep.rs"), "pub fn f() {}\n").unwrap();
+    let mut store = Store::create(&tmp.path().join("index.db")).unwrap();
+    let s = index(&root, &mut store, 2);
+    assert_eq!(s.test_files, 0, "{s:?}");
+    assert_eq!(s.inline_test_files, 0, "{s:?}");
+    assert!(tests_edges(&store).is_empty());
+    for path in ["src/lib.rs", "src/dep.rs"] {
+        assert_eq!(
+            value(&store, path, MetricKey::TestsReaching),
+            Some(0.0),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn rust_test_under_cfg_not_test_is_disabled() {
+    assert_no_test_origin("#[cfg(not(test))] mod real { #[test] fn t() { crate::dep::f(); } }");
+}
+
+#[test]
+fn rust_macro_generated_tests_are_not_expanded() {
+    assert_no_test_origin(
+        "macro_rules! make { () => { #[test] fn t() { crate::dep::f(); } } }\n\
+         #[cfg(test)] mod tests { make!(); }",
+    );
 }
 
 /// Issue #479 on the test repositories (`ATLAS_TEST_REPOS`, names in
@@ -516,8 +564,8 @@ fn tested_files_on_test_repositories() {
                 if !g.is_live(n)
                     || g.kind(n) != NodeKind::File
                     || g.lang(n) != atlas_core::Lang::Rust
-                    || f.contains(atlas_core::NodeFlags::NOT_PARSED)
-                    || f.contains(atlas_core::NodeFlags::TEST)
+                    || f.contains(NodeFlags::NOT_PARSED)
+                    || f.contains(NodeFlags::TEST)
                 {
                     continue;
                 }

@@ -28,6 +28,7 @@ mod driver;
 pub mod focus;
 pub mod highlight;
 pub mod history;
+pub mod labels;
 pub mod lenses;
 pub mod live;
 pub mod nodes;
@@ -219,7 +220,8 @@ pub enum RepoUpdate {
     /// Whether the folder is a Git repository, and a shallow one (#136).
     Git(atlas_api::GitState),
     Index(IndexState),
-    Scene(DiffBatch),
+    /// A replacement name table travels with the first batch that uses it.
+    Scene(DiffBatch, Option<Box<labels::RepoLabels>>),
     /// The city on screen now has this extent in cells and this many files;
     /// `world` is it laid out, for navigation (#129), built on this thread.
     City {
@@ -347,7 +349,7 @@ impl RepoUpdate {
     /// Bytes of instance data a scene batch carries; 0 for the rest.
     #[must_use]
     pub fn scene_bytes(&self) -> usize {
-        let RepoUpdate::Scene(b) = self else {
+        let RepoUpdate::Scene(b, _) = self else {
             return 0;
         };
         b.diffs

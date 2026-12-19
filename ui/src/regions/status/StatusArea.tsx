@@ -3,7 +3,7 @@
 // state and the agent count are not here: they belong to M4 and M5.
 // The notices and the parse-problem list sit beside it.
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import "./status.css";
 import {
   useChangedFiles,
@@ -29,6 +29,8 @@ export function StatusRegion() {
   const links = useLinks();
   const history = useHistory();
   const [listOpen, setListOpen] = useState(false);
+  const problemsButton = useRef<HTMLButtonElement>(null);
+  const statusLineRef = useRef<HTMLDivElement>(null);
 
   const line = statusLine(index, repo, links, history);
   const scip = index.phase === "ready" ? scipLabel(links) : null;
@@ -41,17 +43,27 @@ export function StatusRegion() {
   return (
     <>
       <div className="status-stack">
-        <Notices key={repo?.rootLabel ?? ""} ids={activeNotices(index, repo, lowPower, history)} error={index.error ?? null} history={history} />
+        <Notices
+          key={repo?.rootLabel ?? ""}
+          ids={activeNotices(index, repo, lowPower, history)}
+          error={index.error ?? null}
+          history={history}
+          onDismiss={() => statusLineRef.current?.focus()}
+        />
         {open && (
           <ParseProblems
             count={index.parseProblems}
             generation={generation}
-            onClose={() => setListOpen(false)}
+            onClose={() => {
+              setListOpen(false);
+              problemsButton.current?.focus();
+            }}
           />
         )}
       </div>
       <StatusFrame>
-        <div className="status-line" data-kind={line.kind}>
+        {/* Notices have no opener. Keep focus beside them in either layout without adding a Tab stop. */}
+        <div ref={statusLineRef} tabIndex={-1} className="status-line" data-kind={line.kind}>
           {line.kind === "updating" && <span className="status-pulse" aria-hidden="true" />}
           {line.kind === "error" ? (
             <button
@@ -68,6 +80,7 @@ export function StatusRegion() {
           )}
           {problems != null && (
             <button
+              ref={problemsButton}
               type="button"
               className="status-button"
               aria-expanded={open}

@@ -306,6 +306,24 @@ impl MapRenderer {
         self.sync_pulses();
     }
 
+    /// Apply a live preference change. Returns whether the caller should
+    /// redraw, even when the map was idle with static arrows.
+    pub fn set_reduced_motion(&mut self, on: bool) -> bool {
+        if self.animations.reduced_motion() == on {
+            return false;
+        }
+        self.animations.set_reduced_motion(on);
+        if on {
+            self.floors.end_ms = self.floors.start_ms;
+            self.animations.cancel(FLOORS_ANIM);
+            self.animations.cancel(crate::labels::LABEL_FADE);
+            self.animations.cancel(FADE_ANIM);
+            self.prepared = None;
+        }
+        self.sync_pulses();
+        true
+    }
+
     /// Direction pulses on the ribbons ([`Renderer::set_ribbon_pulses`]):
     /// while they move (outside reduced motion, while the governor keeps
     /// them) they hold a continuous animation, so the loop draws every
@@ -990,10 +1008,18 @@ impl MapRenderer {
                 self.previous = Some(sel);
             }
             if let (Some(z), Some(p)) = (&mut self.zoom, self.zoom_probe.take()) {
+                let previous = z.level();
                 z.update(&p, now_ms, self.lod.min_dwell_ms);
                 // A switch held back by the minimum stay: keep drawing until
                 // the stay ends, so the level settles on a still camera.
-                match z.held_until(&p, self.lod.min_dwell_ms) {
+                // A cut has no fade to keep the shell awake. Labels and
+                // floors in the frame just drawn still used the old level.
+                let until = if self.animations.reduced_motion() && z.level() != previous {
+                    Some(now_ms.next_up())
+                } else {
+                    z.held_until(&p, self.lod.min_dwell_ms)
+                };
+                match until {
                     Some(until) => self.animations.register(ZOOM_SETTLE_ANIM, until),
                     None => self.animations.cancel(ZOOM_SETTLE_ANIM),
                 }

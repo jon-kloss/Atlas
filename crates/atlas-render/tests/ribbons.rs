@@ -279,6 +279,18 @@ fn pulses_move_with_the_clock_and_arrows_stand_still() {
     assert_eq!(x.differs(&y), 0, "arrows do not move");
     assert!(x.differs(&rest) > 0, "arrows drawn");
     assert!(x.differs(&a) > 0, "arrows are not pulses");
+
+    // A live focus keeps its ribbons across a system preference change.
+    let mut map = atlas_render::MapRenderer::new(r);
+    map.set_ribbon_pulses(true);
+    assert!(map.animations().active(500.0));
+    assert!(map.set_reduced_motion(true));
+    assert!(!map.animations().active(500.0));
+    assert!(!map.set_reduced_motion(true));
+    assert!(map.set_reduced_motion(false));
+    assert!(map.animations().active(500.0));
+    map.set_ribbon_pulses(false);
+    assert!(!map.animations().active(500.0));
 }
 
 #[test]

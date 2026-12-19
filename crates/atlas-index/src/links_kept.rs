@@ -9,6 +9,8 @@
 //! are; one that changes what some files give them, with the file list as
 //! it was, patches them ([`Kept::patch`]); anything else builds them again.
 
+use std::sync::atomic::AtomicBool;
+
 use atlas_core::{FileRefs, Result};
 use atlas_resolve::core::{
     FileIdx, FileInput, FileMap, PreparedSet, Registry, Repo, StateSet, StateUpdate, SymbolIn,
@@ -71,11 +73,14 @@ pub(crate) fn repo_of_refs<'a>(
 
 impl Kept {
     /// Build the symbol table and the states of `registry` for `repo`.
-    pub(crate) fn build(repo: &Repo, registry: &Registry) -> Kept {
-        Kept {
-            table: SymbolTable::build(repo),
+    pub(crate) fn build(repo: &Repo, registry: &Registry, cancel: &AtomicBool) -> Result<Kept> {
+        crate::cold::check(cancel)?;
+        let table = SymbolTable::build(repo);
+        crate::cold::check(cancel)?;
+        Ok(Kept {
+            table,
             states: registry.states(repo),
-        }
+        })
     }
 
     /// The symbol table, and the resolvers of `registry` (the one the state

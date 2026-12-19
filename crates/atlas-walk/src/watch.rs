@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use atlas_core::RepoPath;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
-use notify::event::{CreateKind, ModifyKind, RemoveKind};
+use notify::event::{CreateKind, ModifyKind, RemoveKind, RenameMode};
 use notify::{Config, EventKind, PollWatcher, RecommendedWatcher, RecursiveMode, Watcher as _};
 
 use crate::rules::WalkRules;
@@ -389,6 +389,8 @@ struct Touch {
 #[derive(Default)]
 pub struct Window {
     touched: HashMap<PathBuf, Touch>,
+    /// Windows notify sends adjacent From and To callbacks, one path each.
+    rename_from: Option<PathBuf>,
     git: bool,
     root_rescan: bool,
     problems: Vec<WatchProblem>,
@@ -431,6 +433,11 @@ impl Window {
             EventKind::Modify(_) | EventKind::Any | EventKind::Other => (false, false, false),
             EventKind::Remove(k) => (false, false, k == RemoveKind::Folder),
         };
+        let rename = |mode| cfg!(windows) && ev.kind == EventKind::Modify(ModifyKind::Name(mode));
+        if rename(RenameMode::To) {
+            // Even a destination outside the filter completes the pair.
+            self.rename_from = None;
+        }
         for abs in &ev.paths {
             match filter.place(abs) {
                 Place::Ignored => {}
@@ -440,6 +447,9 @@ impl Window {
                 }
                 Place::Repo(rel) => {
                     self.any = true;
+                    if rename(RenameMode::From) {
+                        self.rename_from = Some(rel.clone());
+                    }
                     match self.touched.get_mut(&rel) {
                         Some(t) => {
                             t.structural |= structural;
@@ -514,7 +524,14 @@ impl Window {
                     if !(t.first_create && filter.trust_create)
                         && !filter.is_excluded(&rel, t.dir_hint)
                     {
-                        removed.insert(rp);
+                        if self.rename_from.as_ref() == Some(&rel) {
+                            // The window closed between From and To. Reconcile
+                            // the folder now so a same-folder rename can match
+                            // by content before the old id is discarded.
+                            rescan.insert(rp.parent().unwrap_or_default());
+                        } else {
+                            removed.insert(rp);
+                        }
                     }
                 }
             }
@@ -722,7 +739,7 @@ impl Drop for Watcher {
 mod tests {
     use super::*;
     use atlas_core::RepoConfig;
-    use notify::event::{CreateKind, DataChange, ModifyKind, RemoveKind, RenameMode};
+    use notify::event::{CreateKind, DataChange, ModifyKind, RemoveKind};
     use std::cell::RefCell;
     use std::collections::VecDeque;
     use std::rc::Rc;
@@ -824,6 +841,30 @@ mod tests {
         // rename: removed old, changed new
         let b = run(vec![rename("old", "new")], &there("new"), &mut f).unwrap();
         assert_eq!((b.changed, b.removed), (rps(&["new"]), rps(&["old"])));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_rename_split_at_the_batch_boundary() {
+        let mut f = filter_with(&[], &[]);
+        let p = probe(&[("pkg1/renamed.rs", Entry::File)]);
+        let name = |mode, path: &str| ev(EventKind::Modify(ModifyKind::Name(mode)), &[path]);
+        let from = || name(RenameMode::From, "pkg1/added.rs");
+        let to = || name(RenameMode::To, "pkg1/renamed.rs");
+
+        // The rename has happened on disk, but only From made the cutoff.
+        // Both names must reach the index before it drops the original id.
+        let b = run(vec![from()], &p, &mut f).unwrap();
+        assert_eq!(b.rescan, rps(&["pkg1"]));
+        assert!(b.removed.is_empty());
+        let next = run(vec![to()], &p, &mut f).unwrap();
+        assert_eq!(next.changed, rps(&["pkg1/renamed.rs"]));
+
+        // The common case still touches only the two paths.
+        let b = run(vec![from(), to()], &p, &mut f).unwrap();
+        assert!(b.rescan.is_empty());
+        assert_eq!(b.removed, rps(&["pkg1/added.rs"]));
+        assert_eq!(b.changed, rps(&["pkg1/renamed.rs"]));
     }
 
     #[test]

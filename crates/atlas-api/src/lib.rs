@@ -316,6 +316,9 @@ pub enum ApiEvent {
     ThemeChanged {
         theme: Theme,
     },
+    ReducedMotionChanged {
+        reduced_motion: bool,
+    },
     LowPowerChanged {
         low_power: bool,
     },
@@ -432,6 +435,7 @@ pub trait Backend: Send + Sync {
     fn load_custom_lens(&self, path: String) -> Result<CustomLensLoaded, ApiError>;
     fn set_mode(&self, mode: MapMode) -> Result<(), ApiError>;
     fn set_theme(&self, theme: Theme) -> Result<(), ApiError>;
+    fn set_reduced_motion(&self, on: bool) -> Result<(), ApiError>;
     /// Tells the map how much of the window the panels cover (#127), in
     /// CSS pixels. The camera frames the rest.
     fn set_map_insets(&self, insets: MapInsets) -> Result<(), ApiError>;

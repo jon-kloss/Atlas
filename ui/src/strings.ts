@@ -97,7 +97,8 @@ export const statusStrings = {
   rebuild: "Rebuild index",
   rebuilding: "Rebuilding",
   rebuildFailed: "Could not start a rebuild.",
-  lastGoodMap: "If an earlier index exists, the map keeps showing it.",
+  lastGoodMap: "The map shows the last good index.",
+  noIndex: "No index is available yet.",
   // The parse-problem list.
   problemsTitle: "Parse problems",
   problemsClose: "Close",
@@ -260,6 +261,7 @@ export const inspectorStrings = {
   shapeTitle: "Shape",
   emptyNoRepo: "Open a repository to see its shape here.",
   emptyError: "Indexing stopped before an index was ready, so there is no overview yet.",
+  overviewUnavailable: "Indexing stopped. The overview is unavailable.",
   shapeLabel: "Shape of the repository",
   rowFiles: "Files",
   rowLinesTotal: "Lines of code",

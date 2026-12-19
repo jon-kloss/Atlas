@@ -1,10 +1,11 @@
 import * as T from "three";
 import { Key, keyOf } from "../input/message";
 import { mapTakesTab } from "../input/tabRule";
+import { motionPreference } from "../motion";
 import { blockSceneStrings as strings } from "../strings/blocksScene";
 import type { Block, City, Plot } from "./geometry";
 import {
-  PRIORITY, routeStart, frameTiles, heightOf, metricHeight, MAX_BUILDINGS, MAX_LABELS, nearest, restoreView, ribbons, styleTree,
+  PRIORITY, routeStart, frameTiles, heightOf, metricHeight, MAX_BUILDINGS, MAX_LABELS, nearest, offerLabels, restoreView, ribbons, styleTree,
   tileTree, viewport, visibleIds, type Display, type MapView, type Point, type Projected, type Tile,
 } from "./scenePlan";
 import { attachMapInput } from "./mapInput";
@@ -28,6 +29,7 @@ export function createScene(
   canvas.setAttribute("aria-label", strings.map);
   canvas.setAttribute("aria-description", strings.help);
   canvas.tabIndex = 0;
+  canvas.dataset.searchMap = "";
   const labels = document.createElement("div");
   labels.className = "block-labels";
   const tooltip = document.createElement("div");
@@ -84,7 +86,7 @@ export function createScene(
     if (labels.contains(document.activeElement)) return (document.activeElement as HTMLElement).dataset.key;
   }
   let drag = false;
-  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  const motion = motionPreference();
   const events = new AbortController();
   const signal = events.signal;
   canvas.addEventListener("webglcontextlost", failed, { signal });
@@ -185,62 +187,74 @@ export function createScene(
     center(t, Math.min(size / (goal.zoom * 1.5), Math.max(t.width, t.depth) + 2));
   }
   let reserved: DOMRect[] = [];
-  function drawLabels() {
+  function drawLabels(inView: (tile: Tile) => boolean) {
     const activeKey = labels.contains(document.activeElement) ? focusKey() : restoreKey;
     const occupied: number[][] = [];
     const fragment = document.createDocumentFragment();
-    function label(key: string, item: Point, y: number, text: string, title: string, click: () => void, active = false) {
-      if (options.labels === "Off" || occupied.length >= MAX_LABELS) return;
+    const placed = new Set<string>();
+    // As in native placement, try a minimum number of candidates on slow
+    // frames. Build the DOM after placement so it doesn't consume that time.
+    const deadline = performance.now() + 0.5;
+    let attempts = 0;
+    const full = () => occupied.length >= MAX_LABELS || (attempts >= 8 && performance.now() > deadline);
+    const buttons: (() => void)[] = [];
+    function label(key: string, item: Point, y: number, text: string, title: string, click: () => void, active = false, landmark = false) {
+      if (placed.has(key)) return;
+      if (options.labels === "Off" || full()) return;
+      attempts++;
       const { x: px, y: py } = screen(item, y);
       const half = Math.min(104, Math.ceil(text.length * 3.8) + 10);
       if (px < half || px > width - half || py < 16 || py > height - 16) return;
       // On adjacent roofs a small vertical stagger keeps both names
       // readable while their anchors remain over the corresponding files.
-      const offsets = unit >= 40 ? [0, -24, 24] : [0];
+      const offsets = landmark ? [0, -32, 32, -64, 64, -96, 96] : unit >= 40 ? [0, -24, 24] : [0];
       const top = offsets.map((dy) => py + dy).find((y) =>
         y >= 16 && y <= height - 16 &&
         !reserved.some((r) => px + half > r.left - 6 && px - half < r.right + 6 &&
           y > r.top - 16 && y < r.bottom + 16) &&
         !occupied.some(([x, other, w]) => Math.abs(px - x) < half + w + 6 && Math.abs(y - other) < 32));
       if (top === undefined) return;
+      placed.add(key);
       occupied.push([px, top, half]);
-      const button = document.createElement("button");
-      button.dataset.key = key;
-      button.textContent = text;
-      button.title = title;
-      button.style.left = px + "px";
-      button.style.top = top + "px";
-      button.style.maxWidth = half * 2 + "px";
-      if (active) button.className = "active";
-      button.onclick = click;
-      fragment.append(button);
+      buttons.push(() => {
+        const button = document.createElement("button");
+        button.dataset.key = key;
+        button.textContent = text;
+        button.title = title;
+        button.style.left = px + "px";
+        button.style.top = top + "px";
+        button.style.maxWidth = half * 2 + "px";
+        if (active) button.className = "active";
+        if (landmark) button.classList.add("landmark");
+        button.onclick = click;
+        fragment.append(button);
+      });
     }
-    function fileLabel(b: Block, text: string, active: boolean) {
-      label(b.id, b, heightOf(b, options), text, b.path, () => pick(b.id), active);
+    function fileLabel(b: Block, text: string, active: boolean, showHub = true) {
+      const metric = options.metrics?.get(b.id);
+      const title = metric?.landmark ? strings.landmark(b.path) : b.path;
+      label(b.id, b, heightOf(b, options), showHub && metric?.hub ? strings.hub(text) : text,
+        title, () => pick(b.id), active, metric?.landmark);
     }
     for (const id of [options.selection, options.preview]) {
       const b = id && city.byId.get(id);
       if (b) fileLabel(b, b.name, true);
     }
-    for (let i = routeStart(options, MAX_LABELS); i < options.route.length && occupied.length < MAX_LABELS; i++) {
+    for (let i = routeStart(options, MAX_LABELS); i < options.route.length && !full(); i++) {
       const b = city.byId.get(options.route[i]);
       if (b) fileLabel(b, strings.step(i + 1, b.name), true);
     }
-    const folders = new Set<Plot>();
-    const ordered = [...tiles].sort((a, b) => b.priority - a.priority || b.height - a.height);
-    for (const t of ordered) {
-      if (options.labels === "Off" || occupied.length >= MAX_LABELS) break;
-      const p = t.plot;
-      if (p && (options.labels === "Folders" || (options.labels === "Auto" && unit < 30 && p.files.length > 1))) {
-        if (!folders.has(p))
-          label("plot/" + p.x + "/" + p.z, p, 0, groupName(t), p.name, () => center(p, Math.max(p.width, p.depth) + 2));
-        folders.add(p);
-      } else if (t.children) {
+    offerLabels(tiles, inView, options.labels, unit, (t, kind) => {
+      if (kind === "folder" && t.plot) {
+        const p = t.plot;
+        label("plot/" + p.x + "/" + p.z, p, 0, groupName(t), p.name, () => center(p, Math.max(p.width, p.depth) + 2));
+      } else if (kind === "group") {
         label(tileKey(t), t, t.height, strings.group(t.count), describe(t), () => activate(t), !!t.priority);
-      } else if (options.labels !== "Folders") {
-        fileLabel(t.sample, t.sample.name, !!t.priority);
+      } else {
+        fileLabel(t.sample, t.sample.name, !!t.priority, kind === "hub" || !!t.hasLandmark);
       }
-    }
+    }, full);
+    for (const append of buttons) append();
     labels.replaceChildren(fragment);
     if (activeKey && !activeKey.startsWith("canvas") && (!restoreKey || document.activeElement === canvas)) {
       const match = Array.from(labels.querySelectorAll("button")).find((b) => b.dataset.key === activeKey);
@@ -286,7 +300,7 @@ export function createScene(
     tiles = tree ? frameTiles(tree, inView, unit) : [];
     submit();
     renderer.render(scene, camera);
-    drawLabels();
+    drawLabels(inView);
     projected = tiles.map((tile) => ({ tile, ...screen(tile, tile.height / 2) }))
       .filter((p) => p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height);
     if (restoreKey) {

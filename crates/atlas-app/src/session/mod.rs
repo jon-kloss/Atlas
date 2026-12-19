@@ -132,6 +132,7 @@ pub struct Session {
     repo_requests: Vec<RepoRequest>,
     /// Navigation: flights, history, the laid-out city (#129).
     nav: Navigator,
+    motion_override: Option<bool>,
     /// What the last location was computed from, so a still camera costs
     /// nothing.
     located: Option<(Located, atlas_api::ZoomLevel)>,
@@ -167,6 +168,15 @@ struct LocateKey {
     map_level: Option<atlas_scene::ZoomLevel>,
 }
 
+/// Test override shared with the block map. Unset, auto or unknown follows the system.
+pub(crate) fn motion_override() -> Option<bool> {
+    match std::env::var("ATLAS_REDUCED_MOTION").as_deref() {
+        Ok("on") => Some(true),
+        Ok("off") => Some(false),
+        _ => None,
+    }
+}
+
 impl Session {
     /// A session whose initial state is the default snapshot, the one
     /// [`crate::api::spawn_hub`] starts from. Returns the handle for
@@ -189,6 +199,7 @@ impl Session {
             published: 0,
             repo_requests: Vec::new(),
             nav: Navigator::default(),
+            motion_override: None,
             located: None,
             locate_key: None,
             minimap: handle.minimap.clone(),
@@ -216,13 +227,17 @@ impl Session {
             .map(|h| h.inner().clone())
             .ok_or_else(|| ApiError::new(ErrorCode::Internal, "no event hub"))?;
         let waker = app.clone();
-        let (session, handle) = Session::with_theme(
+        let (mut session, handle) = Session::with_theme(
             hub,
             std::sync::Arc::new(move || {
                 let _ = waker.run_on_main_thread(|| {});
             }),
             theme,
         );
+        session.motion_override = motion_override();
+        if let Some(on) = session.motion_override {
+            session.apply(SessionCommand::SetReducedMotion(on), None)?;
+        }
         app.manage(handle);
         Ok(session)
     }
@@ -625,6 +640,18 @@ impl Session {
         self.locate_key = None;
     }
 
+    /// Drain commands after pointer input. Return whether to redraw and
+    /// whether navigation owns the camera before the shell fits the city.
+    pub(crate) fn drain_for_frame(
+        &mut self,
+        ctx: &mut NavCtx<'_>,
+        before: &atlas_render::MapCamera,
+    ) -> (bool, bool) {
+        let changed = self.drain_with(Some(ctx));
+        let moved = *ctx.camera != *before;
+        (changed || moved, moved || self.nav.flying())
+    }
+
     /// Applies the queued commands, at most [`MAX_COMMANDS_PER_FRAME`],
     /// publishes their events and answers them. Navigation commands need
     /// `nav` (the camera and the visible map area); without it they answer
@@ -699,6 +726,11 @@ impl Session {
             SessionCommand::SetTimeWindow(w) => self.state.set_time_window(w),
             SessionCommand::SetMode(mode) => self.state.set_mode(mode),
             SessionCommand::SetTheme(theme) => self.state.set_theme(theme),
+            SessionCommand::SetReducedMotion(on) => {
+                let on = self.motion_override.unwrap_or(on);
+                self.nav.set_reduced_motion(on);
+                self.state.set_reduced_motion(on)
+            }
             SessionCommand::SetMapInsets(insets) => {
                 self.state.set_insets(crate::insets::cap(insets))
             }
