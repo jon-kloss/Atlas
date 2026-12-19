@@ -1,0 +1,43 @@
+.editor-choice {
+  font: inherit;
+  font-size: var(--text-xs);
+  color: var(--accent);
+  border: 0;
+  background: transparent;
+  padding: var(--space-1);
+  cursor: pointer;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.editor-choice:hover { text-decoration: underline; }
+
+.editor-picker {
+  pointer-events: auto;
+  width: min(360px, 90vw);
+  box-sizing: border-box;
+  color: var(--text);
+  background: var(--panel);
+  padding: var(--space-5);
+  font-size: var(--text-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  text-align: left;
+}
+.editor-picker::backdrop { background: color-mix(in srgb, var(--ground) 65%, transparent); }
+.editor-picker h2 { margin: 0 0 var(--space-4); font-size: 1.15em; }
+.editor-picker select, .editor-picker textarea, .editor-picker button {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel);
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.editor-picker select, .editor-picker textarea { display: block; width: 100%; box-sizing: border-box; }
+.editor-picker label, .editor-picker textarea { display: block; margin-top: var(--space-3); }
+.editor-picker small { color: var(--quiet-text); }
+.editor-picker > div { display: flex; justify-content: flex-end; gap: var(--space-3); margin-top: var(--space-4); }
+.editor-picker button:last-child { border-color: var(--accent); }
+.editor-picker button:hover { background: var(--hover); }

@@ -191,8 +191,7 @@ export const commands = {
 	 */
 	showCode: (node: NodeId, line: number, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("show_code", { node, line }, options)),
 	/**
-	 * Opens a file or symbol in the editor (#146, SDD 13.2): VS Code unless
-	 * `--editor` or `ATLAS_EDITOR` names another. A file opens at line 1, a
+	 * Opens a file or symbol in the selected editor. A file opens at line 1, a
 	 * symbol at the first line of its span; `line` and `column` (1-based,
 	 * characters) from the code panel's cursor replace those. The page names
 	 * the node, never a path. Fails with `noRepository` before the first open,
@@ -202,6 +201,10 @@ export const commands = {
 	 * waited on.
 	 */
 	openInEditor: (node: NodeId, line: number | null, column: number | null, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("open_in_editor", { node, line, column }, options)),
+	/** Editor choices in suggestion order and the current target. */
+	editorOptions: (options?: InvokeOptions) => typedError<EditorOptions, ApiError>(__TAURI_INVOKE("editor_options", undefined, options)),
+	/** Saves a personal default. A new executable comes only from the native picker. */
+	setEditor: (id: string, args: string[], browse: boolean, options?: InvokeOptions) => typedError<boolean, ApiError>(__TAURI_INVOKE("set_editor", { id, args, browse }, options)),
 	/**
 	 * What the user has seen of the open repository's first open: whether the
 	 * first view was applied and how far the tour got.
@@ -590,6 +593,20 @@ export type DropState = {
  *  conversions match exhaustively.
  */
 export type EdgeKind = "imports" | "calls" | "usesType" | "inherits" | "reads" | "writes" | "sends" | "receives" | "loads" | "configuredBy" | "tests" | "generates" | "changesWith";
+
+export type EditorChoice = {
+	id: string,
+	name: string,
+	detected: boolean,
+};
+
+export type EditorOptions = {
+	choices: EditorChoice[],
+	selected: string,
+	configured: boolean,
+	overridden: boolean,
+	arguments: string[],
+};
 
 /**  How the bytes on disk are encoded. */
 export type Encoding = 

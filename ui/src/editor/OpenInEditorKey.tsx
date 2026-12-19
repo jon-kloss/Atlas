@@ -15,6 +15,7 @@ export function OpenInEditorKey() {
       // Typing fields keep their own Ctrl+Enter, unless the code panel's
       // cursor is registered (#143): then the chord means "open here".
       const t = e.target as HTMLElement | null;
+      if (t?.closest?.("dialog")) return;
       const typing = t?.closest?.("input, textarea, select, [contenteditable]") != null;
       const place = currentCursor();
       if (typing && place == null) return;

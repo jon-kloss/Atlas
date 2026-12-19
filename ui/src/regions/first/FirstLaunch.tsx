@@ -7,6 +7,7 @@
 // (`drop.hover`) and why a drop was refused; no path comes to the page and
 // none goes back (recent entries are opened by id).
 
+import { EditorPicker } from "../../editor/EditorPicker.tsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiFailure, api } from "../../api/client.ts";
 import type { RecentEntry } from "../../api/client.ts";
@@ -186,6 +187,7 @@ function Panel({ mode }: { mode: "full" | "compact" }) {
       {recent != null && rows.length === 0 && mode === "full" && (
         <p className="first-none">{t.recentNone}</p>
       )}
+      <EditorPicker />
     </section>
   );
 }

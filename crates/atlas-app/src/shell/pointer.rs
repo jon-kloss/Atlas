@@ -155,7 +155,7 @@ impl MainThreadState {
     /// Ctrl+Enter or Cmd+Enter while the map has the native key focus
     /// (docked layout, #146, #128): opens the selected file or symbol as the
     /// page's key does, on a thread of its own so the frame never waits for
-    /// the launch. A failure is logged; the status area does not hear of it.
+    /// the launch. A native notice stays visible with the inspector closed.
     fn open_selection_in_editor(&self) {
         use tauri::Manager;
         let Some(node) = self.session.state().snapshot().selection.clone() else {
@@ -168,6 +168,7 @@ impl MainThreadState {
             return;
         }
         let app = self.window.app_handle();
+        let settings = app.state::<crate::editor::Settings>().inner().clone();
         let launcher = app
             .try_state::<crate::editor::SharedLauncher>()
             .map_or_else(crate::editor::system_launcher, |l| l.inner().clone());
@@ -175,25 +176,23 @@ impl MainThreadState {
             let paths = crate::api::node_paths(app)?;
             Ok((id, paths))
         });
-        let (id, paths) = match opened {
-            Ok(v) => v,
-            Err(e) => {
-                eprintln!("atlas-app: could not open in the editor: {}", e.message);
-                return;
-            }
-        };
+        let app = app.clone();
         let spawned = std::thread::Builder::new()
             .name("atlas-open-editor".into())
             .spawn(move || {
-                if let Err(e) = crate::editor::open_in_editor(
-                    paths.as_ref(),
-                    launcher.as_ref(),
-                    crate::editor::selected(),
-                    id,
-                    None,
-                    None,
-                ) {
-                    eprintln!("atlas-app: could not open in the editor: {}", e.message);
+                let result = opened.and_then(|(id, paths)| {
+                    let editor = settings.selected()?;
+                    crate::editor::open_in_editor(
+                        paths.as_ref(),
+                        launcher.as_ref(),
+                        &editor,
+                        id,
+                        None,
+                        None,
+                    )
+                });
+                if let Err(e) = result {
+                    crate::api::editor_failure(&app, e);
                 }
             });
         if let Err(e) = spawned {

@@ -653,6 +653,15 @@ fn setup(
     wake: Arc<AtomicBool>,
     mut forwarded: Forwarded,
 ) -> Result<MainThreadState, Box<dyn std::error::Error>> {
+    handle.manage(crate::editor::Settings {
+        file: handle
+            .path()
+            .app_config_dir()
+            .ok()
+            .map(|p| p.join("settings.toml")),
+        override_id: options.editor.clone(),
+        ..Default::default()
+    });
     let shell_frame = forwarded.shell_frame.take();
     let watch = forwarded.watch.clone();
     let config = main_window_config(handle)?;

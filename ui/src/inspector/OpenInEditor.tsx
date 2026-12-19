@@ -2,6 +2,7 @@
 // `actions` slot). It does what Ctrl/Cmd+Enter does; for a module or
 // district it is disabled and says why.
 
+import { EditorPicker } from "../editor/EditorPicker.tsx";
 import { useId } from "react";
 import { api } from "../api/client.ts";
 import type { NodeRef } from "../api/client.ts";
@@ -24,6 +25,7 @@ export function OpenInEditor({ node }: { node: NodeRef }) {
       >
         {t.open}
       </button>
+      <EditorPicker />
       {reason != null && (
         <span id={reasonId} className="inspector-action-reason">
           {reason}

@@ -116,6 +116,12 @@ export function createTauriBackend(): ApiBackend {
     async getOverview(node) {
       return unwrap(await commands.getOverview(node));
     },
+    async editorOptions() {
+      return unwrap(await commands.editorOptions());
+    },
+    async setEditor(id, args, browse) {
+      return unwrap(await commands.setEditor(id, args, browse));
+    },
     async openInEditor(node, line, column) {
       unwrap(await commands.openInEditor(node, line, column));
     },
