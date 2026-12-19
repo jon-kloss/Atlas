@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createApi, type Api } from "../../api/client";
-import { createMockBackend } from "../../api/mock/index";
+import { createMockBackend, scenarios } from "../../api/mock/index";
+import type { Scenario } from "../../api/mock/fixture";
 import { atlasStore, createAtlasStore } from "../../state/store";
 import { applyEvent } from "../../state/reduce";
 import { StatusRegion } from "./StatusArea";
@@ -24,7 +25,7 @@ async function feed(api: Api) {
   atlasStore.setState({ mirror: snapshot, connection: "live" });
 }
 
-async function open(scenario: string) {
+async function open(scenario: string | Scenario) {
   held.api = createApi(createMockBackend(scenario));
   await feed(held.api);
   // Let the scenario's script arrive.
@@ -65,8 +66,11 @@ test("the updating state says so", async () => {
 test("a non-git folder shows the notice once, and it can be dismissed", async () => {
   await open("nogit");
   expect(screen.getAllByText(/Not a git repository/)).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  const dismiss = screen.getByRole("button", { name: "Dismiss" });
+  dismiss.focus();
+  fireEvent.click(dismiss);
   expect(screen.queryByText(/Not a git repository/)).toBeNull();
+  expect(document.activeElement).toBe(screen.getByTestId("status-text").parentElement);
   expect(screen.getByTestId("status-text").textContent).toBe("Ready: 3 files");
 });
 
@@ -80,6 +84,8 @@ test("an index error shows the message, the log path and a working rebuild", asy
   const alert = screen.getByRole("alert");
   expect(within(alert).getByText(/cache folder is read-only/)).toBeTruthy();
   expect(within(alert).getByText("~/.cache/atlas/logs/index.log")).toBeTruthy();
+  await within(alert).findByText("No index is available yet.");
+  expect(alert.textContent).not.toMatch(/last good index/i);
   // The error cannot be dismissed away.
   expect(within(alert).queryByRole("button", { name: "Dismiss" })).toBeNull();
   fireEvent.click(within(alert).getByRole("button", { name: "Rebuild index" }));
@@ -87,10 +93,33 @@ test("an index error shows the message, the log path and a working rebuild", asy
   expect(screen.getByTestId("status-text").textContent).toMatch(/^Ready/);
 });
 
+test("a failed rebuild can still read the previous graph even with no progress", async () => {
+  // A webview mounting after the failure never saw a Ready event.
+  await open({ ...scenarios.error, firstOpenFailed: false, units: 3 });
+  const alert = screen.getByRole("alert");
+  await within(alert).findByText("The map shows the last good index.");
+  expect(alert.textContent).not.toContain("No index is available");
+});
+
 test("the error text is inserted as text", async () => {
   await open("error");
   // Markup in an index message must not become elements.
   expect(document.querySelector("#index-error-notice b")).toBeNull();
+});
+
+test("Escape and Close both return focus to the problems button", async () => {
+  await open("problems");
+  const button = screen.getByRole("button", { name: "5 parse problems" });
+  for (const action of ["Escape", "Close"]) {
+    button.focus();
+    fireEvent.click(button);
+    const close = screen.getByRole("button", { name: "Close" });
+    expect(document.activeElement).toBe(close);
+    if (action === "Escape") fireEvent.keyDown(close, { key: "Escape" });
+    else fireEvent.click(close);
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(button);
+  }
 });
 
 test("the parse-problem list names each file and a row selects it", async () => {

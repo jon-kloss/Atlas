@@ -71,7 +71,8 @@ test("the error scenario's Overview and notice agree that there is no index yet"
   await page.setViewportSize({ width: 1280, height: 800 });
   await open("error");
   await expect(page.getByTestId("inspector-empty")).toHaveText(/before an index was ready/);
-  await expect(page.getByRole("alert")).toContainText("If an earlier index exists");
+  await expect(page.getByRole("alert")).toContainText("No index is available yet.");
+  await expect(page.getByRole("alert")).not.toContainText("last good index");
 });
 
 test("the empty state says to open a repository, in the legend too", async ({ page, open }) => {
