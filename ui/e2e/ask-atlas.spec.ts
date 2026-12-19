@@ -119,6 +119,65 @@ test("Ask opens on the left rail, visits a file and leaves the map and global se
   await expect(trigger).toBeFocused();
 });
 
+for (const [width, height] of [[1024, 640], [800, 600]]) {
+  test(`the legend leaves the selected WebGL roof visible and clickable at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/?mock=search&blocks");
+    const canvas = page.getByLabel("Interactive file blocks");
+    await expect(canvas).toHaveAttribute("data-buildings", /^[1-9]/);
+    await page.getByRole("button", { name: "Ask", exact: true }).click();
+    const input = page.getByRole("textbox", { name: "Ask Atlas" });
+    await input.fill("Where is crates/cli/tests/args_binary.rs?");
+    await input.press("Enter");
+    await expect(page.locator(".bw-ask-context b")).toHaveText("args_binary.rs");
+    await expect(canvas).not.toHaveAttribute("data-zoom", "1");
+    // Expose the roof itself for the pixel and pointer checks. A floating
+    // label still renders and accepts clicks over the missing pixels (#639).
+    await page.getByLabel("Map labels").selectOption("Off");
+    await expect(canvas).toHaveAttribute("data-labels", "0");
+    const roof = async (legend: "collapsed" | "expanded") => {
+      // Read Chromium's final composite, not the WebGL drawing buffer. This
+      // fixture has one amber selection in a field of green blocks.
+      const png = await page.screenshot({
+        fullPage: true, scale: "css", path: info.outputPath(`ask-legend-${legend}-${width}.png`),
+      });
+      return canvas.evaluate(async (el, encoded) => {
+        const image = new Image();
+        image.src = "data:image/png;base64," + encoded;
+        await image.decode();
+        const map = el.getBoundingClientRect();
+        const x = Math.round(map.left + map.width / 2) - 50;
+        const y = Math.ceil(document.querySelector(".bw-view")!.getBoundingClientRect().bottom);
+        const probe = document.createElement("canvas");
+        probe.width = 100;
+        probe.height = Math.floor(map.top + map.height / 2) - y;
+        const ctx = probe.getContext("2d")!;
+        ctx.drawImage(image, -x, -y);
+        const pixels = ctx.getImageData(0, 0, probe.width, probe.height).data;
+        let count = 0, sx = 0, sy = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+          if (r > 160 && r > g * 1.1 && g > b * 1.25) {
+            count++;
+            sx += (i / 4) % probe.width;
+            sy += Math.floor(i / 4 / probe.width);
+          }
+        }
+        return { count, x: x + sx / Math.max(count, 1), y: y + sy / Math.max(count, 1) };
+      }, png.toString("base64"));
+    };
+    const before = await roof("collapsed");
+    expect(before.count).toBeGreaterThan(150);
+    await page.getByLabel("Map legend").click();
+    await expect(page.locator(".bw-legend > details")).toHaveAttribute("open", "");
+    const after = await roof("expanded");
+    expect(after.count).toBeGreaterThan(before.count * 0.95);
+    await page.mouse.click(after.x, after.y);
+    await expect(page.locator(".bw-pane .inspector-body")).toContainText("args_binary.rs");
+  });
+}
+
 test("header Ask shares a draft with the rail and never feeds it into search", async ({ page, shot }) => {
   await page.setViewportSize({ width: 1440, height: 850 });
   await page.emulateMedia({ reducedMotion: "reduce" });

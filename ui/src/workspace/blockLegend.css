@@ -13,7 +13,9 @@
   overscroll-behavior: contain;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--deck);
+  /* Keep the canvas in the composite. With an opaque scrolling legend
+     Chromium can drop the vertically mirrored WebGL region above it (#639). */
+  background: color-mix(in srgb, var(--deck) 99%, transparent);
   box-shadow: 0 3px 12px var(--block-shadow);
   font-size: 12px;
   line-height: 1.5;
