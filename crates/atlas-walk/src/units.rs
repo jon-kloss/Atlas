@@ -55,7 +55,7 @@ fn ends_with_ci(name: &[u8], ext: &[u8]) -> bool {
 }
 
 /// The folder and candidate a file stands for, if it is a manifest by name.
-fn candidate_of(path: &RepoPath) -> Option<(RepoPath, ManifestKind)> {
+pub(crate) fn candidate_of(path: &RepoPath) -> Option<(RepoPath, ManifestKind)> {
     let name = path.file_name()?;
     let kind = match name {
         b"package.json" => ManifestKind::PackageJson,
@@ -151,7 +151,7 @@ fn resolve(c: &Candidate, read: &dyn Fn(&RepoPath) -> Option<Vec<u8>>) -> Option
         ManifestKind::PomXml => Some(text().and_then(|t| pom_artifact_id(&t))),
         ManifestKind::GodotProject => Some(text().and_then(|t| godot_name(&t))),
         ManifestKind::CMake => match text() {
-            Some(t) => cmake_name(&t),
+            Some(t) => cmake_target(&t).map(|(name, _)| name),
             None => Some(None),
         },
         ManifestKind::BuildGradle
@@ -237,7 +237,7 @@ fn godot_name(text: &str) -> Option<String> {
 }
 
 /// `None`: no `add_executable(` or `add_library(`, so not a unit.
-fn cmake_name(text: &str) -> Option<Option<String>> {
+pub(crate) fn cmake_target(text: &str) -> Option<(Option<String>, bool)> {
     let code: String = text
         .lines()
         .map(|l| l.split('#').next().unwrap_or(""))
@@ -259,7 +259,8 @@ fn cmake_name(text: &str) -> Option<Option<String>> {
         }
         None
     };
-    if call("add_executable").is_none() && call("add_library").is_none() {
+    let executable = call("add_executable").is_some();
+    if !executable && call("add_library").is_none() {
         return None;
     }
     // Arguments are taken from `code`, so the case of the name is kept.
@@ -274,7 +275,7 @@ fn cmake_name(text: &str) -> Option<Option<String>> {
         }
         clean(arg)
     });
-    Some(name)
+    Some((name, executable))
 }
 
 /// Whether `path` is a manifest by its name: a change to it can change the

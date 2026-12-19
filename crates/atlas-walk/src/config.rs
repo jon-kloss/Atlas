@@ -5,8 +5,10 @@
 use std::io::Read;
 use std::path::Path;
 
-use atlas_core::{FileKind, IndexConfig, KindOverride, RepoConfig};
+use atlas_core::{FileKind, IndexConfig, KindOverride, RepoConfig, RepoPath};
 use toml::{Spanned, Value};
+
+use crate::archetypes::{Archetype, UnitOverride, UnitOverrides};
 
 /// Largest `atlas.toml` that is read.
 pub const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
@@ -46,6 +48,13 @@ fn note(line: Option<u32>, message: impl Into<String>) -> ConfigProblem {
 /// Load `<root>/.atlas/atlas.toml`. A missing file is the default config.
 /// Never panics.
 pub fn load_config(root: &Path) -> (RepoConfig, Vec<ConfigProblem>) {
+    load_with_units(root, &mut UnitOverrides::new())
+}
+
+pub(crate) fn load_with_units(
+    root: &Path,
+    units: &mut UnitOverrides,
+) -> (RepoConfig, Vec<ConfigProblem>) {
     let path = root.join(".atlas").join("atlas.toml");
     let meta = match std::fs::symlink_metadata(&path) {
         Ok(m) => m,
@@ -92,7 +101,7 @@ pub fn load_config(root: &Path) -> (RepoConfig, Vec<ConfigProblem>) {
         );
     }
     match String::from_utf8(buf) {
-        Ok(text) => parse_config(&text),
+        Ok(text) => parse_with_units(&text, units),
         Err(e) => {
             let at = e.utf8_error().valid_up_to();
             let line = e.as_bytes()[..at].iter().filter(|&&b| b == b'\n').count() as u32 + 1;
@@ -147,6 +156,10 @@ fn key_line(text: &str, start: usize, key: &str) -> u32 {
 /// Parse the text of an `atlas.toml`. Each unusable part gives a problem and
 /// leaves that part at its default; unknown keys give notes.
 pub fn parse_config(text: &str) -> (RepoConfig, Vec<ConfigProblem>) {
+    parse_with_units(text, &mut UnitOverrides::new())
+}
+
+fn parse_with_units(text: &str, units: &mut UnitOverrides) -> (RepoConfig, Vec<ConfigProblem>) {
     let mut out = RepoConfig::default();
     let mut probs = Vec::new();
     let top: std::collections::BTreeMap<String, Spanned<Value>> = match toml::from_str(text) {
@@ -183,6 +196,8 @@ pub fn parse_config(text: &str) -> (RepoConfig, Vec<ConfigProblem>) {
             )),
             ("teams", Value::Table(t)) => read_teams(text, span.start, t, &mut out, &mut probs),
             ("teams", _) => probs.push(problem(line, "`teams` must be a table")),
+            ("units", Value::Table(t)) => read_units(t, line, units, &mut probs),
+            ("units", _) => probs.push(problem(line, "`units` must be a table")),
             (other, _) => probs.push(note(
                 line,
                 format!("unknown section or key `{other}` kept for later versions"),
@@ -190,6 +205,55 @@ pub fn parse_config(text: &str) -> (RepoConfig, Vec<ConfigProblem>) {
         }
     }
     (out, probs)
+}
+
+/// [units."apps/api"] targets exactly one district. "." names the root.
+fn read_units(
+    table: &toml::Table,
+    line: Option<u32>,
+    units: &mut UnitOverrides,
+    probs: &mut Vec<ConfigProblem>,
+) {
+    for (path, value) in table {
+        let root = match path.as_str() {
+            "." => Some(RepoPath::root()),
+            "" => None,
+            p if p.contains('\\') || p.as_bytes().get(1) == Some(&b':') => None,
+            p => RepoPath::try_from(p).ok(),
+        };
+        let Some(root) = root else {
+            probs.push(problem(line, format!("invalid unit path `{path}`")));
+            continue;
+        };
+        let Value::Table(fields) = value else {
+            probs.push(problem(line, format!("`units.{path}` must be a table")));
+            continue;
+        };
+        let mut settings = UnitOverride::default();
+        for (key, v) in fields {
+            match key.as_str() {
+                "archetype" => {
+                    settings.archetype = v.as_str().and_then(Archetype::parse);
+                    if settings.archetype.is_none() {
+                        probs.push(problem(line, format!("invalid archetype for `{path}`")));
+                    }
+                }
+                "deployable" => {
+                    settings.deployable = v.as_bool();
+                    if settings.deployable.is_none() {
+                        probs.push(problem(
+                            line,
+                            format!("`units.{path}.deployable` must be a boolean"),
+                        ));
+                    }
+                }
+                _ => probs.push(note(line, format!("unknown key `units.{path}.{key}`"))),
+            }
+        }
+        if settings != UnitOverride::default() {
+            units.insert(root, settings);
+        }
+    }
 }
 
 fn read_index(
