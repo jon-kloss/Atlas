@@ -35,7 +35,7 @@ fn captures(rule: &Rule) -> Vec<(&str, &str)> {
     let values = matches
         .next()
         .unwrap()
-        .captures
+        .captures()
         .iter()
         .map(|c| (names[c.index as usize], &src[c.node.byte_range()]))
         .collect();
