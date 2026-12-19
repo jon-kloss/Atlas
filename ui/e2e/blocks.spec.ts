@@ -145,7 +145,40 @@ test("search previews restore the camera and a committed file lights both direct
   await expect.poll(position).toEqual(selected);
   await page.getByLabel("Map legend").click();
   await expect(page.getByLabel("Include possible connections")).toBeVisible();
+  const stage = page.locator(".bw-stage");
+  async function expectClearLabels() {
+    await expect(stage.locator(".bw-legend > details")).toHaveAttribute("open", "");
+    // Let ResizeObserver measure the new controls and the scene draw its next
+    // frame. Read all rectangles together: a redraw replaces every label.
+    await expect.poll(() => stage.evaluate(async (map) => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      const bounds = map.getBoundingClientRect();
+      const controls = Array.from(map.querySelectorAll(".bw-dock, .bw-view, .bw-legend"))
+        .map((el) => ({ name: el.className, rect: el.getBoundingClientRect() }))
+        .filter(({ rect }) => rect.width > 0 && rect.height > 0);
+      const overlaps: string[] = [];
+      let visible = 0;
+      for (const label of Array.from(map.querySelectorAll(".block-labels button"))) {
+        const r = label.getBoundingClientRect();
+        if (!r.width || !r.height || !label.textContent || getComputedStyle(label).visibility !== "visible" ||
+          r.right <= bounds.left || r.left >= bounds.right || r.bottom <= bounds.top || r.top >= bounds.bottom) continue;
+        visible++;
+        for (const { name, rect } of controls) {
+          if (r.left < rect.right && r.right > rect.left && r.top < rect.bottom && r.bottom > rect.top)
+            overlaps.push(label.textContent + " under " + name);
+        }
+      }
+      return { controls: controls.length, hasLabels: visible > 0, overlaps };
+    })).toEqual({ controls: 3, hasLabels: true, overlaps: [] });
+  }
+  await expectClearLabels();
   await shot("blocks-connections");
+
+  await page.getByRole("button", { name: "Ask", exact: true }).click();
+  await page.setViewportSize({ width: 800, height: 600 });
+  await expect(page.getByRole("complementary", { name: "Ask Atlas" })).toBeVisible();
+  await expect.poll(() => stage.evaluate((el) => el.clientWidth)).toBeLessThan(610);
+  await expectClearLabels();
 });
 
 test("two Enter presses zoom through the narrow inspector and Outline sorts the current files", async ({ page }) => {
