@@ -414,8 +414,7 @@ impl MainThreadState {
         self.session.set_focus_lit(lit);
     }
 
-    /// The 2D or 3D mode and the theme the session asks for, onto the
-    /// camera and the renderer.
+    /// Apply motion before starting a mode switch or draining lens updates.
     fn apply_view(&mut self) {
         let two_d = self.session.state().snapshot().mode == MapMode::TwoD;
         let theme = crate::repo::map_theme(self.session.state().snapshot().theme);
@@ -423,6 +422,7 @@ impl MainThreadState {
         let Some(map) = self.map.as_mut() else {
             return;
         };
+        self.dirty |= map.set_reduced_motion(self.session.state().snapshot().reduced_motion);
         if map.renderer().theme().id != theme.id {
             map.renderer_mut().set_theme(&theme);
             self.dirty = true;

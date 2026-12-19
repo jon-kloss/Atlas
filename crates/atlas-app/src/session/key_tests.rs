@@ -268,6 +268,24 @@ fn enter_selects_then_zooms_into_backspace_goes_up_esc_clears_focus_then_selecti
 }
 
 #[test]
+fn reduced_motion_keeps_keyboard_focus_and_cuts_to_the_selected_file() {
+    let mut m = Main::new();
+    m.look_at(150, 40.0, 0.0);
+    let motion = SessionCommand::SetReducedMotion;
+    m.s.apply(motion(true), None).unwrap();
+    assert!(m.key(KeyAction::FocusNext));
+    assert!(m.key(KeyAction::Select));
+    let before = m.camera;
+    assert!(m.key(KeyAction::Select));
+    assert_ne!(before, m.camera);
+    assert!(!m.s.nav().flying());
+    assert_eq!((m.focus(), m.selected()), (Some(150), Some(150)));
+    m.s.apply(motion(false), None).unwrap();
+    assert!(m.key(KeyAction::Up1));
+    assert!(m.s.nav().flying());
+}
+
+#[test]
 fn two_switches_between_three_d_and_two_d() {
     let mut m = Main::new();
     assert_eq!(m.mode(), MapMode::ThreeD);

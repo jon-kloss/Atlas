@@ -1,6 +1,7 @@
 import * as T from "three";
 import { Key, keyOf } from "../input/message";
 import { mapTakesTab } from "../input/tabRule";
+import { motionPreference } from "../motion";
 import { blockSceneStrings as strings } from "../strings/blocksScene";
 import type { Block, City, Plot } from "./geometry";
 import {
@@ -85,7 +86,7 @@ export function createScene(
     if (labels.contains(document.activeElement)) return (document.activeElement as HTMLElement).dataset.key;
   }
   let drag = false;
-  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  const motion = motionPreference();
   const events = new AbortController();
   const signal = events.signal;
   canvas.addEventListener("webglcontextlost", failed, { signal });

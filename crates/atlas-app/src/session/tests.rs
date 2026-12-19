@@ -159,6 +159,16 @@ fn each_command_changes_the_snapshot_once() {
 }
 
 #[test]
+fn a_motion_override_wins_over_system_changes() {
+    let (mut s, h, hub) = session();
+    for forced in [true, false] {
+        s.motion_override = Some(forced);
+        call(&mut s, &h, SessionCommand::SetReducedMotion(!forced)).unwrap();
+        assert_eq!(hub.snapshot().unwrap().reduced_motion, forced);
+    }
+}
+
+#[test]
 fn select_refuses_unknown_and_malformed_ids() {
     let (mut s, h, hub) = session();
     let (_, log) = subscribe(&hub, "main");

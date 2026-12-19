@@ -700,6 +700,9 @@ fn setup(
         }
     };
 
+    // A page can report motion as soon as it loads, even before the
+    // renderer is ready in content layering.
+    let session = crate::session::Session::install(handle, options.theme.unwrap_or_default())?;
     let (window, renderer, overlay, plan) = match options.layering {
         Layering::Child => {
             let window = WindowBuilder::from_config(handle, &config)?.build()?;
@@ -906,7 +909,7 @@ fn setup(
         sampled_ms: 0.0,
         idle_logged: None,
         shell_frame,
-        session: crate::session::Session::install(handle, options.theme.unwrap_or_default())?,
+        session,
         repo: repo_glue::RepoView::new(first_launch::install_recent(handle)),
         mode: atlas_render::ModeSwitch::new(),
         pointer: pointer::PointerGlue::default(),
@@ -1387,28 +1390,23 @@ impl MainThreadState {
         }
         self.handle_input();
         self.handle_forwarded();
+        let before = self.camera;
         self.dirty |= self.pointer_frame();
         let insets = self.session.state().snapshot().insets;
-        let before = self.camera;
-        self.dirty |= self.with_nav(|s, ctx| s.drain_with(Some(ctx)));
-        // Only a navigation command counts as moving the camera here: the
-        // shell's own framing below (insets, a repository's fit) does not.
-        let commanded = self.camera != before || self.session.nav().flying();
+        let (changed, commanded) = self.with_nav(|s, ctx| s.drain_for_frame(ctx, &before));
+        // A cut already landed. Protect its pose before an inset change,
+        // dock resize or newly ready repository can fit the city again.
+        self.dirty |= changed;
+        self.user_camera |= commanded;
         if self.session.state().snapshot().insets != insets && !self.user_camera {
             self.reframe();
         }
         self.dirty |= self.docked_sizes_frame();
         self.dirty |= self.repo_frame();
-        // Navigation (#129): a flight moves the camera before drawing and
-        // publishes the location. A command that moved the camera ends the
-        // orbit like a user move does.
-        let flew = self.with_nav(|s, ctx| s.nav_frame(ctx));
-        self.dirty |= flew;
+        // Advance any flight and publish the location, including after a cut.
+        self.dirty |= self.with_nav(|s, ctx| s.nav_frame(ctx));
         // Commands may have changed the selection: light it in this frame.
         self.dirty |= self.sync_highlight();
-        if (flew || commanded) && !self.user_camera {
-            self.user_camera = true;
-        }
         if self.shell_frame.is_some() {
             self.shell_frame_step();
             return;
