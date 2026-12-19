@@ -107,14 +107,19 @@ fn folder_name(root: &RepoPath, repo_name: &str) -> String {
     .unwrap_or_else(|| "unnamed".to_string())
 }
 
+pub(crate) fn bounded_text(
+    path: &RepoPath,
+    read: &dyn Fn(&RepoPath) -> Option<Vec<u8>>,
+) -> Option<String> {
+    read(path)
+        .filter(|b| b.len() <= MAX_MANIFEST_BYTES)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
 /// `None`: the manifest does not make a unit. `Some(name)`: it does, with
 /// that name when one could be read.
 fn resolve(c: &Candidate, read: &dyn Fn(&RepoPath) -> Option<Vec<u8>>) -> Option<Option<String>> {
-    let text = || {
-        read(&c.path)
-            .filter(|b| b.len() <= MAX_MANIFEST_BYTES)
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
-    };
+    let text = || bounded_text(&c.path, read);
     match c.kind {
         ManifestKind::CsProj | ManifestKind::UnrealProject => Some(stem(&c.path)),
         ManifestKind::PackageJson => {
@@ -244,8 +249,7 @@ pub(crate) fn cmake_target(text: &str) -> Option<(Option<String>, bool)> {
         .collect::<Vec<_>>()
         .join("\n");
     let lower = code.to_ascii_lowercase();
-    let call = |cmd: &str| -> Option<usize> {
-        let mut from = 0;
+    let call = |cmd: &str, mut from: usize| -> Option<usize> {
         while let Some(p) = lower[from..].find(cmd) {
             let at = from + p;
             let before_ok = at == 0
@@ -259,12 +263,21 @@ pub(crate) fn cmake_target(text: &str) -> Option<(Option<String>, bool)> {
         }
         None
     };
-    let executable = call("add_executable").is_some();
-    if !executable && call("add_library").is_none() {
+    let first = call("add_executable", 0);
+    if first.is_none() && call("add_library", 0).is_none() {
         return None;
     }
+    // Imported and alias targets name executables built elsewhere.
+    let executable = std::iter::successors(first, |p| call("add_executable", *p)).any(|p| {
+        let mut args = lower[p..]
+            .split(')')
+            .next()
+            .unwrap_or("")
+            .split_whitespace();
+        args.next().is_some() && !matches!(args.next(), Some("imported" | "alias"))
+    });
     // Arguments are taken from `code`, so the case of the name is kept.
-    let name = call("project").and_then(|p| {
+    let name = call("project", 0).and_then(|p| {
         let arg = code[p..].trim_start();
         let arg = match arg.strip_prefix('"') {
             Some(q) => q.split('"').next()?,

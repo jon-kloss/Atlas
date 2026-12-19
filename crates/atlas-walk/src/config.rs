@@ -250,6 +250,13 @@ fn read_units(
                 _ => probs.push(note(line, format!("unknown key `units.{path}.{key}`"))),
             }
         }
+        if settings.archetype == Some(Archetype::Library) && settings.deployable == Some(true) {
+            probs.push(problem(
+                line,
+                format!("library `{path}` cannot be deployable"),
+            ));
+            settings.deployable = None;
+        }
         if settings != UnitOverride::default() {
             units.insert(root, settings);
         }

@@ -93,6 +93,23 @@ fn mixed_repo_keeps_evidence_local_across_override_edits() {
     assert_eq!(nested[1].archetype, Generic);
     assert_eq!(nested[1].detected, Library);
     assert_eq!(nested[1].flags, NodeFlags::DEPLOYABLE);
+
+    put(root, config, "[units.api]\narchetype='library'");
+    let library = districts(root, false);
+    assert_eq!(library[0].archetype, Library);
+    assert_eq!(library[0].flags, NodeFlags::EMPTY);
+    assert_eq!(library[0].runnable, original[0].runnable);
+    assert_eq!(library[1..], original[1..]);
+
+    put(
+        root,
+        config,
+        "[units.api]\narchetype='library'\ndeployable=true",
+    );
+    let conflict = walk(&WalkOptions::new(root));
+    assert_eq!(conflict.config_problems.len(), 1);
+    assert_eq!(conflict.config_problems[0].severity, Severity::Problem);
+    assert_eq!(conflict.unit_overrides[&path("api")], library[0].applied);
 }
 
 #[test]
@@ -146,7 +163,7 @@ fn parsed_imports_compete_with_files_in_rule_order_without_leaking_to_parent() {
     let tree = build_tree(files, &discover_units(files, "repo", &read));
     let imports = [
         ("bevy", 1),
-        ("nextish", 0),
+        ("next.foo", 0),
         ("./django", 0),
         ("@pulumi/pulumi", 0),
         ("embedded_hal", 0),
@@ -155,7 +172,7 @@ fn parsed_imports_compete_with_files_in_rule_order_without_leaking_to_parent() {
         ("express", 0),
         ("next/router", 0),
         ("react-native", 0),
-        ("bevy::prelude", 0),
+        ("bevy", 0),
     ]
     .map(|(module, level)| Import {
         module: module.into(),
@@ -187,6 +204,39 @@ fn parsed_imports_compete_with_files_in_rule_order_without_leaking_to_parent() {
             assert_eq!(rows[1].evidence.path, path("app/app.js"));
         }
     }
+}
+
+#[test]
+fn lossy_decoding_keeps_valid_fields_and_package_names_match_exactly() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("package.json"),
+        b"{\"description\":\"\xff\",\"scripts\":{\"start\":\"app\"},\"dependencies\":{\"next.foo\":\"1\",\"express\":\"1\"}}",
+    ).unwrap();
+    let rows = districts(root, false);
+    assert_eq!(rows[0].archetype, Service);
+    assert_eq!(rows[0].evidence.reason, "express");
+    assert_eq!(rows[0].flags, NodeFlags::DEPLOYABLE);
+}
+
+#[test]
+fn cmake_references_do_not_count_as_built_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let refs = "add_library(sdk lib.c)\nadd_executable(generator IMPORTED)\nadd_executable(tool ALIAS generator)";
+    put(root, "CMakeLists.txt", refs);
+    let rows = districts(root, false);
+    assert_eq!(rows[0].archetype, Library);
+    assert_eq!(rows[0].flags, NodeFlags::EMPTY);
+    put(
+        root,
+        "CMakeLists.txt",
+        &format!("{refs}\nadd_executable(app main.c)"),
+    );
+    let rows = districts(root, false);
+    assert_eq!(rows[0].archetype, Cli);
+    assert_eq!(rows[0].flags, NodeFlags::DEPLOYABLE);
 }
 
 #[test]

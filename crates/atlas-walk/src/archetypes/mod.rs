@@ -5,6 +5,7 @@
 //! repository itself. Either field can be omitted. Accepted archetypes are
 //! game, mobile, web, service, cli, data, embedded, infrastructure, library
 //! and generic. A deployability edit also updates a library/generic fallback.
+//! Explicit libraries never get a wall, even if the manifest names a binary.
 //!
 //! ```toml
 //! [units."apps/api"]
@@ -21,7 +22,7 @@ use std::sync::LazyLock;
 use atlas_core::{Import, ImportForm, Lang, NodeFlags, RepoPath};
 use globset::{Candidate, GlobBuilder, GlobSet, GlobSetBuilder};
 
-use crate::units::{MAX_MANIFEST_BYTES, candidate_of};
+use crate::units::{bounded_text, candidate_of};
 use crate::{FileEntry, Tree};
 
 use self::rules::RULES;
@@ -130,10 +131,14 @@ impl Facts {
     }
 
     fn package(&mut self, path: &RepoPath, module: &str) {
+        self.match_module(path, module, None);
+    }
+
+    fn match_module(&mut self, path: &RepoPath, module: &str, separator: Option<&str>) {
         for (rank, rule) in RULES.iter().enumerate() {
             for &name in rule.imports {
                 if let Some(tail) = module.strip_prefix(name)
-                    && (tail.is_empty() || tail.starts_with(['.', '/']) || tail.starts_with("::"))
+                    && (tail.is_empty() || separator.is_some_and(|sep| tail.starts_with(sep)))
                 {
                     self.hit(rank, path, name);
                     return;
@@ -171,7 +176,8 @@ impl Facts {
         {
             self.binary(&path, "package main");
         }
-        let deployable = applied.deployable.unwrap_or(self.runnable.is_some());
+        let deployable = applied.archetype != Some(Archetype::Library)
+            && applied.deployable.unwrap_or(self.runnable.is_some());
         let fallback = |runs| {
             if runs {
                 Archetype::Generic
@@ -237,13 +243,7 @@ pub fn classify_units<'a>(
         let f = &mut facts[index];
         let start = unit.root.as_bytes().len() + usize::from(!unit.root.is_root());
         let rel = &path.as_bytes()[start..];
-        let text = || {
-            let bytes = read(&path)?;
-            if bytes.len() > MAX_MANIFEST_BYTES {
-                return None;
-            }
-            String::from_utf8(bytes).ok()
-        };
+        let text = || bounded_text(&path, read);
         if let Some((folder, kind)) = candidate_of(&path)
             && folder == unit.root
         {
@@ -275,9 +275,15 @@ pub fn classify_units<'a>(
             let (rank, pattern) = PATTERNS.keys[m];
             f.hit(rank, &path, pattern);
         }
+        let separator = match file.lang {
+            Lang::Rust => Some("::"),
+            Lang::Python | Lang::Java | Lang::CSharp => Some("."),
+            Lang::JavaScript | Lang::TypeScript | Lang::Tsx | Lang::Go => Some("/"),
+            _ => None,
+        };
         for import in imports(i) {
             if import.level == 0 && import.form != ImportForm::ModDecl {
-                f.package(&path, &import.module);
+                f.match_module(&path, &import.module, separator);
             }
         }
     }
