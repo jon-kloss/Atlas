@@ -50,6 +50,17 @@ numbered_enum! {
     }
 }
 
+/// One candidate at a Calls site in the owning file. Unknown positions
+/// (line zero or no byte column) carry no within-line order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CallRow {
+    pub src: crate::NodeId,
+    pub line: u32,
+    pub column: Option<u32>,
+    pub dst: crate::NodeId,
+    pub confidence: Confidence,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

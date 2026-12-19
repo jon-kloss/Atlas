@@ -116,6 +116,7 @@ pub fn scip_edges(
                     EdgeKind::Imports,
                     o.line,
                     Confidence::Exact,
+                    None,
                 );
             }
             continue;
@@ -136,7 +137,7 @@ pub fn scip_edges(
             continue;
         };
         if src != dst {
-            col.push(src, dst, EdgeKind::Inherits, line, Confidence::Exact);
+            col.push(src, dst, EdgeKind::Inherits, line, Confidence::Exact, None);
         }
     }
     ScipFile {
@@ -177,7 +178,7 @@ fn reference(
                 None => file.id,
             };
             if src != dst {
-                col.push(src, dst, ek, o.line, Confidence::Exact);
+                col.push(src, dst, ek, o.line, Confidence::Exact, None);
             }
         }
     }
@@ -224,6 +225,7 @@ pub fn merge_file_edges(resolver: FileEdges, scip: FileEdges) -> FileEdges {
         file: resolver.file,
         edges,
         sites,
+        calls: scip.calls,
         stats: resolver.stats,
     }
 }

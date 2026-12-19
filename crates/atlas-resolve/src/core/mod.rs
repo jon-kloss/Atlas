@@ -176,7 +176,7 @@ pub fn resolve_file_as(
                 if t != file
                     && let Some(dst) = node_of(repo, Target::File(t))
                 {
-                    out.push(f.file, dst, EdgeKind::Imports, line, conf);
+                    out.push(f.file, dst, EdgeKind::Imports, line, conf, None);
                     targets.push(t);
                 }
             }
@@ -307,12 +307,12 @@ pub fn resolve_file_as(
                 let kind = edge_kind(r.kind);
                 let mut any = false;
                 for dst in ids.into_iter().filter(|&d| d != src && d != src_canon) {
-                    out.push(src, dst, kind, r.line, conf);
+                    out.push(src, dst, kind, r.line, conf, Some(r.col));
                     any = true;
                 }
                 if conf == Confidence::Resolved {
                     for &dst in dispatch.iter().filter(|&&d| d != src && d != src_canon) {
-                        out.push(src, dst, kind, r.line, Confidence::Possible);
+                        out.push(src, dst, kind, r.line, Confidence::Possible, Some(r.col));
                         any = true;
                     }
                 }

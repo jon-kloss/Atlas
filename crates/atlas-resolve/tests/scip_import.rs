@@ -172,6 +172,7 @@ fn relationships_are_read_and_empty_when_absent() {
 fn fe(file: i64, rows: &[(i64, i64, EdgeKind, Confidence, u32)]) -> FileEdges {
     FileEdges {
         file: id(file),
+        calls: Vec::new(),
         edges: rows
             .iter()
             .map(|&(s, d, kind, confidence, line)| {

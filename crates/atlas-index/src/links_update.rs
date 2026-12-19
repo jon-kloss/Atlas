@@ -84,7 +84,7 @@ use atlas_core::{
     AtlasError, EdgeKind, FileRefs, Import, ImportForm, Lang, NodeId, NodeKind, RefKind, RepoPath,
     Result,
 };
-use atlas_graph::{EdgeRow, NodeRow, SiteRow, Store, WriteTx};
+use atlas_graph::{NodeRow, Store, WriteTx};
 use atlas_parse::{FileParse, Queries, ThreadCtx};
 use atlas_resolve::core::{
     FileIdx, FileInput, FileMap, LangResolver, PreparedSet, Registry, Repo, SymbolIn, SymbolTable,
@@ -96,9 +96,9 @@ use rayon::prelude::*;
 use crate::cache::{StoreCache, flush, now_secs};
 use crate::cold::WORKER_STACK;
 use crate::links::{
-    FileRow, Held, Reader, Units, has_dangling_rows, has_refs, is_manifest_name, kept_for_prepare,
-    link_flags, load_rows, manifest_rank, owners, prepare_binding, read_manifests, ref_names,
-    rows_of, stored_rows, symbols_from_parse, symbols_from_rows,
+    FileRow, Held, LinkRows, Reader, Units, has_dangling_rows, has_refs, is_manifest_name,
+    kept_for_prepare, link_flags, load_rows, manifest_rank, owners, prepare_binding,
+    read_manifests, ref_names, rows_of, stored_rows, symbols_from_parse, symbols_from_rows,
 };
 use crate::links_kept::{Kept, repo_of, repo_of_refs, same_for_prepare};
 use crate::scip_live::{ScipLive, ScipShared};
@@ -228,7 +228,7 @@ pub(crate) struct Touched<'a> {
 /// New rows of one file.
 struct FileRows {
     file: NodeId,
-    edges: Option<(Vec<EdgeRow>, Vec<SiteRow>)>,
+    links: Option<LinkRows>,
     /// (old, new) name index keys.
     names: Option<(Vec<u64>, Vec<u64>)>,
 }
@@ -274,8 +274,8 @@ impl LinkPlan {
             tx.replace_ref_names(f, &[])?;
         }
         for r in &self.rows {
-            if let Some((e, s)) = &r.edges {
-                tx.replace_file_edges(r.file, e, s)?;
+            if let Some(links) = &r.links {
+                links.write(tx, r.file)?;
             }
             if let Some((old, new)) = &r.names {
                 tx.replace_ref_names_from(r.file, old, new)?;
@@ -1733,9 +1733,6 @@ struct Resolving<'s> {
     fresh: Option<(&'s SymbolTable, PreparedSet<'s>)>,
 }
 
-/// One file's resolved rows.
-type Resolved = (Vec<EdgeRow>, Vec<SiteRow>);
-
 impl Resolving<'_> {
     /// Resolve file `idx` with its own inputs on `state`.
     fn resolve_on(
@@ -1745,7 +1742,7 @@ impl Resolving<'_> {
         h: &Held,
         idx: usize,
         refs: &FileRefs,
-    ) -> Resolved {
+    ) -> LinkRows {
         let input = FileInput {
             file: f.id,
             path: &f.path,
@@ -1759,8 +1756,7 @@ impl Resolving<'_> {
         if let Some(exact) = self.state.scip.as_ref().and_then(|s| s.edges(f.id)) {
             fe = merge_file_edges(fe, exact.clone());
         }
-        let (edges, sites, _) = rows_of(fe);
-        (edges, sites)
+        rows_of(fe, f.hash).0
     }
 
     /// Re-resolve `files` and return the rows that differ from the store's
@@ -1784,7 +1780,7 @@ impl Resolving<'_> {
             .iter()
             .filter_map(|f| st.by_id.get(f).copied())
             .collect();
-        type Out = (Vec<EdgeRow>, Vec<SiteRow>, Vec<i64>, Option<bool>, bool);
+        type Out = (LinkRows, Vec<i64>, Option<bool>, bool);
         let part: Vec<Option<Out>> = st.pool.install(|| {
             todo.par_iter()
                 .take_any_while(|_| !st.cancel.load(Ordering::Relaxed))
@@ -1793,7 +1789,7 @@ impl Resolving<'_> {
                     |ctx, &idx| {
                         let (f, h) = (&st.files[idx], &st.held[idx]);
                         if !h.resolve {
-                            return Some((Vec::new(), Vec::new(), Vec::new(), None, true));
+                            return Some((LinkRows::default(), Vec::new(), None, true));
                         }
                         let loaded;
                         let (refs, hit): (&FileRefs, Option<bool>) = match given.get(&f.id) {
@@ -1816,12 +1812,12 @@ impl Resolving<'_> {
                             },
                         };
                         let names = ref_names(refs);
-                        let (edges, sites) = self.resolve_on(&self.kept, f, h, idx, refs);
-                        let same = self.fresh.as_ref().is_none_or(|fresh| {
-                            let (e, s) = self.resolve_on(fresh, f, h, idx, refs);
-                            e == edges && s == sites
-                        });
-                        Some((edges, sites, names, hit, same))
+                        let links = self.resolve_on(&self.kept, f, h, idx, refs);
+                        let same = self
+                            .fresh
+                            .as_ref()
+                            .is_none_or(|fresh| self.resolve_on(fresh, f, h, idx, refs) == links);
+                        Some((links, names, hit, same))
                     },
                 )
                 .collect()
@@ -1829,7 +1825,7 @@ impl Resolving<'_> {
         crate::cold::check(&st.cancel)?;
         let mut out = Vec::new();
         for (&idx, row) in todo.iter().zip(part) {
-            let Some((edges, sites, names, hit, same)) = row else {
+            let Some((links, names, hit, same)) = row else {
                 stats.skipped += 1;
                 continue;
             };
@@ -1848,16 +1844,15 @@ impl Resolving<'_> {
                 None => {}
             }
             let id = st.files[idx].id;
-            let (old_edges, old_sites, old_names) = stored_rows(store, id)?;
-            let same_edges =
-                old_edges == edges && old_sites == sites && !has_dangling_rows(store, id)?;
+            let (old_links, old_names) = stored_rows(store, id)?;
+            let same_edges = old_links == links && !has_dangling_rows(store, id)?;
             let same_names = old_names == names;
             if same_edges && same_names {
                 continue;
             }
             out.push(FileRows {
                 file: id,
-                edges: (!same_edges).then_some((edges, sites)),
+                links: (!same_edges).then_some(links),
                 names: (!same_names).then(|| {
                     (
                         old_names.iter().map(|&n| n as u64).collect(),
@@ -1881,23 +1876,19 @@ fn kill_rows(
     gone: &BTreeSet<NodeId>,
     stats: &mut LinkUpdateStats,
 ) -> Result<Option<FileRows>> {
-    let (edges, sites, _) = stored_rows(store, file)?;
-    let n = edges.len();
-    let edges: Vec<EdgeRow> = edges
-        .into_iter()
-        .filter(|e| !gone.contains(&e.src) && !gone.contains(&e.dst))
-        .collect();
-    if edges.len() == n && !has_dangling_rows(store, file)? {
+    let (mut links, _) = stored_rows(store, file)?;
+    let n = links.edges.len();
+    let keep = |src, dst| !gone.contains(&src) && !gone.contains(&dst);
+    links.edges.retain(|e| keep(e.src, e.dst));
+    if links.edges.len() == n && !has_dangling_rows(store, file)? {
         return Ok(None);
     }
-    stats.killed += (n - edges.len()) as u64;
-    let sites = sites
-        .into_iter()
-        .filter(|s| !gone.contains(&s.src) && !gone.contains(&s.dst))
-        .collect();
+    stats.killed += (n - links.edges.len()) as u64;
+    links.sites.retain(|s| keep(s.src, s.dst));
+    links.calls.rows.retain(|c| keep(c.src, c.dst));
     Ok(Some(FileRows {
         file,
-        edges: Some((edges, sites)),
+        links: Some(links),
         names: None,
     }))
 }

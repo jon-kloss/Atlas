@@ -70,6 +70,100 @@ fn site(e: &EdgeRow, file: NodeId, line: u32) -> SiteRow {
     }
 }
 
+#[test]
+fn calls_filter_each_candidate_and_require_a_current_revision() {
+    use atlas_core::edge::CallRow;
+    use atlas_graph::calls::FileCalls;
+
+    let mut s = store();
+    let mut file = s.node(A).unwrap().unwrap();
+    file.content_hash = Some([1; 32]);
+    let mut b = edge(A.0, B.0, EdgeKind::Calls);
+    b.confidence = Confidence::Resolved;
+    let mut c = edge(A.0, C.0, EdgeKind::Calls);
+    c.confidence = Confidence::Possible;
+    let row = |dst, column, confidence| CallRow {
+        src: A,
+        line: 1,
+        column,
+        dst,
+        confidence,
+    };
+    let calls = FileCalls::new(
+        vec![
+            row(B, Some(0), Confidence::Possible),
+            row(C, Some(0), Confidence::Possible),
+            row(B, Some(9), Confidence::Resolved),
+        ],
+        file.content_hash,
+    );
+    s.write(|tx| {
+        tx.upsert_nodes(std::slice::from_ref(&file))?;
+        tx.replace_file_links(A, &[b, c], &[site(&b, A, 1), site(&c, A, 1)], &calls)
+    })
+    .unwrap();
+    let all = s.calls_from(A, Confidence::Possible, usize::MAX).unwrap();
+    assert_eq!(all.ordered.len(), 2);
+    assert_eq!(all.ordered[0].position_for(&[1; 32]), Some((1, 0)));
+    assert_eq!(all.ordered[0].candidates[0].dst, C);
+    let certain = s.calls_to(B, Confidence::Likely, 2).unwrap();
+    assert_eq!(certain.ordered, all.ordered[1..]);
+    let cut = s.calls_from(A, Confidence::Possible, 1).unwrap();
+    assert!(cut.truncated && cut.ordered.is_empty());
+    assert!(s.calls_to(B, Confidence::Possible, 0).unwrap().truncated);
+
+    // Parse landed before a background relink.
+    file.content_hash = Some([2; 32]);
+    s.write(|tx| tx.upsert_nodes(&[file])).unwrap();
+    assert!(
+        s.calls_from(A, Confidence::Possible, 10)
+            .unwrap()
+            .ordered
+            .is_empty()
+    );
+    assert!(
+        s.calls_to(B, Confidence::Possible, 10)
+            .unwrap()
+            .ordered
+            .is_empty()
+    );
+    assert_eq!(s.file_calls(A).unwrap(), calls);
+    s.write(|tx| tx.delete_edges(&[(A, B, EdgeKind::Calls)]))
+        .unwrap();
+    assert_eq!(s.file_calls(A).unwrap().rows.len(), 1);
+    s.write(|tx| tx.replace_file_edges(A, &[], &[])).unwrap();
+    assert!(s.file_calls(A).unwrap().rows.is_empty());
+}
+
+#[test]
+fn unlocated_calls_stay_file_only_and_unordered() {
+    use atlas_core::edge::CallRow;
+    use atlas_graph::calls::FileCalls;
+
+    let mut s = store();
+    let e = edge(A.0, B.0, EdgeKind::Calls);
+    let calls = FileCalls::new(
+        vec![CallRow {
+            src: A,
+            line: 0,
+            column: None,
+            dst: B,
+            confidence: e.confidence,
+        }],
+        None,
+    );
+    s.write(|tx| tx.replace_file_links(A, &[e], &[site(&e, A, 0)], &calls))
+        .unwrap();
+    let evidence = s.calls_to(B, Confidence::Likely, 10).unwrap();
+    assert!(evidence.ordered.is_empty());
+    let observation = &evidence.unordered[0];
+    assert_eq!((observation.src, observation.file), (A, A));
+    assert_eq!((observation.line, observation.column), (None, None));
+    s.write(|tx| tx.delete_edges_of_kind(EdgeKind::Calls))
+        .unwrap();
+    assert!(s.file_calls(A).unwrap().rows.is_empty());
+}
+
 type Tables = (Vec<EdgeRow>, Vec<SiteRow>);
 
 fn tables(s: &Store) -> Tables {

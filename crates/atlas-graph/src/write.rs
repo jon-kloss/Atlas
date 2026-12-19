@@ -403,6 +403,8 @@ impl WriteTx<'_> {
                  (SELECT src, dst, kind FROM edge_site WHERE file NOT IN {LIVE})"
             ),
             format!("DELETE FROM edge_site WHERE file NOT IN {LIVE}"),
+            format!("DELETE FROM call_site WHERE file NOT IN {LIVE}"),
+            format!("DELETE FROM call_revision WHERE file NOT IN {LIVE}"),
             format!("DELETE FROM ref_name WHERE file NOT IN {LIVE}"),
             format!("DELETE FROM history WHERE file NOT IN {LIVE}"),
             format!("DELETE FROM blame WHERE file NOT IN {LIVE}"),
