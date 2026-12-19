@@ -1,0 +1,1 @@
+Find the function generateEncryptionKey. It is somewhere in the data folder of the @excalidraw/excalidraw district.
