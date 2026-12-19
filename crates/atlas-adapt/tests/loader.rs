@@ -84,7 +84,12 @@ fn deterministic_catalogue_keeps_valid_siblings_and_reports_all_conflicts() {
     let root = repo.path();
     assert!(load(None, Some(root)).diagnostics.is_empty());
     let dir = project(root);
-    for (file, name) in [("z", "alpha"), ("a", "omega"), ("b", "board"), ("c", "board")] {
+    for (file, name) in [
+        ("z", "alpha"),
+        ("a", "omega"),
+        ("b", "board"),
+        ("c", "board"),
+    ] {
         let text = MANIFEST.replace("name = \"board\"", &format!("name = \"{name}\""));
         fs::write(dir.join(format!("{file}.toml")), text).unwrap();
     }
@@ -133,15 +138,20 @@ fn rejects_unsupported_manifests_and_uses_the_declared_grammar() {
         rejected(&dir, &MANIFEST.replace(from, to), expected);
     }
     rejected(&dir, "[adapter\nPRIVATE", "byte");
+    let missing = MANIFEST.replace("match = \"http_route\"", "");
+    rejected(&dir, &missing, "missing field `match`");
 }
 
 #[test]
 fn rejects_escapes_and_never_runs_scripts() {
     let repo = tempdir().unwrap();
     let dir = project(repo.path());
-    fs::write(dir.join("run.sh"), "touch RAN").unwrap();
-    let package = r#"{"scripts":{"postinstall":"touch RAN"}}"#;
-    fs::write(dir.join("package.json"), package).unwrap();
+    let marker = repo.path().join("RAN");
+    let path = marker.to_string_lossy().replace('\\', "/");
+    fs::write(dir.join("run.sh"), format!("touch \"{path}\"")).unwrap();
+    let package = r#"{"scripts":{"postinstall":"echo ran > \"MARKER\""}}"#;
+    let package = package.replace("MARKER", &path);
+    fs::write(repo.path().join("package.json"), package).unwrap();
     for path in [
         "/PRIVATE/read.scm",
         "C:/PRIVATE/read.scm",
@@ -157,7 +167,31 @@ fn rejects_escapes_and_never_runs_scripts() {
     }
     let script = MANIFEST.replace("queries/register.scm", "run.sh");
     rejected(&dir, &script, ".scm");
-    assert!(!dir.join("RAN").exists());
+    fs::write(dir.join("valid.toml"), MANIFEST).unwrap();
+    let result = load(None, Some(repo.path()));
+    assert_eq!(result.adapters.len(), 1);
+    assert_eq!(result.diagnostics.len(), 1);
+    assert_eq!(result.diagnostics[0].origin, Origin::Project);
+    assert!(!marker.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn hostile_filenames_are_escaped_without_hiding_other_adapters() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let repo = tempdir().unwrap();
+    let dir = project(repo.path());
+    let invalid = OsStr::from_bytes(b"bad\xff.toml");
+    fs::write(dir.join(invalid), MANIFEST).unwrap();
+    fs::write(dir.join("line\nbreak.toml"), "[").unwrap();
+    fs::write(dir.join("valid.toml"), MANIFEST).unwrap();
+    let result = load(None, Some(repo.path()));
+    assert_eq!(result.adapters.len(), 1);
+    assert_eq!(result.diagnostics.len(), 2);
+    assert_eq!(result.diagnostics[0].file, r"bad\xff.toml");
+    assert_eq!(result.diagnostics[1].file, r"line\nbreak.toml");
 }
 
 #[test]

@@ -48,11 +48,12 @@ struct Edge {
 }
 
 pub(super) fn load(origin: Origin, root: &Path, file: &str) -> Result<Adapter, String> {
-    let text = files::read(root, file)?;
+    let text = files::manifest(root, file)?;
     let manifest: Manifest = toml::from_str(&text).map_err(|e: toml::de::Error| {
         let reason = match e.message() {
             s if s.starts_with("unknown field") => "unsupported manifest field",
-            s if s.starts_with("missing field") => "missing required manifest field",
+            // Serde supplies the missing key from the static schema.
+            s if s.starts_with("missing field") => s,
             s if s.starts_with("unknown variant") => "unknown adapter language",
             _ => "invalid adapter TOML",
         };
@@ -105,9 +106,8 @@ fn compile(
     declaration: Declaration,
     file: String,
 ) -> Result<Rule, String> {
-    files::validate_query_path(&file)?;
+    let source = files::query(root, &file)?;
     let label = file.escape_default();
-    let source = files::read(root, &file).map_err(|e| format!("{label} {e}"))?;
     if source.contains('\0') {
         return Err(format!("{label} unexpected NUL in query"));
     }

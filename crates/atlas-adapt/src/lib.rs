@@ -111,8 +111,16 @@ impl Catalogue {
                 return;
             }
         };
-        for file in directory.manifests {
-            match manifest::load(origin, &directory.root, &file) {
+        for name in directory.manifests {
+            let Some(file) = name.to_str() else {
+                self.diagnostics.push(Diagnostic {
+                    origin,
+                    file: name.as_encoded_bytes().escape_ascii().to_string(),
+                    message: "expected a UTF-8 manifest filename".into(),
+                });
+                continue;
+            };
+            match manifest::load(origin, &directory.root, file) {
                 Ok(adapter) => self.adapters.push(adapter),
                 Err(message) => self.diagnostics.push(Diagnostic {
                     origin,
