@@ -120,7 +120,7 @@ test("Ask opens on the left rail, visits a file and leaves the map and global se
 });
 
 for (const [width, height] of [[1024, 640], [800, 600]]) {
-  test(`the legend leaves the selected WebGL roof visible and clickable at ${width}px`, async ({ page }, info) => {
+  test(`the legend leaves the selected block visible and clickable at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/?mock=search&blocks");
@@ -137,31 +137,28 @@ for (const [width, height] of [[1024, 640], [800, 600]]) {
     await page.getByLabel("Map labels").selectOption("Off");
     await expect(canvas).toHaveAttribute("data-labels", "0");
     const roof = async (legend: "collapsed" | "expanded") => {
-      // Read Chromium's final composite, not the WebGL drawing buffer. This
-      // fixture has one amber selection in a field of green blocks.
+      // Sample the final composite so the check catches occlusion by the
+      // legend. This fixture has one amber selection among green blocks.
       const png = await page.screenshot({
         fullPage: true, scale: "css", path: info.outputPath(`ask-legend-${legend}-${width}.png`),
       });
       return canvas.evaluate(async (el, encoded) => {
         const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
-        const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
         const map = el.getBoundingClientRect();
         const x = Math.round(map.left + map.width / 2) - 50;
         const y = Math.ceil(document.querySelector(".bw-view")!.getBoundingClientRect().bottom);
-        const probe = document.createElement("canvas");
-        probe.width = 100;
-        probe.height = Math.floor(map.top + map.height / 2) - y;
-        const ctx = probe.getContext("2d")!;
-        ctx.drawImage(image, -x, -y);
-        image.close();
-        const pixels = ctx.getImageData(0, 0, probe.width, probe.height).data;
+        const rect = { x, y, width: 100, height: Math.floor(map.top + map.height / 2) - y };
+        const pixels = new Uint8Array(rect.width * rect.height * 4);
+        const decoder = new ImageDecoder({ data: bytes, type: "image/png" });
+        const { image } = await decoder.decode().finally(() => decoder.close());
+        await image.copyTo(pixels, { format: "RGBA", rect }).finally(() => image.close());
         let count = 0, sx = 0, sy = 0;
         for (let i = 0; i < pixels.length; i += 4) {
           const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
           if (r > 160 && r > g * 1.1 && g > b * 1.25) {
             count++;
-            sx += (i / 4) % probe.width;
-            sy += Math.floor(i / 4 / probe.width);
+            sx += (i / 4) % rect.width;
+            sy += Math.floor(i / 4 / rect.width);
           }
         }
         return { count, x: x + sx / Math.max(count, 1), y: y + sy / Math.max(count, 1) };
