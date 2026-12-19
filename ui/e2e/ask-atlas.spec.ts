@@ -143,9 +143,8 @@ for (const [width, height] of [[1024, 640], [800, 600]]) {
         fullPage: true, scale: "css", path: info.outputPath(`ask-legend-${legend}-${width}.png`),
       });
       return canvas.evaluate(async (el, encoded) => {
-        const image = new Image();
-        image.src = "data:image/png;base64," + encoded;
-        await image.decode();
+        const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+        const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
         const map = el.getBoundingClientRect();
         const x = Math.round(map.left + map.width / 2) - 50;
         const y = Math.ceil(document.querySelector(".bw-view")!.getBoundingClientRect().bottom);
@@ -154,6 +153,7 @@ for (const [width, height] of [[1024, 640], [800, 600]]) {
         probe.height = Math.floor(map.top + map.height / 2) - y;
         const ctx = probe.getContext("2d")!;
         ctx.drawImage(image, -x, -y);
+        image.close();
         const pixels = ctx.getImageData(0, 0, probe.width, probe.height).data;
         let count = 0, sx = 0, sy = 0;
         for (let i = 0; i < pixels.length; i += 4) {
