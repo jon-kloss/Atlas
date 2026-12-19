@@ -17,9 +17,7 @@ pub struct SystemLauncher;
 impl Launcher for SystemLauncher {
     fn launch(&self, launch: &Launch) -> Result<(), BridgeError> {
         match launch {
-            Launch::Url(u) => {
-                open::that_detached(u).map_err(|e| BridgeError::Launch(e.to_string()))
-            }
+            Launch::Url(u) => open_url(u).map_err(|e| BridgeError::Launch(e.to_string())),
             Launch::Command { program, args } => {
                 let mut child = Command::new(program)
                     .args(args)
@@ -36,6 +34,50 @@ impl Launcher for SystemLauncher {
             }
         }
     }
+}
+
+// open 5.4.5 defaults to PowerShell on Windows and looks up helpers on
+// PATH on Linux. Use OS launchers directly, never a repository's helper.
+#[cfg(windows)]
+fn open_url(url: &str) -> std::io::Result<()> {
+    let root = std::env::var_os("SystemRoot").ok_or(std::io::ErrorKind::NotFound)?;
+    let explorer = std::path::PathBuf::from(root).join("explorer.exe");
+    if !explorer.is_absolute() {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    let mut child = Command::new(explorer).arg(url).spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn open_url(url: &str) -> std::io::Result<()> {
+    let mut command = if std::path::Path::new("/usr/bin/gio").is_file() {
+        let mut gio = Command::new("/usr/bin/gio");
+        gio.arg("open");
+        gio
+    } else {
+        Command::new("/usr/bin/xdg-open")
+    };
+    let status = command
+        .arg(url)
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::ErrorKind::NotFound.into())
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn open_url(url: &str) -> std::io::Result<()> {
+    open::that_detached(url)
 }
 
 /// Records launches instead of starting anything.

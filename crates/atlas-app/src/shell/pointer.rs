@@ -168,6 +168,7 @@ impl MainThreadState {
             return;
         }
         let app = self.window.app_handle();
+        let settings = app.state::<crate::editor::Settings>().inner().clone();
         let launcher = app
             .try_state::<crate::editor::SharedLauncher>()
             .map_or_else(crate::editor::system_launcher, |l| l.inner().clone());
@@ -185,14 +186,17 @@ impl MainThreadState {
         let spawned = std::thread::Builder::new()
             .name("atlas-open-editor".into())
             .spawn(move || {
-                if let Err(e) = crate::editor::open_in_editor(
-                    paths.as_ref(),
-                    launcher.as_ref(),
-                    crate::editor::selected(),
-                    id,
-                    None,
-                    None,
-                ) {
+                let result = settings.selected().and_then(|editor| {
+                    crate::editor::open_in_editor(
+                        paths.as_ref(),
+                        launcher.as_ref(),
+                        &editor,
+                        id,
+                        None,
+                        None,
+                    )
+                });
+                if let Err(e) = result {
                     eprintln!("atlas-app: could not open in the editor: {}", e.message);
                 }
             });

@@ -101,7 +101,7 @@ fn open(
     line: Option<u32>,
     column: Option<u32>,
 ) -> Result<(), ApiError> {
-    open_in_editor(&r.paths, l, editor, id(node), line, column)
+    open_in_editor(&r.paths, l, row(editor).unwrap(), id(node), line, column)
 }
 
 #[test]
@@ -144,17 +144,69 @@ fn a_symbol_ignores_the_code_panel_cursor() {
 }
 
 #[test]
-fn zed_gets_the_zed_command() {
+fn custom_target_is_literal_and_a_missing_editor_is_recoverable() {
     let r = repo();
     let l = RecordingLauncher::default();
-    open(&r, &l, "zed", 1, Some(3), Some(2)).unwrap();
-    match l.launched.lock().unwrap().last().unwrap() {
-        Launch::Command { program, args } => {
-            assert_eq!(program, "zed");
-            assert!(args.iter().any(|a| a.ends_with("a b.rs:3:2")), "{args:?}");
-        }
-        other => panic!("{other:?}"),
+    let program = r._dir.path().join("My editor.exe");
+    fake_program(&program);
+    let settings = Settings {
+        file: Some(r._dir.path().join("settings.toml")),
+        override_id: None,
+    };
+    let args = ["--line", "{line}", "--column", "{column}", "{path}"].map(str::to_owned);
+    settings
+        .save("custom".into(), args.into(), Some(program.clone()))
+        .unwrap();
+    let editor = settings.selected().unwrap();
+    open_in_editor(&r.paths, &l, &editor, id(1), Some(3), Some(2)).unwrap();
+    let path = plain(r.root.join("src dir/a b.rs"));
+    assert_eq!(
+        *l.launched.lock().unwrap(),
+        [Launch::Command {
+            program: program.canonicalize().unwrap().to_str().unwrap().into(),
+            args: ["--line", "3", "--column", "2", path.to_str().unwrap()]
+                .map(str::to_owned)
+                .into(),
+        }]
+    );
+
+    std::fs::remove_file(&program).unwrap();
+    let error = open_in_editor(&r.paths, &l, &editor, id(1), None, None).unwrap_err();
+    assert_eq!(error.code, ErrorCode::Refused);
+    assert_eq!(error.message, "Could not open My editor. Is it installed?");
+    assert_eq!(l.launched.lock().unwrap().len(), 1);
+    settings.save("vscode".into(), vec![], None).unwrap();
+    open_in_editor(
+        &r.paths,
+        &l,
+        &settings.selected().unwrap(),
+        id(1),
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(url(&l).ends_with("/a%20b.rs:1:1"));
+}
+
+fn fake_program(path: &Path) {
+    std::fs::write(path, "").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
+}
+
+#[test]
+fn project_executables_are_never_launched() {
+    let r = repo();
+    let l = RecordingLauncher::default();
+    let program = r.root.join("zed.exe");
+    fake_program(&program);
+    let editor = atlas_bridge::custom_editor(&program, &["{path}".into()]).unwrap();
+    let err = open_in_editor(&r.paths, &l, &editor, id(1), None, None).unwrap_err();
+    assert_eq!(err.code, ErrorCode::Refused);
+    assert!(l.launched.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -182,9 +234,10 @@ fn a_failing_launcher_gives_the_plain_message() {
         }
     }
     let r = repo();
-    let e = open_in_editor(&r.paths, &Fails, "vscode", id(1), None, None).unwrap_err();
+    let e =
+        open_in_editor(&r.paths, &Fails, row("vscode").unwrap(), id(1), None, None).unwrap_err();
     assert_eq!(e.message, "Could not open VS Code. Is it installed?");
-    let e = open_in_editor(&r.paths, &Fails, "zed", id(1), None, None).unwrap_err();
+    let e = open_in_editor(&r.paths, &Fails, row("zed").unwrap(), id(1), None, None).unwrap_err();
     assert_eq!(e.message, "Could not open Zed. Is it installed?");
 }
 

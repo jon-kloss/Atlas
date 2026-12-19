@@ -849,6 +849,27 @@ fn open_in_editor_launches_through_the_state_launcher() {
     let err = invoke(&w, "open_in_editor", json!({"node": other})).unwrap_err();
     assert_eq!(err["code"], "notFound");
     assert_eq!(recorder.launched.lock().unwrap().len(), 1);
+
+    let _main = with_session(&app, true);
+    app.manage(crate::editor::Settings {
+        file: Some(dir.path().join("settings.toml")),
+        override_id: None,
+    });
+    let set = |id: &str| {
+        invoke(
+            &w,
+            "set_editor",
+            json!({"id": id, "args": [], "browse": false}),
+        )
+    };
+    assert_eq!(set("cursor").unwrap(), true);
+    assert_eq!(set("unknown").unwrap_err()["code"], "refused");
+    let options = invoke(&w, "editor_options", json!({})).unwrap();
+    assert_eq!(options["selected"], "cursor");
+    invoke(&w, "open_in_editor", json!({"node": node})).unwrap();
+    let recorded = recorder.launched.lock().unwrap();
+    assert_eq!(recorded.len(), 2);
+    assert!(matches!(&recorded[1], Launch::Url(u) if u.starts_with("cursor://file/")));
 }
 
 /// The bytes on disk after the editor's exact output is saved through the

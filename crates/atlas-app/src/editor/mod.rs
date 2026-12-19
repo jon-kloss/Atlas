@@ -7,12 +7,14 @@
 //! [`Launcher`]. Nothing here starts a program itself: tests hand in the
 //! recording launcher.
 //!
-//! The editor is VS Code unless `--editor <id>` or `ATLAS_EDITOR` names
-//! another row (the picker is M3 and M6). The choice is process-wide and
-//! fixed at start-up by [`Options::parse_os`](crate::Options::parse_os).
+//! A startup override takes priority over personal settings. The VS Code
+//! route stays available even if installation detection is inconclusive.
+
+mod settings;
+pub use settings::Settings;
 
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use atlas_api::overview::Overview;
 use atlas_api::{ApiError, ErrorCode};
@@ -37,8 +39,6 @@ pub fn launch_failed(editor_name: &str) -> String {
 /// A launcher shared by the commands. Tauri's state holds one of these when
 /// a test or a later story wants to replace the system launcher.
 pub type SharedLauncher = Arc<dyn Launcher + Send + Sync>;
-
-static SELECTED: OnceLock<String> = OnceLock::new();
 
 /// The ids Atlas can start, for the message of an unknown id. Rows that need
 /// a terminal are not offered before M3.
@@ -82,17 +82,6 @@ pub fn resolve_id(flag: Option<&str>, env: Option<&str>) -> Result<String, Strin
     }
 }
 
-/// Fixes the process's editor. The first call wins.
-pub fn set_selected(id: String) {
-    let _ = SELECTED.set(id);
-}
-
-/// The editor in force: the one set at start-up, else VS Code.
-#[must_use]
-pub fn selected() -> &'static str {
-    SELECTED.get().map_or(DEFAULT_EDITOR, String::as_str)
-}
-
 /// The system launcher, for commands that find none in Tauri's state.
 #[must_use]
 pub fn system_launcher() -> SharedLauncher {
@@ -103,6 +92,7 @@ pub fn system_launcher() -> SharedLauncher {
 /// line and column.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
+    root: PathBuf,
     pub path: PathBuf,
     pub line: u32,
     pub column: u32,
@@ -156,6 +146,7 @@ pub fn locate(
     }
     let resolved = resolve(paths, file)?;
     Ok(Place {
+        root: resolved.root,
         path: plain(resolved.path),
         // A symbol opens at its own first line; the code panel's cursor
         // belongs to whatever file it shows, so it applies to files only.
@@ -168,23 +159,18 @@ pub fn locate(
     })
 }
 
-/// Opens `node` in editor `editor_id` through `launcher`.
-///
-/// # Errors
-/// As [`locate`]; `internal` for an editor id that is not a row; `refused`
-/// with [`launch_failed`] when the launcher fails.
+/// Launch only after resolving the node and checking the program against
+/// the same canonical root, including when PATH contains a project folder.
 pub fn open_in_editor(
     paths: &dyn NodePaths,
     launcher: &dyn Launcher,
-    editor_id: &str,
+    editor: &atlas_bridge::EditorRow,
     node: atlas_core::NodeId,
     line: Option<u32>,
     column: Option<u32>,
 ) -> Result<(), ApiError> {
     let place = locate(paths, node, line, column)?;
-    let editor = row(editor_id)
-        .ok_or_else(|| ApiError::new(ErrorCode::Internal, format!("no editor {editor_id}")))?;
-    let launch = render(
+    let mut launch = render(
         editor,
         &Target {
             path: &place.path,
@@ -193,6 +179,14 @@ pub fn open_in_editor(
         },
     )
     .map_err(|_| ApiError::new(ErrorCode::Refused, launch_failed(&editor.name)))?;
+    if let atlas_bridge::Launch::Command { program, .. } = &mut launch {
+        let path = atlas_bridge::program_path(program, Some(&place.root))
+            .ok_or_else(|| refused(&launch_failed(&editor.name)))?;
+        *program = path
+            .into_os_string()
+            .into_string()
+            .map_err(|_| refused(&launch_failed(&editor.name)))?;
+    }
     launcher
         .launch(&launch)
         .map_err(|_| ApiError::new(ErrorCode::Refused, launch_failed(&editor.name)))

@@ -23,7 +23,7 @@ pub enum RowStatus {
     Unverified,
 }
 
-/// A detection rule. Parsed and kept; not evaluated in M1.
+/// A detection rule. Only a hint, never a launch.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Detect {
@@ -102,7 +102,7 @@ pub fn parse_rows(text: &str) -> Result<Vec<EditorRow>, BridgeError> {
     Ok(rows)
 }
 
-fn checked(id: &str, args: Vec<String>) -> Result<Vec<String>, BridgeError> {
+pub(crate) fn checked(id: &str, args: Vec<String>) -> Result<Vec<String>, BridgeError> {
     match args.first() {
         None => return Err(bad(id, "empty command")),
         Some(p) if p.is_empty() => return Err(bad(id, "empty program")),

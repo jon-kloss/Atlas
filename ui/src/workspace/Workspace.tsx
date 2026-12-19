@@ -11,6 +11,7 @@ import {
   useOpenTool,
 } from "../state/selectors";
 import { closeTool, setSearchOpen } from "../state/store";
+import { EditorWarning } from "../editor/EditorPicker";
 import { Inspector } from "../inspector/Inspector";
 import { SearchBox, SearchKey, useSearchReselect } from "../search/SearchBox";
 import { SearchRegion } from "../regions/Regions";
@@ -398,6 +399,7 @@ export default function Workspace({
         <section className="bw-map" aria-label={t.map}>
           <div className="bw-stage">
             <div className="bw-canvas" ref={map} />
+            <EditorWarning />
             <div className="bw-dock">
               <button aria-pressed={page === "Inspect" && !tool} onClick={() => toggle("Inspect")}>
                 {t.pages.Inspect}

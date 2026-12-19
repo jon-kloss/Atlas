@@ -110,7 +110,7 @@ fn suggested_name(table: &ExportTable, format: ExportFormat) -> String {
 /// The dialog plugin is registered when the first export needs it, so the
 /// shell's builder is not touched. Its own commands stay closed to the page:
 /// no capability grants them (the page never opens a dialog itself).
-fn ensure_dialog<R: Runtime>(app: &AppHandle<R>) -> Result<(), ApiError> {
+pub(super) fn ensure_dialog<R: Runtime>(app: &AppHandle<R>) -> Result<(), ApiError> {
     static REGISTERING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = REGISTERING
         .lock()

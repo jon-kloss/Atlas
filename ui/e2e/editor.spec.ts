@@ -47,3 +47,28 @@ test("a failed launch says so in the status area, and can be dismissed", async (
   await notice.getByRole("button", { name: "Dismiss" }).click();
   await expect(notice).toHaveCount(0);
 });
+
+test("a suggestion is optional and the saved target can change", async ({ page, open, shot }) => {
+  await open("inspector");
+  await select(page, id(1));
+  const choose = page.getByRole("button", { name: "Choose default editor" });
+  await expect(choose).toHaveText("Suggested · Zed");
+  await choose.click();
+  const dialog = page.getByRole("dialog", { name: "Choose default editor" });
+  const editor = dialog.getByRole("combobox");
+  await expect(editor).toHaveValue("zed");
+  await expect(editor.locator("option")).toHaveText(["Zed", "VS Code", "Choose an executable…"]);
+  await shot("editor-suggestion");
+  await dialog.getByRole("button", { name: "Save default" }).click();
+  await expect(choose).toHaveText("Editor · Zed");
+  await page.getByTestId("open-in-editor").click();
+  await choose.click();
+  await editor.selectOption("vscode");
+  await dialog.getByRole("button", { name: "Save default" }).click();
+  await expect(choose).toHaveText("Editor · VS Code");
+  await page.keyboard.press("Control+Enter");
+  await expect.poll(() => calls(page)).toEqual([
+    { editor: "zed", node: id(1), line: null, column: null },
+    { editor: "vscode", node: id(1), line: null, column: null },
+  ]);
+});

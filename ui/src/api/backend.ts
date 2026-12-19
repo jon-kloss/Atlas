@@ -9,6 +9,7 @@
 import type {
   ApiError,
   CustomLensLoaded,
+  EditorOptions,
   Envelope,
   ExportFormat,
   ExportOutcome,
@@ -56,6 +57,8 @@ export class ApiFailure extends Error {
 export interface ApiBackend extends LinksApi, BriefingApi, IntrosApi {
   /** The current state, with the `seq` of the last event it reflects. */
   getSnapshot(): Promise<Snapshot>;
+  editorOptions(): Promise<EditorOptions>;
+  setEditor(id: string, args: string[], browse: boolean): Promise<boolean>;
   /**
    * Opens the event stream and resolves with the snapshot it starts from.
    * `onEnvelope` may be called before this resolves, and may be called with
