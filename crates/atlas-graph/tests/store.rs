@@ -38,6 +38,20 @@ fn expected_schema() -> Vec<(&'static str, Vec<&'static str>)> {
         ("edge", vec!["src", "dst", "kind", "confidence", "count"]),
         ("edge_site", vec!["src", "dst", "kind", "file", "line"]),
         (
+            "error_fact",
+            vec![
+                "file",
+                "site",
+                "kind",
+                "symbol",
+                "function_start",
+                "line",
+                "evidence_start",
+                "evidence_end",
+                "handler",
+            ],
+        ),
+        (
             "history",
             vec!["file", "commit_time", "author", "added", "removed"],
         ),

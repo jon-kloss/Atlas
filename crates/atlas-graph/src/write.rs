@@ -307,6 +307,8 @@ impl WriteTx<'_> {
     /// The symbols of file number `file`: metrics and plots of all, rows of
     /// those not in `keep` (all when `None`).
     fn delete_symbols_num(&mut self, file: i64, keep: Option<&HashSet<i64>>) -> Result<()> {
+        // Invalidate all local evidence, including file-level facts.
+        self.clear_error_facts_num(file)?;
         for table in ["metric", "plot"] {
             self.tx
                 .prepare_cached(&format!(
