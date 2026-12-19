@@ -119,7 +119,13 @@
   max-height: 7em;
   overflow-wrap: anywhere;
 }
-.bw-header-ask input,
+.bw-header-ask textarea {
+  resize: none;
+  white-space: pre;
+  scrollbar-width: none;
+  line-height: 18px;
+}
+.bw-header-ask textarea,
 .bw-ask form textarea {
   flex: 1;
   outline: none;

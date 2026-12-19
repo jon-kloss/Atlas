@@ -1,9 +1,15 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import { blocks as t } from "../strings/blocks";
 import { FileList, type Investigation } from "./Investigation";
 import { parseQuestion, type Question, type Suggestion } from "./questions";
 
-export const askShortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ ⇧ K" : "Ctrl Shift K";
+export const askShortcut = t.askShortcut(/Mac|iPhone|iPad/.test(navigator.platform));
+
+function submitOnEnter(e: KeyboardEvent<HTMLTextAreaElement>) {
+  if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+  e.preventDefault();
+  e.currentTarget.form?.requestSubmit();
+}
 
 function Send({ question }: { question: string }) {
   return (
@@ -16,7 +22,7 @@ function Send({ question }: { question: string }) {
   );
 }
 
-function focusField(field: HTMLInputElement | HTMLTextAreaElement | null) {
+function focusField(field: HTMLTextAreaElement | null) {
   if (!field) return;
   field.focus();
   field.setSelectionRange(field.value.length, field.value.length);
@@ -27,7 +33,7 @@ export function HeaderAsk({ state, cancel, close }: {
   cancel: () => void;
   close: () => void;
 }) {
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => focusField(input.current), []);
   return (
     <form className="bw-header-ask"
@@ -51,9 +57,9 @@ export function HeaderAsk({ state, cancel, close }: {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) close();
       }}>
       <b>{t.ask}</b>
-      <input ref={input} aria-label={t.ask} placeholder={t.askHint}
+      <textarea ref={input} rows={1} aria-label={t.ask} placeholder={t.askHint} onKeyDown={submitOnEnter}
         autoComplete="off" value={state.question} onChange={(e) => state.ask(e.target.value)} />
-      <button type="button" aria-label={t.exitAsk} onClick={cancel}>Esc</button>
+      <button type="button" aria-label={t.exitAsk} onClick={cancel}>{t.esc}</button>
       <Send question={state.question} />
     </form>
   );
@@ -119,11 +125,7 @@ export function AskAtlas({ state, context, pick, back, backLabel }: Props) {
       }}>
         <textarea ref={input} rows={2} aria-label={t.ask} placeholder={t.askHint} value={question}
           onChange={(e) => ask(e.target.value)} autoComplete="off"
-          onKeyDown={(e) => {
-            if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
-            e.preventDefault();
-            if (question.trim()) run(parseQuestion(question));
-          }} />
+          onKeyDown={submitOnEnter} />
         <Send question={question} />
       </form>
       <div className="bw-ask-context">
@@ -131,7 +133,7 @@ export function AskAtlas({ state, context, pick, back, backLabel }: Props) {
           <div title={context}>
             <span>{t.askSelection} · {context.slice(0, split)}</span><b>{context.slice(split)}</b>
           </div>
-        ) : <span>{t.askNoSelection}</span>
+        ) : <span>{t.askNoSelection}</span>}
         {back && <button onClick={() => {
           focusQuestion();
           back();

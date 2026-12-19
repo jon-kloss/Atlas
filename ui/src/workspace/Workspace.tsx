@@ -88,7 +88,7 @@ export default function Workspace({
       event.stopPropagation();
       const active = document.activeElement;
       if (active?.closest(".bw-header-ask")) {
-        active.closest(".bw-header-ask")?.querySelector("input")?.focus();
+        active.closest(".bw-header-ask")?.querySelector("textarea")?.focus();
         return;
       }
       askOpener.current = active instanceof HTMLElement && active !== document.body &&

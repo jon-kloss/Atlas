@@ -55,6 +55,8 @@ export const blocks = {
   ask: "Ask Atlas",
   headerAsk: "Ask in the search bar",
   exitAsk: "Exit Ask mode",
+  esc: "Esc",
+  askShortcut: (mac: boolean) => mac ? "⌘ ⇧ K" : "Ctrl Shift K",
   askHint: "Ask about a file or its dependencies…",
   askScope: "Local index · No model connected",
   askBack: "Back to previous file",
