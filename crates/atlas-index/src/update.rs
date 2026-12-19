@@ -714,6 +714,7 @@ impl Updater {
             .map(|&i| should_parse(&files[i], &self.queries))
             .collect();
         let mut writes: Vec<(usize, FileWrite)> = Vec::new();
+        let mut errors = Vec::new();
         let mut new_symbol_ids: Vec<NodeId> = Vec::new();
         let mut gone_symbol_ids: Vec<NodeId> = Vec::new();
         let mut symbols_changed: Vec<NodeId> = Vec::new();
@@ -865,6 +866,11 @@ impl Updater {
                     a.sort_by_key(|r| r.id);
                     b.sort_by_key(|r| r.id);
                     let unchanged = known && a == b;
+                    // Retaining/replacing symbols clears old evidence. When
+                    // their rows match, explicitly replace even an empty set.
+                    if unchanged || !fp.error_facts.is_empty() {
+                        errors.push((id, crate::nodes::error_rows(&fp, &sa.ids)));
+                    }
                     let was_inline = any_test(&a);
                     if !unchanged {
                         symbols_changed.push(id);
@@ -1053,6 +1059,9 @@ impl Updater {
                         .collect();
                     tx.retain_symbols_of(w.row.id, &keep)?;
                 }
+            }
+            for (id, facts) in &errors {
+                tx.replace_error_facts(*id, facts)?;
             }
             if self.text {
                 text::insert(tx, &words)?;

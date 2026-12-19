@@ -5,7 +5,7 @@
 //! [`FileParse`]), and with [`ThreadCtx::refs`] on ([`parse_each_refs`]) the
 //! raw imports and references of each file, unresolved; [`parse_file`] and
 //! [`parse_all`] only count, as in M0, and feed the index benchmark. Nothing
-//! is stored here; no complexity or error graph yet. Project code is never executed (SDD 20):
+//! is stored here. Project code is never executed (SDD 20):
 //! only the grammars compiled into this binary run.
 
 mod bindings;
@@ -13,6 +13,7 @@ pub mod cache;
 pub mod complexity;
 mod driver;
 mod extract;
+mod failure;
 pub mod highlight;
 pub mod lang;
 mod lines;

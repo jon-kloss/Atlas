@@ -14,7 +14,8 @@
 //! Each symbol ends with its complexity (a varint) and the symbols are
 //! followed by the file's (a varint: 0 for none, else the value plus one).
 //!
-//! References follow that, packed because they outnumber symbols
+//! Error facts follow as a count and varint records, then references,
+//! packed because they outnumber symbols
 //! many times: every integer is an unsigned LEB128 varint; the strings
 //! (modules, names, aliases, qualifiers) are written once each in a per-file
 //! table and referred to by index; lines are zigzag deltas from the record
@@ -28,6 +29,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use atlas_core::failure::{ErrorFact, ErrorKind};
 use atlas_core::{
     BindingKind, FileRefs, Import, ImportForm, ImportedName, Lang, ModuleSpan, RefKind, Reference,
     SymbolKind, TypeBinding,
@@ -38,7 +40,7 @@ use crate::{FileParse, LineCounts, ParseOutput, ParseProblem, Span, Symbol};
 
 /// Version of the byte layout below. Part of nothing else: a change here
 /// makes old payloads decode to `None`.
-pub const FORMAT: u8 = 7;
+pub const FORMAT: u8 = 8;
 
 const NO_PARENT: u32 = u32::MAX;
 const TRAILER: usize = 8;
@@ -206,6 +208,16 @@ impl FileParse {
         }
         // The file's complexity: 0 for none, else the value plus one.
         put_var(out, self.complexity.map_or(0, |c| u64::from(c) + 1));
+        put_var(out, self.error_facts.len() as u64);
+        for f in &self.error_facts {
+            out.push(f.kind.value());
+            for v in [f.symbol, f.function, f.handler] {
+                put_var(out, opt_plus_one(v));
+            }
+            for n in [f.site, f.line, f.evidence.0, f.evidence.1] {
+                put_var(out, n.into());
+            }
+        }
         encode_refs(&self.refs, self.macro_invocations, out);
         let sum = XxHash3_64::oneshot(&out[start..]);
         out.extend_from_slice(&sum.to_le_bytes());
@@ -304,6 +316,33 @@ impl FileParse {
             0 => None,
             c => Some(u32::try_from(c - 1).ok()?),
         };
+        let n = r.len(8)?;
+        let mut error_facts = Vec::with_capacity(n);
+        for _ in 0..n {
+            let kind = ErrorKind::from_value(r.u8()?)?;
+            let symbol = r.optional_index(count as u64)?;
+            let function = r.optional_index(outcome.bytes)?;
+            let handler = r.optional_index(outcome.bytes)?;
+            let site = u32::try_from(r.var()?).ok()?;
+            let line = u32::try_from(r.var()?).ok()?;
+            let evidence = (u32::try_from(r.var()?).ok()?, u32::try_from(r.var()?).ok()?);
+            if u64::from(site) >= outcome.bytes
+                || line == 0
+                || evidence.0 >= evidence.1
+                || u64::from(evidence.1) > outcome.bytes
+            {
+                return None;
+            }
+            error_facts.push(ErrorFact {
+                symbol,
+                function,
+                handler,
+                kind,
+                site,
+                line,
+                evidence,
+            });
+        }
         let (refs, macro_invocations) = decode_refs(&mut r, count)?;
         if !r.0.is_empty() {
             return None;
@@ -314,6 +353,7 @@ impl FileParse {
             has_test_marker,
             lines,
             problem,
+            error_facts,
             refs,
             macro_invocations,
             complexity,
@@ -574,6 +614,13 @@ impl Reader<'_> {
     }
     fn var_usize(&mut self) -> Option<usize> {
         usize::try_from(self.var()?).ok()
+    }
+    fn optional_index(&mut self, limit: u64) -> Option<Option<u32>> {
+        match self.var()? {
+            0 => Some(None),
+            i if i <= limit => Some(Some(u32::try_from(i - 1).ok()?)),
+            _ => None,
+        }
     }
     /// A count of items of at least `min` bytes each, checked against what
     /// is left.

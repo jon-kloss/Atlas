@@ -1,0 +1,140 @@
+//! Source evidence only. These fixtures are never executed.
+
+use atlas_core::Lang;
+use atlas_core::failure::ErrorKind::*;
+use atlas_parse::{FileParse, ParseProblem, Queries, ThreadCtx, extract_file};
+
+const LANGS: [Lang; 3] = [Lang::JavaScript, Lang::TypeScript, Lang::Tsx];
+
+#[test]
+fn ordered_local_evidence_and_cache() {
+    let src = r#"async function load() {
+  try { await Promise.reject(reason); }
+  catch (err) { throw err; }
+  Promise.reject(other).catch(() => fallback());
+  return Promise.reject(last);
+}
+function fail() { throw new TypeError(); }
+function value() { return new Error(); }"#;
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    for lang in LANGS {
+        let fp = extract_file(&mut ctx, lang, src.as_bytes());
+        assert_eq!(fp.problem, None);
+        let catch = Some(src.find("catch (").unwrap() as u32);
+        let recovery = Some(src.find("catch(()").unwrap() as u32);
+        let sites: Vec<_> = fp
+            .error_facts
+            .iter()
+            .map(|f| {
+                let (a, b) = f.evidence;
+                let owner = fp.symbols[f.symbol.unwrap() as usize].name.as_str();
+                (
+                    owner,
+                    f.line,
+                    f.kind,
+                    &src[a as usize..b as usize],
+                    f.handler,
+                )
+            })
+            .collect();
+        assert_eq!(
+            sites,
+            [
+                ("load", 2, Await, "Promise.reject(reason)", catch),
+                ("load", 2, Reject, "reason", catch),
+                ("load", 3, Catch, "{ await Promise.reject(reason); }", None),
+                ("load", 3, Rethrow, "err", None),
+                ("load", 4, Reject, "other", recovery),
+                ("load", 4, Recovery, "Promise.reject(other)", None),
+                ("load", 5, Return, "Promise.reject(last)", None),
+                ("load", 5, Reject, "last", None),
+                ("fail", 7, Throw, "new TypeError()", None),
+                ("value", 8, Return, "new Error()", None),
+            ],
+            "{lang:?}"
+        );
+        let mut bytes = Vec::new();
+        fp.encode(&mut bytes);
+        assert_eq!(FileParse::decode(&bytes), Some(fp.clone()));
+        ctx.refs = true;
+        let again = extract_file(&mut ctx, lang, src.as_bytes());
+        assert_eq!(fp.error_facts, again.error_facts);
+        ctx.refs = false;
+    }
+}
+
+#[test]
+fn same_file_is_not_a_handler() {
+    let src = r#"function outer() {
+  try {
+    try { throw first; } catch (e) { throw e; }
+    schedule(() => { throw later; });
+    Promise.reject(floating);
+    return Promise.reject(returned);
+  } catch (e) { throw replacement; }
+  finally { throw cleanup; }
+}
+Promise.reject(one).then(ok, err => { throw err; });
+wrap(Promise.reject(two)).catch(recover);
+Promise.reject(three).catch();
+Promise.reject(four).catch(null);"#;
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    for lang in LANGS {
+        let fp = extract_file(&mut ctx, lang, src.as_bytes());
+        assert_eq!(fp.problem, None);
+        let inner = Some(src.find("catch").unwrap() as u32);
+        let outer = Some(src.find("catch (e) { throw replacement").unwrap() as u32);
+        let then = Some(src.find("then").unwrap() as u32);
+        let sites: Vec<_> = fp
+            .error_facts
+            .iter()
+            .map(|f| (f.line, f.kind, f.handler))
+            .collect();
+        assert_eq!(
+            sites,
+            [
+                (3, Throw, inner),
+                (3, Catch, None),
+                (3, Rethrow, outer),
+                (4, Throw, None),
+                (5, Reject, None),
+                (6, Return, None),
+                (6, Reject, None),
+                (7, Catch, None),
+                (7, Throw, None),
+                (8, Throw, None),
+                (10, Reject, then),
+                (10, Recovery, None),
+                (10, Rethrow, None),
+                (11, Reject, None),
+                (11, Recovery, None),
+                (12, Reject, None),
+                (13, Reject, None),
+            ],
+            "{lang:?}"
+        );
+        assert_ne!(fp.error_facts[0].function, fp.error_facts[3].function);
+    }
+}
+
+#[test]
+fn recovery_does_not_invent_sinks() {
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    for lang in LANGS {
+        for src in [
+            "try { throw bad; } catch (e) {",
+            "Promise.reject(bad).catch(e => { recover(e); }",
+        ] {
+            let fp = extract_file(&mut ctx, lang, src.as_bytes());
+            assert!(matches!(
+                fp.problem,
+                Some(ParseProblem::SyntaxErrors { first_line: 1, .. })
+            ));
+            assert!(fp.outcome.error_nodes);
+            assert!(fp.error_facts.is_empty());
+        }
+    }
+}

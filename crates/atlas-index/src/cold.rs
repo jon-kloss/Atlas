@@ -943,6 +943,7 @@ impl Stages<'_> {
     ) -> Result<()> {
         let l = self.listing;
         let mut file_rows = Vec::with_capacity(batch.len());
+        let mut errors = Vec::new();
         let mut symbols = Vec::new();
         let mut metrics = Vec::with_capacity(batch.len() * 4);
         let mut clear = Vec::new();
@@ -988,6 +989,9 @@ impl Stages<'_> {
             let sa = assign_symbols(id, &l.paths[i], &known, &parsed, &|x| taken.contains(&x));
             taken.extend(sa.ids.iter().copied());
             words.add(id, &fp, &sa.ids);
+            if !fp.error_facts.is_empty() {
+                errors.push((id, crate::nodes::error_rows(&fp, &sa.ids)));
+            }
             symbol_rows(&row, &fp, &sa.ids, &mut symbols);
             parse_metrics(id, &fp, &sa.ids, len, &mut metrics);
             sum.symbols += fp.symbols.len() as u64;
@@ -1015,6 +1019,9 @@ impl Stages<'_> {
             tx.upsert_nodes(&symbols)?;
             for id in &clear {
                 tx.retain_symbols_of(*id, kept.get(id).map_or(&[], Vec::as_slice))?;
+            }
+            for (id, facts) in &errors {
+                tx.replace_error_facts(*id, facts)?;
             }
             text::insert(tx, &words)?;
             tx.set_metrics(&metrics)

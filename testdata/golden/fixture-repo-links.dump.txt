@@ -1,7 +1,7 @@
 atlas-graph-dump 2
 meta landmarks "d01e80355289fcc5,43f1320a4407c0ea,fca434d1a2f6751f,319fc3fe8d32d287,0cb4bf817104925e,e917bc07ca4897a4,0fb22fa826d0ea7b,93e12e1d843cd71b,ab67150010ded3ab,b3b0e9736f445c71"
 meta repo_id "fixture"
-meta schema_version "5"
+meta schema_version "6"
 node 43f1320a4407c0ea File/Doc path="README.md" name="README.md" parent=- file=- lines=0-0 lang=Other flags=- hash=d45110be3c3079620e3750a1ee38106ca830d21c8b7ae9ef8e2bd5a9ad783780
   metrics Loc=4 Bytes=238 TotalLines=5 SymbolCount=0 Reach=0 TestsReaching=0
 node 18f00abea888ae75 Unit/0 path="core" name="core" parent=- file=- lines=0-0 lang=Other flags=- hash=-

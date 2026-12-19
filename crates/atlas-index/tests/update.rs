@@ -390,6 +390,46 @@ fn symbol_ids(s: &IndexSession, file: NodeId) -> BTreeMap<String, NodeId> {
 }
 
 #[test]
+fn catch_deletion_replaces_evidence_even_when_symbol_rows_match() {
+    use atlas_core::failure::ErrorKind::*;
+
+    let r = repo(false);
+    let path = "web/app.ts";
+    let handled = "function load() { try { throw bad; } catch (e) { recover(e); } }";
+    put(&r.root, path, handled);
+    let mut s = open(&r);
+    let file = file_id(&s, path).unwrap();
+    let symbol = symbol_ids(&s, file)["load"];
+    let read = |session: &IndexSession| {
+        session
+            .with_store(|st| st.error_facts(file).unwrap())
+            .unwrap()
+    };
+    let before = read(&s);
+    assert_eq!(before.len(), 2);
+    assert_eq!(before[0].kind, Throw);
+    assert_eq!(before[0].handler, Some(before[1].site));
+    assert_eq!(before[1].kind, Catch);
+    assert!(before.iter().all(|f| f.symbol == Some(symbol)));
+
+    put(&r.root, path, "function load() { throw bad; }");
+    let change = step_fresh(&mut s, &r, changed(&[path]), "remove catch");
+    assert!(change.symbols_changed.is_empty());
+    let after = read(&s);
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].kind, Throw);
+    assert_eq!(after[0].handler, None);
+    assert_eq!(after[0].symbol, Some(symbol));
+
+    put(&r.root, path, handled);
+    step_fresh(&mut s, &r, changed(&[path]), "restore cached catch");
+    assert_eq!(read(&s), before);
+    put(&r.root, path, "function load() { return 0; }");
+    step_fresh(&mut s, &r, changed(&[path]), "remove all evidence");
+    assert!(read(&s).is_empty());
+}
+
+#[test]
 fn opening_an_indexed_repository_changes_nothing() {
     let r = repo(false);
     let s = open(&r);
