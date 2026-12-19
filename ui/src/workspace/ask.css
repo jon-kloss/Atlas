@@ -2,7 +2,7 @@
   container: stage / size;
 }
 .bw-view {
-  right: 146px;
+  right: 14px;
   font-size: 13px;
   font-weight: 500;
 }
@@ -14,41 +14,22 @@
   width: 32px;
   font: 18px var(--font-mono);
 }
-.bw .bw-ask-trigger,
-.bw-ask {
-  position: absolute;
-  right: 14px;
-  border-radius: 9px;
-  background: var(--sheet);
-  border: 1px solid var(--line);
-  box-shadow: 0 5px 19px var(--block-shadow);
-}
-.bw .bw-ask-trigger {
-  top: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 122px;
-  height: 44px;
-  color: var(--mint);
-  font-weight: 600;
-}
-.bw .bw-ask-trigger[aria-expanded="true"] {
-  border-color: var(--mint);
+/* Keep the map beside the answer so its centered target stays visible. */
+@media (width < 1200px) {
+  .bw-pane.bw-ask-pane {
+    position: static;
+    width: clamp(282px, 34vw, 348px);
+  }
 }
 .bw-ask {
   display: flex;
   flex-direction: column;
-  z-index: 5;
-  top: 68px;
-  width: min(390px, 46%);
-  max-height: calc(100% - 82px);
+  flex: 1;
+  min-height: 0;
   overflow: auto;
-  overscroll-behavior: contain;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.5;
-  padding: 0 14px;
+  padding: 0 18px;
 }
 .bw-ask-heading,
 .bw-ask form,
@@ -63,11 +44,10 @@
 .bw-ask-context {
   color: var(--soft);
   font-size: 12px;
-  padding-block: 7px;
+  padding-block: 12px;
 }
-.bw-ask-heading button {
-  font-size: 18px;
-  padding: 0 6px;
+.bw-ask-context {
+  flex-wrap: wrap;
 }
 .bw-ask-context span {
   overflow: hidden;
@@ -79,6 +59,7 @@
   color: var(--mint);
   padding: 2px;
   flex: none;
+  text-align: left;
 }
 .bw-ask form {
   border: 1px solid var(--line);
@@ -106,7 +87,7 @@
 }
 .bw-ask-body {
   border-top: 1px solid var(--line);
-  padding: 10px 0;
+  padding: 14px 0;
   overflow: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
@@ -121,7 +102,7 @@
   display: block;
   width: 100%;
   text-align: left;
-  padding: 7px 6px;
+  padding: 10px 6px;
   overflow-wrap: anywhere;
 }
 .bw-ask-body summary {
@@ -142,7 +123,10 @@
   border-radius: 0;
   gap: 3px;
 }
-.bw-ask-body .bw-row b { font-weight: 500; }
+.bw-ask-body .bw-row b { font-weight: 600; }
+.bw-ask-body .bw-row small { overflow-wrap: anywhere; }
+.bw-ask-body .bw-row:hover small,
+.bw-ask-body .bw-row:focus-visible small { color: var(--mint); }
 .bw-ask-body .bw-activity {
   display: block;
   color: var(--mint);
@@ -160,19 +144,20 @@
   margin-right: 8px;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .bw-ask { animation: bw-ask-open 160ms ease-out; }
   .bw-checking::before { animation: bw-check 800ms linear infinite; }
-  @keyframes bw-ask-open {
-    from { opacity: 0; transform: translateY(-5px); }
-  }
   @keyframes bw-check {
     to { transform: rotate(360deg); }
   }
 }
-@container stage (width < 740px) {
-  .bw-view { left: 14px; right: auto; top: 66px; }
+@container stage (width < 610px) {
+  .bw-view { top: 66px; }
   .bw-dock :is(button, .rail-tool) { padding-inline: 7px; }
 }
-@container stage (width < 615px) {
-  .bw-ask { width: calc(100% - 28px); top: 120px; max-height: calc(100% - 134px); }
+@container stage (width < 720px) {
+  .bw-legend { max-height: calc(50% - 44px); }
+}
+@media (width < 950px) {
+  .bw-ask { padding-inline: 12px; }
+  .bw-ask-pane + .bw-map footer { padding-inline: 8px; }
+  .bw-ask-pane + .bw-map footer span:last-child { display: none; }
 }

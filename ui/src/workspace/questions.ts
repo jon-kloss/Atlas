@@ -15,7 +15,7 @@ export type Question = IndexQuestion | { action: "stack" } | { action: "diff" } 
 const targeted: [FileAction, RegExp][] = [
   ["dependants", /^(?:what|who|which files?) (?:depend(?:s)? on|imports?|calls?|uses?) (.+)$/i],
   ["imports", /^(?:what does|which files? does) (.+?) (?:depend on|import|call|use)$/i],
-  ["imports", /^(?:show )?(?:imports|dependencies|connections) (?:of|for|from) (.+)$/i],
+  ["imports", /^(?:(?:show(?: me)?|what are) )?(?:the )?(?:imports|dependencies|connections) (?:of|for|from) (.+)$/i],
   ["explain", /^explain (.+)$/i],
   ["explain", /^what does (.+?) do$/i],
   ["history", /^(?:show )?history (?:of|for) (.+)$/i],
@@ -37,13 +37,17 @@ export function parseQuestion(input: string): Question {
   const search = phrase.match(/^(?:find|where is|where does|show me|search for)\s+(.+?)(?: happen)?$/i);
   const term = clean(search?.[1] ?? phrase);
   if (search && !/^show me\s+/i.test(phrase)) return { action: "search", term };
-  if ((search || !/\s/.test(term)) && looksLikePath(term)) return { action: "search", term };
+  if (!/\s/.test(term) && looksLikePath(term)) return { action: "search", term };
   for (const [action, pattern] of targeted) {
     const match = phrase.match(pattern);
     if (!match) continue;
     const target = clean(match[1]);
     return /^(?:this|it|this file|the selected file)$/i.test(target) ? { action } : { action, target };
   }
+  // An unrecognised question naming a file must never use the current
+  // selection as the target of a broad keyword command.
+  if (phrase.split(/\s+/).some((word) => looksLikePath(clean(word.replace(/[.,;:!]$/, "")))))
+    return { action: "search", term };
   if (/^trace a stack\??$/i.test(q)) return { action: "stack" };
   if (/^review a diff\??$/i.test(q)) return { action: "diff" };
   if (/^write this down\??$/i.test(q)) return { action: "note" };

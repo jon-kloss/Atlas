@@ -13,6 +13,7 @@ import { problemsLabel } from "../regions/status/status";
 export type Page = keyof typeof t.pages;
 type PinnedNote = Item & { text: string };
 const sessionNotes = new Map<string, PinnedNote[]>();
+const empty = result("");
 type InvestigationQuery = Query & { city: City; loading: string; origin?: string };
 type MapTarget = { open: boolean; partial: boolean; select: (id: string) => void };
 
@@ -22,10 +23,16 @@ export function useInvestigation(
 ) {
   const [question, setQuestion] = useState("");
   const [query, setQuery] = useState<InvestigationQuery>();
-  const [local, setLocal] = useState<Answer>(() => result(""));
+  const [local, setLocal] = useState<{ city?: City; answer: Answer }>();
+  const [editing, setEditing] = useState(false);
   const stale = query && query.city !== city;
   const { answer: remote, settled, checking } = useQuery(stale ? undefined : query, query?.loading ?? t.checking, t.unavailable);
-  const answer = stale ? result(t.askUpdated) : remote ?? local;
+  // Keep completed evidence for Notes and Share while a new draft hides
+  // the old answer. Graph changes invalidate both through the same query.
+  const outdated = stale || (!query && local && local.city !== city);
+  const response = outdated ? result(t.askUpdated) : remote ?? local?.answer ?? empty;
+  const evidence = outdated || (query && !settled) ? empty : response;
+  const answer = editing ? empty : response;
   // A graph refresh can replace evidence, but only the original, still open
   // submission can move the map. Reopening the panel never replays a jump.
   const pending = useRef(false);
@@ -44,8 +51,8 @@ export function useInvestigation(
 
   function ask(text: string) {
     cancelNavigation();
-    setQuery(undefined);
-    if (local.title) setLocal(result(""));
+    if (!settled) setQuery(undefined);
+    setEditing(true);
     setQuestion(text);
   }
 
@@ -57,7 +64,8 @@ export function useInvestigation(
   function reply(value: Answer) {
     pending.current = false;
     setQuery(undefined);
-    setLocal(value);
+    setEditing(false);
+    setLocal({ answer: value, city });
     show("Ask");
   }
 
@@ -68,13 +76,15 @@ export function useInvestigation(
       return show("Debug");
     }
     if (q.action === "note") {
-      draft(answer.title);
+      draft(evidence.title);
       return show("Notes");
     }
     if (!city) return reply(result(t.askHelp));
     const graph = needsLinks(q);
     const loading = graph ? t.askLinks : q.action === "history" ? t.askHistory :
       q.action === "explain" ? t.askOverview : t.askPaths;
+    setEditing(false);
+    setLocal(undefined);
     pending.current = page === "Ask";
     if (page !== "Ask") setQuestion("");
     setQuery({ city, graph, loading, origin: current?.id, run: () => answerFor(city, current, q, map?.partial) });
@@ -98,7 +108,7 @@ export function useInvestigation(
 
   return {
     question, ask, submit, answer, input, paste, diff, review, locate, note, draft, notes, pin,
-    checking, cancelNavigation,
+    evidence, checking: !editing && checking, cancelNavigation,
     missing: () => reply(result(t.missing)),
   };
 }
@@ -185,7 +195,7 @@ export function InvestigationPanel({ page, state, pick, path, file, inspect }: P
       ))}
     </>
   );
-  if (page === "Share") return <Share notes={notes} path={path} answer={answer} />;
+  if (page === "Share") return <Share notes={notes} path={path} answer={state.evidence} />;
   return (
     <>
       <p>{t.local}</p>

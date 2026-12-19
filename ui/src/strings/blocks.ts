@@ -54,7 +54,6 @@ export const blocks = {
   more: (n: number) => `Show more (${number(n)})`,
   ask: "Ask Atlas",
   askHint: "Ask about a file or its dependencies…",
-  askClose: "Close Ask Atlas",
   askScope: "Local index · No model connected",
   askBack: "Back to previous file",
   askReturn: "Back to previous view",

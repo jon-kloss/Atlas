@@ -19,7 +19,7 @@ test("the idle map keeps file labels stable through a pointer press", async ({ p
   await shot("blocks-file-labels");
   await label.click({ delay: 100 });
   await expect(page.locator(".bw-pane")).toContainText("src/main.rs");
-  await page.getByRole("button", { name: "Ask Atlas", exact: true }).click();
+  await page.getByRole("button", { name: "Ask", exact: true }).click();
   await page.getByRole("button", { name: "Explain this file" }).click();
   await expect(page.locator(".bw-ask [role=status]")).toContainText("src/main.rs");
   await page.getByRole("button", { name: "Debug", exact: true }).click();
@@ -38,7 +38,7 @@ test("block map connects visible files, the inspector, local questions and a pau
   await expect(canvas).toBeVisible();
   const ask = page.getByRole("textbox", { name: "Ask Atlas" });
   await expect(ask).toHaveCount(0);
-  await expect(button("Ask Atlas")).toBeInViewport();
+  await expect(button("Ask")).toBeInViewport();
   await shot("blocks-repository");
   await page.keyboard.press("Control+f");
   await page.getByLabel("Filter file paths").fill("crates/cli/tests/args_binary.rs");
@@ -49,11 +49,11 @@ test("block map connects visible files, the inspector, local questions and a pau
   await page.getByLabel("Note", { exact: true }).fill("Check the arguments");
   await button("Pin note").click();
   await expect(pane).toContainText("Check the arguments");
-  await button("Ask Atlas").click();
+  await button("Ask").click();
   await ask.fill("Largest files");
   await ask.press("Enter");
-  await expect(page.locator(".bw-ask .bw-row")).toHaveCount(10);
-  await expect(pane).toHaveCount(0);
+  await expect(pane.locator(".bw-ask .bw-row")).toHaveCount(10);
+  await expect(pane).toHaveAttribute("aria-label", "Ask Atlas");
   await button("Flows").click();
   await pane.getByLabel("From", { exact: true }).fill("Cargo.toml");
   await pane.getByLabel("To", { exact: true }).fill(".github/workflows/ci.yml");

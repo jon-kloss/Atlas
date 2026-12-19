@@ -100,4 +100,6 @@ test("typed questions have deterministic actions independently of button labels"
   assert.deepEqual(parseQuestion(term), { action: "search", term });
   assert.deepEqual(parseQuestion("show me around"), { action: "tour" });
   assert.deepEqual(parseQuestion("show me imports"), { action: "imports" });
+  assert.deepEqual(parseQuestion("What are the imports of src/main.ts?"), { action: "imports", target: "src/main.ts" });
+  assert.equal(parseQuestion("List missing.rs imports please").action, "search");
 });

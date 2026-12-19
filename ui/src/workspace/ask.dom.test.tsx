@@ -95,6 +95,34 @@ test("a partial file name cannot silently become a query target", async () => {
   expect(select).not.toHaveBeenCalled();
 });
 
+test("an unresolved file in an imports question cannot query the current selection", async () => {
+  const read = vi.spyOn(api, "getConnections").mockImplementation(mock.getConnections);
+  const { result, select } = setup();
+  act(() => result.current.submit(parseQuestion("What are the imports of missing.rs?")));
+  await waitFor(() => expect(result.current.answer.title).toBe(t.notMapped("missing.rs")));
+  expect(read).not.toHaveBeenCalled();
+  expect(select).not.toHaveBeenCalled();
+});
+
+test("drafting a question keeps completed evidence for notes and Share until invalidated", async () => {
+  vi.spyOn(api, "getBlastRadius").mockImplementation(mock.getBlastRadius);
+  const { result } = setup();
+  act(() => result.current.submit({ action: "dependants" }));
+  await waitFor(() => expect(result.current.answer.items).toHaveLength(1));
+  const answer = result.current.answer;
+  act(() => result.current.ask("Write this down"));
+  act(() => result.current.submit(parseQuestion(result.current.question)));
+  expect(result.current.note).toBe(answer.title);
+  expect(result.current.evidence.items).toEqual(answer.items);
+  act(() => {
+    result.current.ask(t.suggestions.note);
+    result.current.submit({ action: "note" });
+  });
+  expect(result.current.evidence.items).toEqual(answer.items);
+  phase("updating", 1);
+  expect(result.current.evidence.items).toHaveLength(0);
+});
+
 test("editing a completed question clears its result and highlighted evidence", async () => {
   const { result } = setup();
   act(() => result.current.submit({ action: "largest" }));

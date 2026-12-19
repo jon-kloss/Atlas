@@ -1,33 +1,40 @@
 import { expect, test } from "./fixtures";
 
-test("Ask expands on the map, visits a file, and leaves global search separate", async ({ page, shot }) => {
+test("Ask opens on the left rail, visits a file and leaves the map and global search usable", async ({ page, shot }) => {
   await page.setViewportSize({ width: 1024, height: 640 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/?mock=search&blocks");
   const canvas = page.getByLabel("Interactive file blocks");
   await expect(canvas).toHaveAttribute("data-buildings", /^[1-9]/);
-  const trigger = page.getByRole("button", { name: "Ask Atlas", exact: true });
-  const panel = page.getByRole("region", { name: "Ask Atlas", exact: true });
+  const rail = page.getByRole("navigation", { name: "Workspace" });
+  const trigger = rail.getByRole("button", { name: "Ask", exact: true });
+  const panel = page.getByRole("complementary", { name: "Ask Atlas", exact: true });
   const input = panel.getByRole("textbox");
   const caretAtEnd = () => input.evaluate((el: HTMLInputElement) =>
     el.selectionStart === el.value.length && el.selectionEnd === el.value.length);
   const camera = () => canvas.evaluate(({ dataset: d }) => [d.x, d.z, d.zoom]);
   const home = await camera();
-  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect(trigger).toHaveAttribute("aria-pressed", "false");
+  await expect(trigger).toHaveAttribute("title", "Ask Atlas");
+  await expect(rail.getByRole("button").nth(1)).toHaveText("Ask");
   await expect(input).toHaveCount(0);
-  await shot("ask-collapsed");
+  await shot("ask-rail-collapsed");
   const legend = page.getByLabel("Map legend");
   await legend.click();
   await trigger.focus();
   await trigger.press("Enter");
   await expect(input).toBeFocused();
   await expect(panel).toContainText("Local index");
-  await expect(legend).toHaveCount(0);
+  await expect(trigger).toHaveAttribute("aria-pressed", "true");
+  await expect(legend).toBeVisible();
   await expect(panel).toBeInViewport({ ratio: 1 });
-  const bounds = (await panel.boundingBox())!;
-  const map = (await canvas.boundingBox())!;
-  expect(bounds.x).toBeGreaterThan(map.x + map.width / 2);
-  await shot("ask-expanded");
+  const mapBesideAsk = async () => {
+    const bounds = (await panel.boundingBox())!;
+    const map = (await canvas.boundingBox())!;
+    return bounds.x + bounds.width <= map.x + 1 && map.width > 400;
+  };
+  await expect.poll(mapBesideAsk).toBe(true);
+  await shot("ask-rail-expanded");
   await input.fill("Where is crates/cli/tests/args_binary.rs?");
   await input.press("Enter");
   const file = "crates/cli/tests/args_binary.rs";
@@ -37,20 +44,26 @@ test("Ask expands on the map, visits a file, and leaves global search separate",
   await expect(input).toBeFocused();
   expect(await caretAtEnd()).toBe(true);
   await expect.poll(camera).not.toEqual(home);
-  await expect(page.locator(".bw-pane")).toHaveCount(0);
-  await shot("ask-navigated");
+  await expect(page.locator(".bw-pane")).toHaveCount(1);
+  await shot("ask-rail-navigated");
 
   await page.setViewportSize({ width: 800, height: 600 });
   const dock = (await page.locator(".bw-dock").boundingBox())!;
   const view = (await page.locator(".bw-view").boundingBox())!;
-  const narrowPanel = (await panel.boundingBox())!;
+  await expect.poll(mapBesideAsk).toBe(true);
   const narrowMap = (await canvas.boundingBox())!;
+  const centerY = narrowMap.y + narrowMap.height / 2;
   expect(dock.y + dock.height).toBeLessThanOrEqual(view.y);
-  expect(view.x + view.width).toBeLessThan(narrowPanel.x);
-  expect(narrowPanel.x).toBeGreaterThan(narrowMap.x + narrowMap.width / 2);
+  expect(view.x + view.width).toBeLessThanOrEqual(narrowMap.x + narrowMap.width);
+  expect(view.y + view.height).toBeLessThan(centerY);
+  const legendBounds = (await page.locator(".bw-legend").boundingBox())!;
+  expect(legendBounds.y).toBeGreaterThan(centerY);
+  await expect(legend).toBeInViewport();
+  await expect(page.locator(".bw-legend > details")).toHaveAttribute("open", "");
+  await expect.poll(camera).not.toEqual(home);
   await expect(panel.locator(".bw-row").first()).toBeInViewport({ ratio: 1 });
   await expect(panel.locator(".bw-row").first()).toContainText(file);
-  await shot("ask-narrow-result");
+  await shot("ask-rail-narrow-result");
 
   const context = panel.locator(".bw-ask-context");
   const back = panel.getByRole("button", { name: "Back to previous view" });
@@ -91,8 +104,14 @@ test("Ask expands on the map, visits a file, and leaves global search separate",
   await expect(input).toBeFocused();
   expect(await caretAtEnd()).toBe(true);
   await expect(panel).toBeInViewport({ ratio: 1 });
-  await shot("ask-light-choices");
-  await panel.locator(".bw-row").first().click();
+  await shot("ask-rail-light-choices");
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await expect.poll(mapBesideAsk).toBe(true);
+  await shot("ask-rail-desktop-choices");
+  await panel.locator(".bw-row").first().press("Enter");
   await expect(page.locator(".bw-pane")).toBeVisible();
   await expect(panel).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Close panel" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
 });

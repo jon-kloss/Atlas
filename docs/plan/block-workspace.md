@@ -7,7 +7,7 @@
 Build both layers as described in [AGENTS.md](../../AGENTS.md). Open a repository in overlay mode. To try the same files every time, use `testdata/fixture-repo`. The browser preview uses a separate mock index.
 
 1. Zoom toward a folder. Switch the label control to Files, then use Files in view to filter visible paths. Select a block or a filename to open the inspector. Use the normal repository search to look outside the viewport.
-2. Open **Ask Atlas** inside the map. In `testdata/fixture-repo`, type `Where is core/src/lib.rs?` or choose **Explain this file** with a file selected. Use a result to inspect its source. Press Escape to return to the map controls. The search field in the header still opens with Ctrl K or Cmd K.
+2. Select **Ask** below **Outline** in the left rail. In `testdata/fixture-repo`, type `Where is core/src/lib.rs?` or choose **Explain this file** with a file selected. Use a result to inspect its source. Press Escape to close Ask and return focus to the rail. The search field in the header still opens with Ctrl K or Cmd K.
 3. Open Flows and choose two indexed files. The arrows describe dependency direction. Atlas checks the reverse direction when no forward path exists. Follow the steps or play the path. Closing the panel pauses playback. In the search mock, trace `Cargo.toml` to `.github/workflows/ci.yml` and swap the endpoints to try a long cycle.
 4. Pin a note and export the investigation from Share. Notes are in memory for this session. JSON exports can include repository paths and note text. Review them before sharing.
 5. Use Native map for the original map and Block map to return.
