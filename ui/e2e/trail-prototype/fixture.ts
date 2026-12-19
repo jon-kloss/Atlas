@@ -48,7 +48,7 @@ export function fixture(large: boolean) {
   function call(a: number, b: number, confidence: Confidence, line: number, code: string, column = 1) {
     sites.push({ from: ends[a], to: ends[b], kind: "Calls", confidence, line, column, code });
   }
-  call(0, 1, "resolved", 8, "order::submit(req)");
+  call(0, 1, "resolved", 8, "order::submit(req)", 8);
   call(1, 2, "exact", 14, "card.save(); card.save();", 6);
   sites[1].recorded = "2026-12-10";
   call(1, 2, "exact", 14, "card.save(); card.save();", 19);
@@ -60,7 +60,7 @@ export function fixture(large: boolean) {
   call(1, 4, "possible", 21, "dispatch(event)");
   function dependency(from: FileNode, to: FileNode, line: number, code: string) {
     sites.push({ from: { file: from }, to: { file: to }, kind: "Imports",
-      confidence: "resolved", line, column: 1, code });
+      confidence: "resolved", line, column: code.lastIndexOf("::") + 3, code });
   }
   dependency(files[1], files[5], 2, "use cards::driver;");
   if (large) {
@@ -70,14 +70,26 @@ export function fixture(large: boolean) {
   }
   const starts: Selection[] = [
     ...Array.from(new Set(files.map(f => f.service)), service => ({ service })),
-    ...Array.from(new Set(files.slice(0, 8).map(f => f.module)), module => ({ module })),
-    ...files.slice(0, 8).map(file => ({ file })),
     ...ends.filter(e => e.symbol),
+    ...Array.from(new Set(files.map(f => f.module)), module => ({ module })),
   ];
-  return { city: layoutCity(files), files, sites, starts, initial: ends[1], hub: large ? files[7] : undefined };
+  return { city: layoutCity(files), files, sites, starts, initial: ends[1],
+    missing: files[5], hub: large ? files[7] : undefined };
 }
 
 export type Graph = ReturnType<typeof fixture>;
+
+// Bound the menu even for an empty search. Each kind gets its own quota.
+export function origins(graph: Graph, query: string) {
+  const needle = query.trim().toLowerCase();
+  const matches = (s: string) => s.toLowerCase().includes(needle);
+  const result = graph.starts.filter(n => matches(name(n))).slice(0, 24);
+  for (const file of graph.files) {
+    if (matches(file.path)) result.push({ file });
+    if (result.length === 48) break;
+  }
+  return result;
+}
 
 function contains(selection: Selection, end: End) {
   if ("service" in selection) return end.file.service === selection.service;

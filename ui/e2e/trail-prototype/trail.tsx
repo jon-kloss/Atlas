@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { createScene, type MapView } from "../../src/workspace/scene";
 import { ribbons } from "../../src/workspace/scenePlan";
 import { Branches } from "./branches";
-import { display, fixture, name, neighbours, peer, type Direction, type Grain, type Selection, type Site } from "./fixture";
+import { display, fixture, name, neighbours, origins, peer, type Direction, type Grain, type Selection, type Site } from "./fixture";
 import "../../src/styles/fonts.css";
 import "../../src/styles/tokens.css";
 import "../../src/styles/base.css";
@@ -42,6 +42,8 @@ function Trail({ large, resize }: { large: boolean; resize: () => void }) {
   const [possible, setPossible] = useState(false);
   const [hubs, setHubs] = useState(false);
   const [source, inspect] = useState<Site>();
+  const [filter, setFilter] = useState("");
+  const choices = useMemo(() => origins(graph, filter), [graph, filter]);
   const [steps, setSteps] = useState<Step[]>([{ node: graph.initial, flat: false, grain: "Method" }]);
   const [at, setAt] = useState(0);
   const { node, flat, grain, via } = steps[at];
@@ -53,6 +55,7 @@ function Trail({ large, resize }: { large: boolean; resize: () => void }) {
     requestAnimationFrame(() => heading.current?.focus());
   }
   function start(selection: Selection) {
+    setFilter("");
     const file = "file" in selection;
     setSteps([{ node: selection, flat, grain: file ? selection.symbol ? "Method" : "File"
       : "service" in selection ? "Service" : "Module" }]);
@@ -60,12 +63,31 @@ function Trail({ large, resize }: { large: boolean; resize: () => void }) {
     scene.current?.center(file ? graph.city.byId.get(selection.file.id) : undefined);
     focus();
   }
-  const pick = useRef(start);
-  useLayoutEffect(() => { pick.current = start; });
+  function navigate(delta: -1 | 1) {
+    if (!source && steps[at + delta]) jump(at + delta);
+  }
+  const actions = useRef({ start, navigate });
+  useLayoutEffect(() => { actions.current = { start, navigate }; });
+  useLayoutEffect(() => {
+    function shortcut(e: KeyboardEvent) {
+      if (source || e.ctrlKey || e.metaKey || e.shiftKey ||
+        (e.target instanceof Element && e.target.closest("input, select, dialog"))) return;
+      if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        navigate(e.key === "ArrowLeft" ? -1 : 1);
+      } else if (!e.altKey && e.key === "2" && !flow) {
+        setSteps(update({ flat: !flat }));
+      } else return;
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    window.addEventListener("keydown", shortcut, true);
+    return () => window.removeEventListener("keydown", shortcut, true);
+  });
   useLayoutEffect(() => {
     try {
       scene.current = createScene(host.current!, graph.city,
-        id => pick.current({ file: graph.files[Number(id)] }), () => {}, () => setFailed(true));
+        id => actions.current.start({ file: graph.files[Number(id)] }), () => {}, () => setFailed(true),
+        undefined, undefined, delta => actions.current.navigate(delta));
     } catch {
       setFailed(true);
     }
@@ -108,9 +130,12 @@ function Trail({ large, resize }: { large: boolean; resize: () => void }) {
     <header>
       <strong>Atlas</strong> Trail study
       <button onClick={resize}>{large ? "65,536 files" : "8 files"} ⇄</button>
-      <label>Start at <select value="" onChange={e => start(graph.starts[Number(e.target.value)])}>
-        <option value="" disabled>Choose a new origin</option>
-        {graph.starts.map((n, i) => <option key={i} value={i}>
+      {large && <input type="search" aria-label="Filter origins" placeholder="Filter origins" value={filter}
+        onChange={e => setFilter(e.target.value)}
+        onKeyDown={e => { if (e.key === "Enter" && choices.length === 1) start(choices[0]); }} />}
+      <label>Start at <select value="" onChange={e => start(choices[Number(e.target.value)])}>
+        <option value="" disabled>{!choices.length ? "No matches" : choices.length === 48 ? "First 48 matches" : "Choose a new origin"}</option>
+        {choices.map((n, i) => <option key={i} value={i}>
           {"service" in n ? "Service" : "module" in n ? "Module" : n.symbol ? "Symbol" : "File"} · {name(n)}
         </option>)}
       </select></label>
@@ -144,12 +169,12 @@ function Trail({ large, resize }: { large: boolean; resize: () => void }) {
         </div>
       </div>
       <div className="explore">
-        <div className="current">
+        <div className="current" data-incoming={links.incoming.length} data-outgoing={links.outgoing.length}>
           <small>Step {at + 1} · {grain} view</small>
           <h1 ref={heading} tabIndex={-1}>{name(node)}</h1>
           {via && <button onClick={() => inspect(via.site)}>Last site · {via.site.from.file.path}:{via.site.line}:{via.site.column}</button>}
           {via?.site.confidence === "possible" && !possible && <small>Historical Possible hop · filtered from results</small>}
-          {"file" in node && node.file === graph.files[5] &&
+          {"file" in node && node.file === graph.missing &&
             <small>Missing symbol · file-level evidence only. External SDK internals unavailable.</small>}
           {trail.length === 40 && <small>40 steps · collapse or return to continue.</small>}
         </div>
