@@ -224,8 +224,12 @@ pub fn save(cache_dir: &Path, layout: &Layout) -> Result<(), String> {
 /// The plan tree of `graph`, as [`place`] builds it.
 #[must_use]
 pub fn plan_tree(graph: &Graph, repo_name: &str) -> ContainerIn {
+    district_plan(graph, repo_name).tree
+}
+
+pub(super) fn district_plan(graph: &Graph, repo_name: &str) -> atlas_layout::DistrictPlan {
     let (files, units) = plan_input(graph);
-    plan_tree_named(&files, &units, &Grouping::default(), repo_name).tree
+    plan_tree_named(&files, &units, &Grouping::default(), repo_name)
 }
 
 /// Writes the personal lock alone, after live changes moved plots (#141).

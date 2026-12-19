@@ -474,6 +474,7 @@ pub async fn list_ranked_files<R: Runtime>(
 /// A raw body of little-endian file ids, as for set_highlight. The
 /// x-atlas-view header is a JSON pair [lens, theme]. Each nodeList row
 /// carries the sRGB colour label (#RRGGBB) and normalised block height.
+/// Flags match BuildingFlags: bit 4 is a hub and bit 5 is a landmark.
 #[tauri::command]
 pub async fn get_block_metrics<R: Runtime>(
     app: tauri::AppHandle<R>,

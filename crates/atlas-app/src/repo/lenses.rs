@@ -13,7 +13,7 @@ use atlas_graph::Graph;
 use atlas_scene::CustomValues;
 use atlas_scene::from_graph::{LensExtras, OwnedSceneInput, lens_values_with};
 use atlas_scene::lens::git::MAX_OWNERS;
-use atlas_scene::{ClassColour, LegendScale};
+use atlas_scene::{BuildingFlags, ClassColour, LegendScale};
 
 use super::windows::GitData;
 
@@ -59,10 +59,12 @@ impl BlockSource {
             .filter_map(|&id| {
                 let building = self.input.building_of(self.graph.ix(id)?)?;
                 let (height, colour) = styles.get(building)?;
+                let flags = self.input.source.files.get(building as usize)?.flags;
+                let marks = BuildingFlags::HUB | BuildingFlags::LANDMARK;
                 Some(atlas_api::frame::NodeRow {
                     id: id.0,
                     kind: atlas_api::NodeKind::File,
-                    flags: 0,
+                    flags: (flags.0 & marks.0) as u8,
                     value: height,
                     name: hex(colour),
                 })

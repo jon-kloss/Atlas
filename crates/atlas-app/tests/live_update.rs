@@ -49,7 +49,7 @@ impl Main {
         for u in got {
             match u {
                 RepoUpdate::Index(s) => self.phases.push(s.phase),
-                RepoUpdate::Scene(_) => self.scenes += 1,
+                RepoUpdate::Scene(..) => self.scenes += 1,
                 RepoUpdate::Live(l) => self.live = Some(l.on),
                 RepoUpdate::Changed(c) => self.changes.push(c),
                 RepoUpdate::Links(l) => self.links.push(l),

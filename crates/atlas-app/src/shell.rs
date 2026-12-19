@@ -1380,8 +1380,11 @@ impl MainThreadState {
     fn frame_inner(&mut self) {
         self.flush_overlay_update();
         // Click thresholds are in logical pixels (#131).
-        self.controller
-            .set_scale(self.window.scale_factor().unwrap_or(1.0));
+        let scale = self.window.scale_factor().unwrap_or(1.0);
+        self.controller.set_scale(scale);
+        if let Some(map) = self.map.as_mut() {
+            map.set_label_display_scale(scale as f32);
+        }
         self.handle_input();
         self.handle_forwarded();
         self.dirty |= self.pointer_frame();
