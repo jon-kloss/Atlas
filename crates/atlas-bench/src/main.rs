@@ -340,9 +340,11 @@ fn run_findability() -> Result<()> {
     }
     let dir = match cli.dir {
         Some(d) => d,
-        None => findability::kit_dir(&std::env::current_dir()?, &cli.milestone).ok_or_else(|| {
-            anyhow::anyhow!("not inside the Atlas workspace; give the kit folder with --dir")
-        })?,
+        None => {
+            findability::kit_dir(&std::env::current_dir()?, &cli.milestone).ok_or_else(|| {
+                anyhow::anyhow!("not inside the Atlas workspace; give the kit folder with --dir")
+            })?
+        }
     };
     let lines = if cli.milestone == "m3" {
         findability::m3::check(&dir, cli.repos.as_deref())?.lines()

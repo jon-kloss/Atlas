@@ -79,18 +79,26 @@ impl Tasks {
     fn set(&self, id: &str) -> Result<&TaskSet> {
         self.sets.iter().find(|s| s.id == id).context("unknown set")
     }
+
+    fn substitute(&self, primary: &TaskSet) -> Result<&TaskSet> {
+        let id = primary.substitute.as_deref().context("no substitute")?;
+        self.set(id)
+    }
 }
 
 fn sheet(tasks: &Tasks, slot: &Slot) -> Result<String> {
     let mut text = format!("# {}\n\n{}\n", slot.participant, super::order_line(slot));
     for (i, block) in slot.order.iter().enumerate() {
         let primary = tasks.set(&block.set)?;
-        let sub = tasks.set(primary.substitute.as_deref().context("missing substitute")?)?;
+        let sub = tasks.substitute(primary)?;
         let mode = block.mode.as_str().to_uppercase();
         text.push_str(&format!("\n## Block {} in {mode}\n", i + 1));
         for set in [primary, sub] {
             let role = if set.primary { "Primary" } else { "Substitute" };
-            text.push_str(&format!("\n{role} **{}** at `{}`\n\n", set.repo, set.commit));
+            text.push_str(&format!(
+                "\n{role} **{}** at `{}`\n\n",
+                set.repo, set.commit
+            ));
             for (n, target) in set.targets.iter().enumerate() {
                 text.push_str(&format!("{}. `{}.txt`\n", n + 1, target.id));
             }
@@ -136,7 +144,10 @@ fn check_session(s: &Session, tasks: &Tasks) -> Result<usize> {
         .iter()
         .find(|slot| slot.participant == s.participant)
         .context("participant must be P1 to P5")?;
-    ensure!(s.developer && s.preflight, "eligibility or preflight failed");
+    ensure!(
+        s.developer && s.preflight,
+        "eligibility or preflight failed"
+    );
     ensure!(super::is_date(&s.date), "invalid date");
     let commit = super::parse_commit(&s.atlas_commit)
         .ok()
@@ -157,7 +168,7 @@ fn check_session(s: &Session, tasks: &Tasks) -> Result<usize> {
     for (block, attempts) in slot.order.iter().zip(s.attempt.chunks_exact(3)) {
         let mut set = tasks.set(&block.set)?;
         if s.familiar_with.contains(&set.repo) {
-            set = tasks.set(set.substitute.as_deref().context("missing substitute")?)?;
+            set = tasks.substitute(set)?;
             ensure!(
                 !s.familiar_with.contains(&set.repo),
                 "both repositories in a block are familiar"
