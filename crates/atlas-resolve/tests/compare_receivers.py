@@ -112,3 +112,7 @@ if __name__ == "__main__":
         names[k[1]] for k in before if before[k] == "Likely" and after.get(k) == "Possible"
     )
     print("Likely to Possible:", moved.most_common(20))
+    print("QuerySet moves:", {k: v for k, v in moved.items() if k.startswith("QuerySet.")})
+    for method in ("QuerySet.annotate", "QuerySet.order_by"):
+        edges = [k for k in before if names[k[1]] == method]
+        print(method, "transitions:", Counter((before[k], after.get(k)) for k in edges))

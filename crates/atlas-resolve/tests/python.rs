@@ -639,29 +639,49 @@ fn unit_only_method_rule_leaves_other_name_matches_alone() {
         ("pyproject.toml", ""),
         (
             "model.py",
-            "class Map:
-    def repaint(self):
+            "class QuerySet:
+    def annotate(self):
+        pass
+
+    def order_by(self):
+        pass
+
+    def get(self):
+        pass
+
+    def discard(self):
+        pass
+
+    def strip(self):
         pass
 
 def local(view):
-    view.repaint()
+    view.get()
 
-def build_map():
+def append():
     pass
 ",
         ),
         (
             "draw.py",
             "def draw(view):
-    view.repaint()
-    view.build_map()
+    view.annotate()
+    view.order_by()
+    view.get()
+    view.discard()
+    view.strip()
+    view.append()
 ",
         ),
     ]);
     for call in [
-        "Calls Possible draw.py#draw -> model.py#Map.repaint",
-        "Calls Likely model.py#local -> model.py#Map.repaint",
-        "Calls Likely draw.py#draw -> model.py#build_map",
+        "Calls Likely draw.py#draw -> model.py#QuerySet.annotate",
+        "Calls Likely draw.py#draw -> model.py#QuerySet.order_by",
+        "Calls Possible draw.py#draw -> model.py#QuerySet.get",
+        "Calls Possible draw.py#draw -> model.py#QuerySet.discard",
+        "Calls Possible draw.py#draw -> model.py#QuerySet.strip",
+        "Calls Likely model.py#local -> model.py#QuerySet.get",
+        "Calls Likely draw.py#draw -> model.py#append",
     ] {
         assert!(has(&e, call), "{e:#?}");
     }

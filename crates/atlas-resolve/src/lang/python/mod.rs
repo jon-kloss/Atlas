@@ -38,9 +38,9 @@
 //!   in the class's method resolution order. When it gives up, `self.x()`
 //!   and `cls.x()` resolve to a member of the nearest enclosing class of
 //!   the same file, and other calls go on to the core's fallbacks.
-//!   A unique method reached only through unit membership is Possible
-//!   for a qualified call: `x.extend()` may be a builtin list operation
-//!   even if only one class in the unit defines `extend` (issue #585).
+//!   For a qualified call, a unique method reached only through unit
+//!   membership is Possible if its name also belongs to a common builtin
+//!   type: `x.extend()` may be a list operation (issue #585).
 //!   A function or class defined inside a function or method is never a
 //!   target of those fallbacks, from a file of any language (issue #461):
 //!   only the same-file step reaches it.
@@ -225,6 +225,91 @@ fn fits(r: RefKind, k: SymbolKind) -> bool {
     }
 }
 
+/// Public methods of Python's list, dict, set and str. A collision weakens
+/// a name-only guess, but does not establish that the receiver is a builtin.
+/// See https://docs.python.org/3/library/stdtypes.html.
+fn is_builtin_method(name: &str) -> bool {
+    matches!(
+        name,
+        "append"
+            | "clear"
+            | "copy"
+            | "count"
+            | "extend"
+            | "index"
+            | "insert"
+            | "pop"
+            | "remove"
+            | "reverse"
+            | "sort"
+            | "fromkeys"
+            | "get"
+            | "items"
+            | "keys"
+            | "popitem"
+            | "setdefault"
+            | "update"
+            | "values"
+            | "add"
+            | "difference"
+            | "difference_update"
+            | "discard"
+            | "intersection"
+            | "intersection_update"
+            | "isdisjoint"
+            | "issubset"
+            | "issuperset"
+            | "symmetric_difference"
+            | "symmetric_difference_update"
+            | "union"
+            | "capitalize"
+            | "casefold"
+            | "center"
+            | "encode"
+            | "endswith"
+            | "expandtabs"
+            | "find"
+            | "format"
+            | "format_map"
+            | "isalnum"
+            | "isalpha"
+            | "isascii"
+            | "isdecimal"
+            | "isdigit"
+            | "isidentifier"
+            | "islower"
+            | "isnumeric"
+            | "isprintable"
+            | "isspace"
+            | "istitle"
+            | "isupper"
+            | "join"
+            | "ljust"
+            | "lower"
+            | "lstrip"
+            | "maketrans"
+            | "partition"
+            | "removeprefix"
+            | "removesuffix"
+            | "replace"
+            | "rfind"
+            | "rindex"
+            | "rjust"
+            | "rpartition"
+            | "rsplit"
+            | "rstrip"
+            | "split"
+            | "splitlines"
+            | "startswith"
+            | "strip"
+            | "swapcase"
+            | "title"
+            | "translate"
+            | "upper"
+            | "zfill"
+    )
+}
+
 /// Built-in names and exceptions: outside when nothing in scope defines them.
 fn is_builtin(name: &str) -> bool {
     matches!(
@@ -367,6 +452,7 @@ impl LangState for PyState {
             && !r.qualifier.is_empty()
             && repo.file(target.file).lang == Lang::Python
             && repo.symbol(target).kind == SymbolKind::Method
+            && is_builtin_method(&r.name)
     }
 
     fn fallback_target(
