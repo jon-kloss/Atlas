@@ -1,5 +1,6 @@
 import type { Confidence } from "../api/bindings.ts";
 import type { Block, City, Plot } from "./geometry";
+import type { BlockMetric } from "./metrics";
 import { strength } from "./relationships.ts";
 
 export const MAX_BUILDINGS = 4000;
@@ -15,7 +16,7 @@ export type Display = {
   selection?: string;
   flat: boolean;
   labels: LabelMode;
-  metrics?: Map<string, { height: number; color: string }>;
+  metrics?: Map<string, BlockMetric>;
   preview?: string;
   incoming?: Set<string>;
   outgoing?: Set<string>;
@@ -51,6 +52,8 @@ export interface Tile extends Point {
   count: number;
   plot?: Plot;
   children?: Tile[];
+  hasLandmark?: boolean;
+  hasHub?: boolean;
   // The tallest building at the highest highlight priority lends the
   // aggregate its colour. The tallest overall sets its silhouette.
   sample: Block;
@@ -104,6 +107,10 @@ export function tileTree(city: City): Tile | undefined {
 export function styleTree(t: Tile, display: Display, route: Set<string>) {
   if (!t.children) {
     const id = t.sample.id;
+    const metric = display.metrics?.get(id);
+    t.hasLandmark = !!metric?.landmark;
+    // A landmark that is also a hub carries both on one button.
+    t.hasHub = !!metric?.hub && !metric.landmark;
     t.height = heightOf(t.sample, display);
     t.priority = id === display.selection ? PRIORITY.selection : id === display.preview ? PRIORITY.preview :
       display.lit.has(id) || route.has(id) ? PRIORITY.lit :
@@ -112,8 +119,11 @@ export function styleTree(t: Tile, display: Display, route: Set<string>) {
   }
   let best = t.children[0];
   t.height = 0;
+  t.hasLandmark = t.hasHub = false;
   for (const child of t.children) {
     styleTree(child, display, route);
+    t.hasLandmark ||= !!child.hasLandmark;
+    t.hasHub ||= !!child.hasHub;
     t.height = Math.max(t.height, child.height);
     if (child.priority > best.priority || (child.priority === best.priority &&
         metricHeight(child.sample, display) > metricHeight(best.sample, display)))
@@ -137,6 +147,56 @@ export function viewport(target: Point, pitch: number, yaw: number, width: numbe
 }
 
 type Visible = (t: Tile) => boolean;
+
+// Offer candidates to the same collision pass as selection and route labels.
+// As in native LABEL_PRIORITY, folder names get a slot before standalone hubs.
+export function offerLabels(
+  tiles: Tile[], visible: Visible, mode: LabelMode, unit: number,
+  place: (tile: Tile, kind: "file" | "hub" | "folder" | "group") => void,
+  full: () => boolean,
+) {
+  if (mode === "Off" || full()) return;
+  const ordered = [...tiles].sort((a, b) => b.priority - a.priority || b.height - a.height);
+  const hubs = new Set<Tile>();
+  // Descend only visible marked branches of grouped tiles. Count attempts,
+  // including collisions, against the same ten-hub limit as native.
+  function marks(key: "hasLandmark" | "hasHub") {
+    let left = 10;
+    function visit(t: Tile) {
+      if (!t[key] || !left || full() || !visible(t)) return;
+      if (t.children) t.children.forEach(visit);
+      else {
+        left--;
+        if (key === "hasHub") hubs.add(t);
+        place(t, key === "hasHub" ? "hub" : "file");
+      }
+    }
+    for (const t of ordered) {
+      if (!left || full()) break;
+      visit(t);
+    }
+  }
+  if (mode !== "Folders") marks("hasLandmark");
+  const folders = new Set<Plot>();
+  if (mode === "Folders" || (mode === "Auto" && unit < 30)) {
+    for (const t of ordered) {
+      if (full()) return;
+      const p = t.plot;
+      if (p && !folders.has(p) && (mode === "Folders" || p.files.length > 1)) {
+        folders.add(p);
+        place(t, "folder");
+      }
+    }
+  }
+  if (mode !== "Folders") marks("hasHub");
+  for (const t of ordered) {
+    if (full()) return;
+    if (t.plot && folders.has(t.plot)) continue;
+    if (t.children) place(t, "group");
+    // Remaining hubs can still get ordinary file names at file detail.
+    else if (mode !== "Folders" && !t.hasLandmark && !hubs.has(t)) place(t, "file");
+  }
+}
 
 // Refine breadth first. Keep a parent in place when splitting it would
 // exceed the budget, so no branch is silently truncated at the limit.

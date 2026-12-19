@@ -3,11 +3,11 @@
 //!
 //! A test file is a live file with the `TEST` flag, which the index sets by
 //! the SDD 4.1 path rule or by the test marker the parser finds in the file
-//! (a Rust `#[test]` function outside `#[cfg(test)]`, a Python `pytest` or
+//! (Rust file-level `#![cfg(test)]` or a standalone test function, a Python `pytest` or
 //! `unittest` import, a JavaScript or TypeScript test-framework import).
 //!
 //! **Inline tests (issue #479).** Test code inside a Rust source file (a
-//! `#[cfg(test)]` module, an item under `#[cfg(test)]` or `#![cfg(test)]`,
+//! `#[cfg(test)]` module, an item under a module's `#![cfg(test)]`,
 //! a `#[test]` function in such a module) does not make it a test file: the
 //! lenses and the unused rules read the file's flag. The parser flags each
 //! such symbol `TEST`, and an edge from inside it starts at the symbol, so
@@ -42,6 +42,7 @@
 //! the thread count.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use atlas_core::{AtlasError, Confidence, EdgeKind, Lang, NodeFlags, NodeId, NodeKind, Result};
 use atlas_graph::memory::{Graph, Ix, SYMBOL_BIT};
@@ -163,6 +164,17 @@ pub fn tests_measure(
     inline: &InlineTests,
     pool: &rayon::ThreadPool,
 ) -> TestsMeasure {
+    tests_measure_live(g, comps, inline, pool, &AtomicBool::new(false))
+        .expect("no cancellation requested")
+}
+
+pub(crate) fn tests_measure_live(
+    g: &Graph,
+    comps: &Components,
+    inline: &InlineTests,
+    pool: &rayon::ThreadPool,
+    cancel: &AtomicBool,
+) -> Result<TestsMeasure> {
     let filter = EdgeFilter::dependencies();
     let k = comps.len();
     let mut direct: BTreeMap<(i64, i64), (Confidence, u32, NodeId, NodeId)> = BTreeMap::new();
@@ -199,6 +211,7 @@ pub fn tests_measure(
     }
     let mut cond: Vec<(u32, u32)> = Vec::new();
     for &s in comps.files() {
+        crate::cold::check(cancel)?;
         let Some(cs) = comps.component(s) else {
             continue;
         };
@@ -277,6 +290,9 @@ pub fn tests_measure(
                 let mut acc = vec![0u32; k];
                 let mut s = Scratch::new(top as usize);
                 for b in mine() {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
                     ctx.block(b, &mut s, &mut acc);
                 }
                 acc
@@ -289,6 +305,7 @@ pub fn tests_measure(
             })
             .unwrap_or_else(|| vec![0; k])
     });
+    crate::cold::check(cancel)?;
     ctx.finish(&mut acc);
 
     let mut reaching = vec![0u32; g.structure_len()];
@@ -297,12 +314,12 @@ pub fn tests_measure(
             reaching[f as usize] = acc[c as usize] - u32::from(is_test(g, f));
         }
     }
-    TestsMeasure {
+    Ok(TestsMeasure {
         edges,
         reaching,
         test_files,
         inline_files,
-    }
+    })
 }
 
 fn bit(set: &[u64], c: u32) -> bool {

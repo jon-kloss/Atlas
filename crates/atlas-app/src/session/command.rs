@@ -22,6 +22,7 @@ pub enum SessionCommand {
     LoadCustomLens(std::sync::Arc<atlas_scene::CustomValues>),
     SetMode(MapMode),
     SetTheme(Theme),
+    SetReducedMotion(bool),
     SetMapInsets(MapInsets),
     /// The docked columns' wanted widths (#128); `None` keeps a side.
     SetDockedSizes {

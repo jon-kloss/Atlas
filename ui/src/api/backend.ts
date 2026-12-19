@@ -77,6 +77,7 @@ export interface ApiBackend extends LinksApi, BriefingApi, IntrosApi {
   listLenses(): Promise<LensInfo[]>;
   setMode(mode: MapMode): Promise<void>;
   setTheme(theme: Theme): Promise<void>;
+  setReducedMotion(on: boolean): Promise<void>;
   setMapInsets(insets: MapInsets): Promise<void>;
   /** The docked columns' widths (#128); a side left out keeps its width. */
   setDockedSizes(sizes: DockedSizeRequest): Promise<void>;

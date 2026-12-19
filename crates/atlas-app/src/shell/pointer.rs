@@ -134,11 +134,12 @@ impl MainThreadState {
                 Pressed::Step(k) => s.history_step(k, ctx),
                 Pressed::Key(k) => s.key(k, ctx),
             });
-            // Starting a flight leaves the camera where it is; a key that
-            // moved it (a pan, the focus kept in view) is the user's move
-            // and stops any flight.
+            // Only arrow pans interrupt navigation. A zoom or history
+            // cut already recorded its destination.
             if self.camera != before {
-                self.session.nav_user_moved(&before, now);
+                if matches!(pressed, Pressed::Key(KeyAction::Move(_))) {
+                    self.session.nav_user_moved(&before, now);
+                }
                 changed = true;
                 if !self.user_camera {
                     self.user_camera = true;
@@ -256,6 +257,11 @@ impl MainThreadState {
             return false;
         }
         self.pointer.lit_version = version;
+        let label_id = |id: &NodeId| id.parse().ok().map(|n| n.0);
+        map.set_label_focus(atlas_scene::Focus {
+            selected: now.0.as_ref().and_then(label_id),
+            hovered: now.1.as_ref().and_then(label_id),
+        });
         let data = map.snapshot().map(|snap| snap.data.clone());
         let pick = |id: &Option<NodeId>| {
             id.as_ref()

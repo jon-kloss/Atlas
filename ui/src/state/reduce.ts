@@ -51,6 +51,8 @@ export function applyChange(s: Snapshot, e: ApiEvent): Snapshot {
       return { ...s, mode: e.mode };
     case "themeChanged":
       return { ...s, theme: e.theme };
+    case "reducedMotionChanged":
+      return { ...s, reducedMotion: e.reducedMotion };
     case "lowPowerChanged":
       return { ...s, lowPower: e.lowPower };
     case "insetsChanged":
@@ -114,6 +116,7 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   lens: "structure",
   mode: "3d",
   theme: "night",
+  reducedMotion: false,
   lowPower: false,
   insets: { left: 0, top: 0, right: 0, bottom: 0 },
   docked: { left: 72, right: 420 },

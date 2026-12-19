@@ -34,8 +34,10 @@ test("the first open: Structure lens, three lines, the rest one click away", asy
 });
 
 test("Show me around: six stops, each lit, and Finish puts the map back", async ({ page, open, shot }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1280, height: 800 });
   await open("briefing");
+  expect(await call(page, "return (await api.getSnapshot()).reducedMotion;")).toBe(true);
   await page.getByRole("button", { name: /Show me around/ }).click();
   const card = page.getByTestId("tour-card");
   await expect(card).toContainText("Stop 1 of 6");

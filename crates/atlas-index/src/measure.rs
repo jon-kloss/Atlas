@@ -23,6 +23,7 @@
 //! The result does not depend on `threads`: reach blocks are added with
 //! integer addition.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use atlas_core::{AtlasError, EdgeKind, MetricKey, NodeFlags, NodeKind, Result};
@@ -175,6 +176,16 @@ pub fn measure_rows(
     g: &Graph,
     threads: usize,
 ) -> Result<(Measured, MeasureSummary)> {
+    measure_live(store, g, threads, &AtomicBool::new(false))
+}
+
+pub(crate) fn measure_live(
+    store: &Store,
+    g: &Graph,
+    threads: usize,
+    cancel: &AtomicBool,
+) -> Result<(Measured, MeasureSummary)> {
+    crate::cold::check(cancel)?;
     let threads = atlas_parse::resolve_threads(threads).map_err(AtlasError::Invalid)?;
     let filter = EdgeFilter::dependencies();
     let mut sum = MeasureSummary {
@@ -193,6 +204,7 @@ pub fn measure_rows(
     let acc = pool.install(|| {
         blocks
             .par_iter()
+            .take_any_while(|_| !cancel.load(Ordering::Relaxed))
             .fold(
                 || (plan.accumulator(), ReachScratch::new()),
                 |(mut acc, mut scratch), b| {
@@ -209,6 +221,7 @@ pub fn measure_rows(
             })
             .unwrap_or_else(|| plan.accumulator())
     });
+    crate::cold::check(cancel)?;
     let reach = reach_finish(g, &plan, &acc);
     sum.reach_ms = ms(t);
 
@@ -225,6 +238,7 @@ pub fn measure_rows(
     sum.cycles_ms = ms(t);
 
     let t = Instant::now();
+    crate::cold::check(cancel)?;
     let exported = store.files_with_exported_symbols()?;
     let files = unused_files(g, |f| exported.contains(&g.id(f)));
     let symbols = store.unused_symbols()?;
@@ -232,7 +246,7 @@ pub fn measure_rows(
 
     let t = Instant::now();
     let inline = crate::tests_edges::inline_tests(store)?;
-    let tm = crate::tests_edges::tests_measure(g, comps, &inline, &pool);
+    let tm = crate::tests_edges::tests_measure_live(g, comps, &inline, &pool, cancel)?;
     sum.test_files = tm.test_files;
     sum.inline_test_files = tm.inline_files;
     sum.tests_edges = tm.edges.len() as u64;
@@ -240,6 +254,7 @@ pub fn measure_rows(
 
     let mut rows = Vec::new();
     for n in 0..g.structure_len() as u32 {
+        crate::cold::check(cancel)?;
         if !g.is_live(n) || g.kind(n) != NodeKind::File {
             continue;
         }

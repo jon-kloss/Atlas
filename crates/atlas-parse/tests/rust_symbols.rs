@@ -226,15 +226,33 @@ fn members_of_a_pub_trait_are_exported() {
 }
 
 #[test]
-fn cfg_all_test_and_inner_cfg_test_mark_tests_but_not_the_file() {
+fn only_file_level_inner_cfg_test_marks_the_whole_file() {
     let fp = extract(b"#[cfg(all(test, unix))]\nmod tests {\n    #[test]\n    fn t() {}\n}\n");
     assert!(!fp.has_test_marker && fp.symbols[0].test);
     let fp = extract(b"#![cfg(test)]\n#[test]\nfn t() {}\nfn helper() {}\n");
-    assert!(!fp.has_test_marker);
+    assert!(fp.has_test_marker);
     assert!(fp.symbols.iter().all(|s| s.test));
+    let imports = extract(b"#![/* helpers */ cfg(test)]\nuse std::io;\n");
+    assert!(imports.has_test_marker);
     let fp = extract(b"mod m {\n    #![cfg(test)]\n    fn h() {}\n}\nfn lib() {}\n");
+    assert!(!fp.has_test_marker);
     let got: Vec<_> = fp.symbols.iter().map(|s| s.test).collect();
     assert_eq!(got, [true, false]);
+}
+
+#[test]
+fn cfg_not_test_overrides_nested_test_attributes_only_in_its_scope() {
+    let fp = extract(
+        b"#[/* disabled */ cfg(not(test))] mod real { #[test] fn t() {} #[cfg(test)] fn h() {} }
+          #[cfg(all(unix, not(test)))] #[tokio::test] async fn other() {}
+          mod m { #![cfg(not(test))] #[test] fn inner() {} }
+          #[cfg(test)] mod tests { #[test] fn enabled() {} }",
+    );
+    assert!(!fp.has_test_marker);
+    let got: Vec<_> = fp.symbols.iter().map(|s| s.test).collect();
+    assert_eq!(got, [false, false, false, false, true]);
+    let fp = extract(b"#![cfg(not(test))]\n#[test] fn t() {}");
+    assert!(!fp.has_test_marker && !fp.symbols[0].test);
 }
 
 #[test]

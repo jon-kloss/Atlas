@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 atlas-core = { path = "../atlas-core" }
-rusqlite = { version = "0.44.0", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "hooks"] }
 serde = { version = "1.0.230", features = ["derive"] }
 toml = "1.2"
 

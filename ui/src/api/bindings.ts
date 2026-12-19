@@ -50,6 +50,8 @@ export const commands = {
 	setMode: (mode: MapMode, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_mode", { mode }, options)),
 	/** Sets the colour theme. */
 	setTheme: (theme: Theme, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_theme", { theme }, options)),
+	/** Reports the system motion preference to the map. */
+	setReducedMotion: (on: boolean, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_reduced_motion", { on }, options)),
 	/** Tells the map how much of the window the panels cover, in CSS pixels. */
 	setMapInsets: (insets: MapInsets, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_map_insets", { insets }, options)),
 	/**
@@ -311,7 +313,7 @@ export type ApiEvent =
 /**  At most 30 a second, and none while the camera is still. */
 { type: "cameraChanged"; camera: CameraSummary } | { type: "lensChanged"; lens: LensId } | 
 /**  The time window of the Git lenses changed (#558). */
-{ type: "timeWindowChanged"; timeWindow: TimeWindow } | { type: "modeChanged"; mode: MapMode } | { type: "themeChanged"; theme: Theme } | { type: "lowPowerChanged"; lowPower: boolean } | { type: "insetsChanged"; insets: MapInsets } | 
+{ type: "timeWindowChanged"; timeWindow: TimeWindow } | { type: "modeChanged"; mode: MapMode } | { type: "themeChanged"; theme: Theme } | { type: "reducedMotionChanged"; reducedMotion: boolean } | { type: "lowPowerChanged"; lowPower: boolean } | { type: "insetsChanged"; insets: MapInsets } | 
 /**  The docked columns' wanted widths changed (#128). */
 { type: "dockedSizesChanged"; docked: DockedSizes } | 
 /**  A change on disk reached the map and touched these nodes (#141). */
@@ -1614,6 +1616,8 @@ export type Snapshot = {
 	timeWindow: TimeWindow,
 	mode: MapMode,
 	theme: Theme,
+	/**  Flights cut and direction arrows stand still (SDD 17.4). */
+	reducedMotion: boolean,
 	/**  Low-power mode is on (#116): lower frame-rate cap, fewer effects. */
 	lowPower: boolean,
 	/**

@@ -935,7 +935,7 @@ fn run(
     let repo = Repo::new(inputs, unit_inputs)?;
     debug_assert!(repo.files().iter().zip(&files).all(|(a, b)| a.file == b.id));
     let table = SymbolTable::build(&repo);
-    let manifests = Arc::new(read_manifests(&root, &files));
+    let manifests = Arc::new(read_manifests(&root, &files, cancel)?);
     sum.manifests = manifests.len() as u64;
     let mut registry = Registry::baseline();
     for r in (opts.resolvers)(manifests) {
@@ -1224,9 +1224,14 @@ const MAX_MANIFEST_BYTES: u64 = 1 << 20;
 
 /// The text of every stored manifest file the language resolvers read
 /// ([`Manifests`]); files that cannot be read or are not UTF-8 are left out.
-pub(crate) fn read_manifests(root: &Path, files: &[FileRow]) -> Manifests {
-    files
+pub(crate) fn read_manifests(
+    root: &Path,
+    files: &[FileRow],
+    cancel: &AtomicBool,
+) -> Result<Manifests> {
+    let manifests = files
         .iter()
+        .take_while(|_| !cancel.load(Ordering::Relaxed))
         .filter(|f| {
             f.flags.bits() & NodeFlags::SYMLINK.bits() == 0
                 && f.path.file_name().is_some_and(is_manifest_name)
@@ -1240,7 +1245,9 @@ pub(crate) fn read_manifests(root: &Path, files: &[FileRow]) -> Manifests {
             let text = String::from_utf8(std::fs::read(&path).ok()?).ok()?;
             Some((f.path.clone(), text))
         })
-        .collect()
+        .collect();
+    check(cancel)?;
+    Ok(manifests)
 }
 
 /// Write the cache entries pass 1 parsed, so pass 2 reads them back.

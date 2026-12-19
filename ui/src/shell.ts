@@ -40,6 +40,8 @@ export interface ShellConfig {
   // The theme the shell starts with (`--theme`, `ATLAS_THEME`), so the first
   // paint has it. Later changes arrive as `themeChanged` events.
   theme: ThemeName;
+  // Map test override. Null follows the OS media query.
+  motionOverride: boolean | null;
   reason: ReasonKind;
   detail: string;
   // Show the one-time "transparent layer not available" notice (SDD 17.3).
@@ -58,6 +60,7 @@ export const DEFAULT_CONFIG: ShellConfig = {
   benchBusy: false,
   samplePanels: false,
   theme: "night",
+  motionOverride: null,
   reason: "pending",
   detail: "",
   notice: false,
@@ -107,6 +110,7 @@ export function parseShellConfig(raw: unknown): ShellConfig {
     benchBusy: !selfTest && layout === "overlay" && flag(r.benchBusy, false),
     samplePanels: !selfTest && layout === "overlay" && flag(r.samplePanels, false),
     theme: pick<ThemeName>(r.theme, THEME_NAMES, DEFAULT_CONFIG.theme),
+    motionOverride: typeof r.motionOverride === "boolean" ? r.motionOverride : null,
     reason: pick<ReasonKind>(r.reason, REASONS, DEFAULT_CONFIG.reason),
     detail: typeof r.detail === "string" ? r.detail : "",
     notice: !selfTest && layout === "docked" && flag(r.notice, false),

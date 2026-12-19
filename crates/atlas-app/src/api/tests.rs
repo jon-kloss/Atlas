@@ -235,6 +235,8 @@ fn state_commands_round_trip_through_the_main_thread() {
         ("set_lens", json!({"lens": "size"})),
         ("set_mode", json!({"mode": "2d"})),
         ("set_theme", json!({"theme": "blueprint"})),
+        ("set_reduced_motion", json!({"on": true})),
+        ("set_reduced_motion", json!({"on": true})),
         (
             "set_map_insets",
             json!({"insets": {"left": 0, "top": 0, "right": 420, "bottom": 0}}),
@@ -256,6 +258,7 @@ fn state_commands_round_trip_through_the_main_thread() {
     assert_eq!(after.lens, atlas_api::LensId::Size);
     assert_eq!(after.mode, atlas_api::MapMode::TwoD);
     assert_eq!(after.theme, atlas_api::Theme::Blueprint);
+    assert!(after.reduced_motion);
     assert_eq!(after.insets.right, 420);
     hub_of(&app).flush();
     let events: Vec<ApiEvent> = seen
@@ -265,8 +268,7 @@ fn state_commands_round_trip_through_the_main_thread() {
         .filter(|(c, _, _)| *c == 5)
         .map(|(_, _, e)| e.event.clone())
         .collect();
-    // Hello, then one event per change: the repeated lens and the empty
-    // selection changed nothing.
+    // Hello, then one event per change despite repeated commands.
     assert_eq!(
         events[1..],
         [
@@ -278,6 +280,9 @@ fn state_commands_round_trip_through_the_main_thread() {
             },
             ApiEvent::ThemeChanged {
                 theme: atlas_api::Theme::Blueprint
+            },
+            ApiEvent::ReducedMotionChanged {
+                reduced_motion: true
             },
             ApiEvent::InsetsChanged {
                 insets: atlas_api::MapInsets {

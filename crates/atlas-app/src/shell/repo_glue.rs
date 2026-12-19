@@ -11,6 +11,7 @@ use tauri::Manager;
 
 use super::{MainThreadState, MapRenderer, city_bounds};
 use crate::api::NodePaths;
+use crate::repo::labels::{apply_scene, clear_scene};
 use crate::repo::live::Watching;
 use crate::repo::nodes::{Lookup, SharedPaths};
 use crate::repo::pipeline::ColdIndex;
@@ -63,7 +64,7 @@ impl MainThreadState {
         self.repo.focus_on = false;
         self.record_recent(&root);
         if let Some(map) = self.map.as_mut() {
-            map.clear();
+            clear_scene(map);
         }
         // Another city: no places, flights or layout from the last one,
         // and nothing lit (#348).
@@ -282,7 +283,7 @@ impl MainThreadState {
             RepoUpdate::Index(state) => {
                 self.session.set_index(state);
             }
-            RepoUpdate::Scene(batch) => {
+            RepoUpdate::Scene(batch, labels) => {
                 // Navigation's level checks read the scene data, with or
                 // without a renderer (#129).
                 for d in &batch.diffs {
@@ -291,7 +292,7 @@ impl MainThreadState {
                     }
                 }
                 if let Some(map) = self.map.as_mut()
-                    && let Err(e) = map.apply(&batch, now_ms)
+                    && let Err(e) = apply_scene(map, &batch, labels, now_ms)
                 {
                     eprintln!("atlas-app: scene batch {} refused: {e}", batch.version);
                 }
@@ -413,8 +414,7 @@ impl MainThreadState {
         self.session.set_focus_lit(lit);
     }
 
-    /// The 2D or 3D mode and the theme the session asks for, onto the
-    /// camera and the renderer.
+    /// Apply motion before starting a mode switch or draining lens updates.
     fn apply_view(&mut self) {
         let two_d = self.session.state().snapshot().mode == MapMode::TwoD;
         let theme = crate::repo::map_theme(self.session.state().snapshot().theme);
@@ -422,6 +422,7 @@ impl MainThreadState {
         let Some(map) = self.map.as_mut() else {
             return;
         };
+        self.dirty |= map.set_reduced_motion(self.session.state().snapshot().reduced_motion);
         if map.renderer().theme().id != theme.id {
             map.renderer_mut().set_theme(&theme);
             self.dirty = true;
