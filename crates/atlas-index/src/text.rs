@@ -13,6 +13,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use atlas_core::text::{keep, lower, sub_words, tokens};
 use atlas_core::{Lang, NodeId, NodeKind, Result, Subkind};
@@ -735,9 +736,11 @@ impl Fill {
         reader: &Store,
         root: &Path,
         ids: &[NodeId],
+        cancel: &AtomicBool,
     ) -> Result<(Vec<FillFile>, Vec<Skipped>)> {
         let mut todo = Vec::with_capacity(ids.len());
         for &id in ids {
+            crate::cold::check(cancel)?;
             let Some(row) = reader.node(id)? else {
                 continue;
             };
@@ -759,6 +762,7 @@ impl Fill {
         use rayon::prelude::*;
         let all: Vec<std::result::Result<FillFile, Skipped>> = self.pool.install(|| {
             todo.into_par_iter()
+                .take_any_while(|_| !cancel.load(Ordering::Relaxed))
                 .map_init(
                     || atlas_parse::ThreadCtx::new(queries),
                     |ctx, (row, hash, mut symbols, cached)| {
@@ -794,6 +798,7 @@ impl Fill {
                 )
                 .collect()
         });
+        crate::cold::check(cancel)?;
         let mut done = Vec::with_capacity(all.len());
         let mut skipped = Vec::new();
         for r in all {
@@ -900,10 +905,11 @@ pub(crate) fn fill_write(store: &mut Store, done: &[FillFile]) -> Result<u64> {
 /// FTS5 `optimize`: merging in steps (`merge` with a negative page count)
 /// held the store for less each time but took 60 to 70 times longer in all
 /// on django (story #436).
-pub(crate) fn fill_finish(store: &mut Store) -> Result<f64> {
+pub(crate) fn fill_finish(store: &mut Store, cancel: &AtomicBool) -> Result<f64> {
     let t = std::time::Instant::now();
     store.optimize_text()?;
     let ms = t.elapsed().as_secs_f64() * 1e3;
+    crate::cold::check(cancel)?;
     store.write(|tx| tx.set_meta(meta_key::TEXT_INDEX, "1"))?;
     Ok(ms)
 }
