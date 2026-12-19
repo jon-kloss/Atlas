@@ -88,11 +88,7 @@ fn fixture_matches_committed_snapshot() {
             files: &files,
         },
     );
-    assert!(
-        d.is_empty() && !d.digest_differs,
-        "{d:?}\nfresh files:\n{}",
-        got.files
-    );
+    assert!(d.is_empty() && !d.digest_differs, "{d:?}");
     // The counts read flags from the dump text; keep them honest.
     assert!(summary.contains("generated = 1") && summary.contains("units = 4"));
 }

@@ -423,6 +423,7 @@ fn catch_deletion_replaces_evidence_even_when_symbol_rows_match() {
 
     put(&r.root, path, handled);
     step_fresh(&mut s, &r, changed(&[path]), "restore cached catch");
+    assert_eq!(s.last_stats().cache_hits, 1);
     assert_eq!(read(&s), before);
     put(&r.root, path, "function load() { return 0; }");
     step_fresh(&mut s, &r, changed(&[path]), "remove all evidence");

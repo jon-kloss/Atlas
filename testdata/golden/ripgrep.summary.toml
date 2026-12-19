@@ -5,8 +5,8 @@ name = "ripgrep"
 commit = "669cb4c755db20b26c3af3d923c042ae224c7496"
 atlas_version = "0.0.0"
 dump_format = "atlas-graph-dump 2"
-extract_format = 17
-digest = "blake3:72e9724c09818b2896e52765e23d104ea580ec278d70888d84f1b2febf4d8e4d"
+extract_format = 18
+digest = "blake3:6c503935b31bda73d1d76e516f15dbf783ec81ec39c1c9f32e1c126ba4158d8c"
 dump_lines = 43291
 dump_bytes = 3130341
 sample_files = 200
@@ -49,9 +49,9 @@ Type = 45
 NoGrammar = 51
 
 [extractor_fingerprints]
-C = "765bcb48fe323adc"
-Rust = "ef90ade8c01597f9"
-Python = "7b91a2e46253bbe1"
-TypeScript = "04a4cea46c7192a3"
-Tsx = "04a4cea46c7192a3"
-JavaScript = "40cbe867203aa54d"
+C = "1312504a8f64de29"
+Rust = "3d210cc94c16491d"
+Python = "90f6bda5cc2da7e5"
+TypeScript = "6a82b4f23b8d6ecc"
+Tsx = "6a82b4f23b8d6ecc"
+JavaScript = "6974e86518656dff"

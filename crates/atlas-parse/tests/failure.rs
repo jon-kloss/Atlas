@@ -78,7 +78,8 @@ fn same_file_is_not_a_handler() {
 Promise.reject(one).then(ok, err => { throw err; });
 wrap(Promise.reject(two)).catch(recover);
 Promise.reject(three).catch();
-Promise.reject(four).catch(null);"#;
+Promise.reject(four).catch(null);
+Promise.reject(five).catch?.(maybe);"#;
     let q = Queries::new().unwrap();
     let mut ctx = ThreadCtx::new(&q);
     for lang in LANGS {
@@ -112,10 +113,63 @@ Promise.reject(four).catch(null);"#;
                 (11, Recovery, None),
                 (12, Reject, None),
                 (13, Reject, None),
+                (14, Reject, None),
             ],
             "{lang:?}"
         );
         assert_ne!(fp.error_facts[0].function, fp.error_facts[3].function);
+    }
+}
+
+#[test]
+fn rethrow_requires_the_caught_binding() {
+    let src = r#"try { throw x; } catch (e) {
+  { const e = new Error(); throw e; }
+  if (retry) throw e;
+  e = replacement;
+  throw e;
+}"#;
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    for lang in LANGS {
+        let fp = extract_file(&mut ctx, lang, src.as_bytes());
+        assert_eq!(fp.problem, None);
+        assert_eq!(
+            fp.error_facts.iter().map(|f| f.kind).collect::<Vec<_>>(),
+            [Throw, Catch, Throw, Rethrow, Throw]
+        );
+    }
+}
+
+#[test]
+fn chained_rejection_targets_are_distinct() {
+    let src = r#"Promise.reject(a).catch().catch(handle);
+Promise.reject(b).catch(e => { throw e; }).catch(recover);
+Promise.reject(c).catch(e => Promise.reject(e)).catch(last);
+async function f() { try { await Promise.reject(d).catch(null); } catch (e) {} }"#;
+    let at = |needle| Some(src.find(needle).unwrap() as u32);
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    for lang in LANGS {
+        let fp = extract_file(&mut ctx, lang, src.as_bytes());
+        assert_eq!(fp.problem, None);
+        let routes: Vec<_> = fp
+            .error_facts
+            .iter()
+            .filter(|f| matches!(f.kind, Reject | Rethrow))
+            .map(|f| (f.kind, f.handler))
+            .collect();
+        assert_eq!(
+            routes,
+            [
+                (Reject, at("catch(handle")),
+                (Reject, at("catch(e => {")),
+                (Rethrow, at("catch(recover")),
+                (Reject, at("catch(e => Promise")),
+                (Reject, at("catch(last")),
+                (Reject, at("catch (e)")),
+            ]
+        );
     }
 }
 
