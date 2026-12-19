@@ -5,7 +5,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, type NodeListFrame } from "../../api/client.ts";
-import { statusStrings as t } from "../../strings.ts";
+import { ExportButton } from "../../components/ExportButton";
+import { exporting, statusStrings as t } from "../../strings.ts";
 import { formatCount, visibleWindow } from "./status.ts";
 import { goToNode } from "./goto.ts";
 
@@ -21,7 +22,8 @@ interface Props {
 }
 
 export function ParseProblems({ count, generation, onClose }: Props) {
-  const [list, setList] = useState<NodeListFrame | null>(null);
+  const [answer, setAnswer] = useState<{ list: NodeListFrame; count: number; generation: number } | null>(null);
+  const list = answer?.list ?? null;
   const [failed, setFailed] = useState(false);
   const [scrollTop, setScrollTop] = useState(0);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -32,7 +34,7 @@ export function ParseProblems({ count, generation, onClose }: Props) {
       .listParseProblems()
       .then((l) => {
         if (live) {
-          setList(l);
+          setAnswer({ list: l, count, generation });
           setFailed(false);
         }
       })
@@ -71,6 +73,14 @@ export function ParseProblems({ count, generation, onClose }: Props) {
       </header>
       {failed && <p className="status-note">{t.problemsFailed}</p>}
       {list == null && !failed && <p className="status-note">{t.problemsLoading}</p>}
+      {!failed && answer?.count === count && answer.generation === generation && rows.length > 0 && (
+        <ExportButton note={rows.length < total ? exporting.limited : null} table={() => ({
+          name: "parse-problems",
+          columns: ["path", "reason"],
+          // A parse-problems node list carries the full relative path in name.
+          rows: rows.map((r) => [r.name, t.problemReason]),
+        })} />
+      )}
       {list != null && (
         <div
           className="status-problems-list"

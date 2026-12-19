@@ -118,6 +118,24 @@ test("a list of 50,000 rows draws fewer than 100 and follows the scroll", async 
   });
   expect(within(list).getAllByRole("listitem").length).toBeLessThan(100);
   expect(within(list).getByText("src/mod" + String(30_000 % 97).padStart(2, "0") + "/file-30000.rs")).toBeTruthy();
+  const save = vi.spyOn(held.api, "exportList");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Export CSV" })); });
+  const [table] = save.mock.calls[0];
+  expect(table.name).toBe("parse-problems");
+  expect(table.rows).toHaveLength(50_000);
+  expect(table.rows[0]).toEqual(["src/mod00/file-00000.rs", "syntax errors"]);
+});
+
+test("a refresh removes export until the new problems arrive", async () => {
+  await open("problems");
+  fireEvent.click(screen.getByRole("button", { name: "5 parse problems" }));
+  await screen.findByRole("button", { name: "Export CSV" });
+  vi.spyOn(held.api, "listParseProblems").mockImplementation(() => new Promise<never>(() => {}));
+  act(() => {
+    const mirror = atlasStore.getState().mirror!;
+    atlasStore.setState({ mirror: { ...mirror, index: { ...mirror.index, parseProblems: 6 } } });
+  });
+  expect(screen.queryByRole("button", { name: "Export CSV" })).toBeNull();
 });
 
 test("the frame rate shows only when the shell sends it", async () => {

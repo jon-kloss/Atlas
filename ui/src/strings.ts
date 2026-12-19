@@ -594,10 +594,17 @@ export const firstOpenStrings = {
 export const exporting = {
   /** The group's accessible name. */
   group: "Export this list",
+  forList: (label: string) => `Export · ${label}`,
   csv: "Export CSV",
   json: "Export JSON",
   /** Under a list: what the file holds. */
-  note: "Saves the files listed, with paths from the repository root, to a place you choose.",
+  note: "Saves the listed results with paths from the repository root to a place you choose.",
+  list: "List to export",
+  connections: "All connection groups",
+  names: "Name matches",
+  topic: "Topic matches",
+  text: "Text matches",
+  limited: "Only results returned to this panel can be saved.",
   saving: "Saving…",
   /** The list holds fewer files than the answer counts. */
   partial: (held: string, total: string): string => `The file will hold the first ${held} of ${total} files.`,

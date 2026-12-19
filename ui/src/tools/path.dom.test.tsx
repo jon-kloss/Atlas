@@ -160,8 +160,50 @@ test("several paths: choosing one lights it; closing the panel clears the map", 
   fireEvent.click(within(group).getByRole("radio", { name: "Path 2, 3 files" }));
   await waitFor(() => expect(light).toHaveBeenLastCalledWith("Path: lib.rs to main.rs, path 2", [lib.id, bold.id, main.id], [0, 0, 0]));
   expect(within(panel).getByRole("list", { name: "Files on path 2" })).toBeTruthy();
+  const save = vi.spyOn(api, "exportList");
+  await act(async () => { fireEvent.click(within(panel).getByRole("button", { name: "Export JSON" })); });
+  expect(save.mock.calls[0][0]).toEqual({
+    name: "path", columns: ["step", "kind", "name", "path", "line", "incomingConfidence"],
+    rows: [
+      [1, "file", lib.name, lib.path, "", ""],
+      [2, "file", "alt.rs", "src/alt.rs", "", "likely"],
+      [3, "file", main.name, main.path, "", "likely"],
+    ],
+  });
   cleanup();
   await waitFor(() => expect(atlasStore.getState().mirror?.highlight ?? null).toBeNull());
+});
+
+test("a truncated path response warns before export", async () => {
+  const frame = await api.getPathsBetween(lib.id, main.id, 1);
+  vi.spyOn(api, "getPathsBetween").mockResolvedValue({ ...frame, rows: frame.rows.slice(0, 1) });
+  const panel = openPath();
+  await pick(panel, "From", lib.id);
+  await pick(panel, "To", main.id);
+  expect((await within(panel).findByTestId("export-partial")).textContent).toContain("Only results returned");
+});
+
+test("an exported same-file path distinguishes its two symbols", async () => {
+  const save = vi.spyOn(api, "exportList");
+  const frame = await api.getPathsBetween(lib.id, main.id, 1);
+  const from = { ...lib, name: "run", path: "src/main.rs", kind: "symbol" as const };
+  const to = { ...main, name: "read", path: from.path, kind: "symbol" as const };
+  vi.spyOn(api, "getPathsBetween").mockResolvedValue({
+    meta: { ...frame.meta, grain: "symbol", summary: { query: "paths", from, to, direction: "fromTo", paths: 1 } },
+    rows: [
+      { ...frame.rows[0], ...from, line: 10, confidence: "exact" },
+      { ...frame.rows[1], ...to, line: 22, confidence: "exact" },
+    ],
+  });
+  const panel = openPath();
+  await pick(panel, "From", from.id);
+  await pick(panel, "To", to.id);
+  const csv = await within(panel).findByRole("button", { name: "Export CSV" });
+  await act(async () => { fireEvent.click(csv); });
+  expect(save.mock.calls[0][0].rows).toEqual([
+    [1, "symbol", "run", from.path, 10, ""],
+    [2, "symbol", "read", from.path, 22, "exact"],
+  ]);
 });
 
 test("a failed query is said, not hidden", async () => {
