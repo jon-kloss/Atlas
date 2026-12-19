@@ -80,22 +80,32 @@
   flex: none;
   text-align: left;
 }
+/* Hold the regular search footprint while longer questions extend over the map. */
+.bw-ask-slot {
+  height: 44px;
+}
 .bw-header-ask {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
-  height: 44px;
+  background: var(--sheet);
+  box-shadow: 0 5px 14px #0002;
   padding: 4px 5px 4px 12px;
   border-radius: 7px;
   border: 1px solid var(--mint);
   font-size: 13px;
 }
 .bw-header-ask b {
+  line-height: 34px;
   color: var(--mint);
   white-space: nowrap;
   font-weight: 600;
 }
+.bw-header-ask button {
+  margin-top: 1px;
+}
 .bw-header-ask button[type="button"] {
+  margin-top: 5px;
   font-size: 12px;
   color: var(--soft);
   padding: 3px 6px;
@@ -111,26 +121,25 @@
 .bw-ask form:focus-within {
   border-color: var(--mint);
 }
-.bw-ask form textarea {
-  resize: none;
-  field-sizing: content;
-  line-height: 1.45;
-  min-height: 3.9em;
-  max-height: 7em;
-  overflow-wrap: anywhere;
-}
-.bw-header-ask textarea {
-  resize: none;
-  white-space: pre;
-  scrollbar-width: none;
-  line-height: 18px;
-}
 .bw-header-ask textarea,
 .bw-ask form textarea {
   flex: 1;
+  resize: none;
+  border: 0;
   outline: none;
   font-size: 14px;
-  padding-inline: 6px;
+  line-height: 20px;
+  padding: 7px 6px;
+  min-height: 34px;
+  max-height: 40vh;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+.bw-ask form textarea {
+  min-height: 54px;
+  max-height: 35vh;
 }
 .bw-header-ask button:last-child,
 .bw-ask form button {

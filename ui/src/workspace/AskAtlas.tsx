@@ -28,13 +28,51 @@ function focusField(field: HTMLTextAreaElement | null) {
   field.setSelectionRange(field.value.length, field.value.length);
 }
 
+// Measure the wrapped text with the old height and scrollbar removed so
+// deletion shrinks the field too. CSS limits very long drafts to the viewport.
+function fitDraft(field: HTMLTextAreaElement) {
+  const scroll = field.scrollTop;
+  field.style.overflowY = "hidden";
+  field.style.height = "0px";
+  field.style.height = field.scrollHeight + "px";
+  field.style.overflowY = "";
+  field.scrollTop = field.selectionStart === field.value.length ? field.scrollHeight : scroll;
+}
+
+function useDraftField(value: string) {
+  const input = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    if (input.current) fitDraft(input.current);
+  }, [value]);
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (!field) return;
+    focusField(field);
+    // Ignore our own height writes. Defer width-driven reflow until after
+    // ResizeObserver delivery so a pane resize cannot cause an observer loop.
+    let width = field.offsetWidth;
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      if (width === field.offsetWidth) return;
+      width = field.offsetWidth;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => fitDraft(field));
+    });
+    observer.observe(field);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+  return input;
+}
+
 export function HeaderAsk({ state, cancel, close }: {
   state: Investigation;
   cancel: () => void;
   close: () => void;
 }) {
-  const input = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => focusField(input.current), []);
+  const input = useDraftField(state.question);
   return (
     <form className="bw-header-ask"
       onSubmit={(e) => {
@@ -77,7 +115,7 @@ interface Props {
 
 export function AskAtlas({ state, context, pick, back, backLabel }: Props) {
   const { question, ask, submit, answer, checking } = state;
-  const input = useRef<HTMLTextAreaElement>(null);
+  const input = useDraftField(question);
   const results = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLDetailsElement>(null);
   const primary: Suggestion[] = context
@@ -87,8 +125,6 @@ export function AskAtlas({ state, context, pick, back, backLabel }: Props) {
   function focusQuestion() {
     focusField(input.current);
   }
-
-  useLayoutEffect(focusQuestion, []);
 
   function run(q: Question) {
     if (more.current) more.current.open = false;

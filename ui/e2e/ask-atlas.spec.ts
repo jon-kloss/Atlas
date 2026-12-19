@@ -178,3 +178,66 @@ test("header Ask shares a draft with the rail and never feeds it into search", a
   await expect(page.locator(".bw-legend > details")).not.toHaveAttribute("open", "");
   await shot("ask-header-answer");
 });
+
+test("Ask grows with the draft in both locations without moving the map", async ({ page, shot }) => {
+  await page.setViewportSize({ width: 1440, height: 850 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?mock=search&blocks");
+  const canvas = page.getByLabel("Interactive file blocks");
+  await expect(canvas).toHaveAttribute("data-buildings", /^[1-9]/);
+  const field = page.getByRole("textbox", { name: "Ask Atlas" });
+  const send = page.getByRole("button", { name: "Submit question" });
+  const exit = page.getByRole("button", { name: "Exit Ask mode" });
+  const height = () => field.evaluate((el) => el.clientHeight);
+  const fits = () => field.evaluate((el) =>
+    el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1);
+  const paragraph = "Which files depend on crates/cli/tests/args_binary.rs, and which of those files " +
+    "should I look at first if I need to change how binary arguments are handled?";
+  const exercise = async () => {
+    await field.fill("Why?");
+    const initial = await height();
+    await field.press("End");
+    await field.press("Shift+Enter");
+    await field.press("Shift+Enter");
+    await field.press("x");
+    await expect.poll(height).toBeGreaterThan(initial);
+    await expect.poll(fits).toBe(true);
+    await field.fill("");
+    await page.keyboard.insertText("W".repeat(120));
+    await expect.poll(height).toBeGreaterThan(initial);
+    await expect.poll(fits).toBe(true);
+    await field.fill("Check this path\n".repeat(100));
+    await expect.poll(fits).toBe(false);
+    expect(await height()).toBeLessThan(page.viewportSize()!.height / 2);
+    expect(await field.evaluate((el) => el.scrollHeight > el.clientHeight &&
+      getComputedStyle(el).overflowY === "auto")).toBe(true);
+    await expect(send).toBeInViewport({ ratio: 1 });
+    await field.fill("Why?");
+    await expect.poll(height).toBe(initial);
+    await field.fill(paragraph);
+    await expect.poll(height).toBeGreaterThan(initial);
+    await expect.poll(fits).toBe(true);
+  };
+
+  const home = await canvas.boundingBox();
+  await page.keyboard.press("Control+Shift+k");
+  await exercise();
+  await expect(exit).toBeInViewport({ ratio: 1 });
+  expect(await canvas.boundingBox()).toEqual(home);
+  await shot("ask-header-expanded");
+  const wide = await height();
+  await page.setViewportSize({ width: 820, height: 850 });
+  await expect.poll(height).toBeGreaterThan(wide);
+  await expect.poll(fits).toBe(true);
+  await exit.click();
+  await page.getByRole("button", { name: "Ask", exact: true }).click();
+  await expect(field).toHaveValue(paragraph);
+  await expect.poll(fits).toBe(true);
+  await shot("ask-rail-expanded-draft");
+  await exercise();
+  await field.press("Control+Shift+k");
+  await expect(exit).toBeVisible();
+  await expect(field).toHaveValue(paragraph);
+  await expect.poll(height).toBeGreaterThan(wide);
+  await expect.poll(fits).toBe(true);
+});

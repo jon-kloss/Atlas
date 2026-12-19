@@ -298,7 +298,9 @@ export default function Workspace({
             <SearchBox onCommit={onSearchCommit} />
           </div>
           {quickAsk && !search && (
-            <HeaderAsk state={investigation} cancel={cancelQuickAsk} close={() => setQuickAsk(false)} />
+            <div className="bw-ask-slot">
+              <HeaderAsk state={investigation} cancel={cancelQuickAsk} close={() => setQuickAsk(false)} />
+            </div>
           )}
         </SearchRegion>
         <SearchKey />
