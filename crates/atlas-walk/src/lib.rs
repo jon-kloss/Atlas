@@ -5,6 +5,7 @@
 //! `.atlas/atlas.toml` ignore rules are applied through [`WalkRules`]. Still
 //! out: watching, git.
 
+pub mod archetypes;
 pub mod classify;
 pub mod config;
 pub mod detect;
@@ -146,6 +147,8 @@ pub struct WalkResult {
     pub errors: Vec<WalkError>,
     /// The settings the walk used (the default when none were found).
     pub config: RepoConfig,
+    /// Exact-root district overrides from the same config read.
+    pub unit_overrides: archetypes::UnitOverrides,
     /// Problems and notes from reading and applying `atlas.toml`.
     pub config_problems: Vec<ConfigProblem>,
     /// Folders pruned because their name is in `skip_dirs`, relative to the
@@ -305,9 +308,10 @@ fn walk_scoped(opts: &WalkOptions, scope: Option<Arc<Scope>>) -> WalkResult {
     let started = Instant::now();
     let root = opts.root.clone();
     let skipped = Arc::new(AtomicU64::new(0));
+    let mut unit_overrides = archetypes::UnitOverrides::new();
     let (config, mut config_problems) = match &opts.config {
         Some(c) => (c.clone(), Vec::new()),
-        None => load_config(&root),
+        None => config::load_with_units(&root, &mut unit_overrides),
     };
     let (rules, rule_problems) = WalkRules::new(&root, &opts.skip_dirs, &config);
     config_problems.extend(rule_problems);
@@ -388,6 +392,7 @@ fn walk_scoped(opts: &WalkOptions, scope: Option<Arc<Scope>>) -> WalkResult {
         stats,
         errors,
         config,
+        unit_overrides,
         config_problems,
         vendored_dirs,
         submodule_roots,
