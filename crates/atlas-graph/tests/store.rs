@@ -35,6 +35,19 @@ fn expected_schema() -> Vec<(&'static str, Vec<&'static str>)> {
         ("alias", vec!["old_path", "node"]),
         ("author", vec!["id", "name", "email"]),
         ("blame", vec!["file", "author", "lines"]),
+        ("call_revision", vec!["file", "content_hash"]),
+        (
+            "call_site",
+            vec![
+                "file",
+                "src",
+                "line",
+                "byte_col",
+                "dst",
+                "confidence",
+                "projected_src",
+            ],
+        ),
         ("edge", vec!["src", "dst", "kind", "confidence", "count"]),
         ("edge_site", vec!["src", "dst", "kind", "file", "line"]),
         (
