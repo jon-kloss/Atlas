@@ -23,6 +23,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 
+pub mod m3;
+
 /// Participant slots of the M1 gate.
 pub const SLOTS: [&str; 5] = ["P1", "P2", "P3", "P4", "P5"];
 
@@ -248,9 +250,13 @@ impl std::error::Error for Problems {}
 
 /// `docs/reports/m1/findability` in the workspace that holds `start`.
 pub fn default_dir(start: &Path) -> Option<PathBuf> {
+    kit_dir(start, "m1")
+}
+
+pub fn kit_dir(start: &Path, milestone: &str) -> Option<PathBuf> {
     let m0 = crate::default_out(start);
     m0.ends_with("docs/reports/m0")
-        .then(|| m0.with_file_name("m1").join("findability"))
+        .then(|| m0.with_file_name(milestone).join("findability"))
 }
 
 /// Checks the kit in `dir`. With `repos`, also checks every target against

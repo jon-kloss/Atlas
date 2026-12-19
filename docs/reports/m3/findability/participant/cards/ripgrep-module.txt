@@ -1,0 +1,1 @@
+Find the folder complete. It is in the ripgrep district, inside crates, then core, then flags. It writes shell completions.

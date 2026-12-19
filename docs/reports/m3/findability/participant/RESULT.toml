@@ -1,0 +1,56 @@
+# Save a copy under your assigned ID. Replace every blank and question mark.
+participant = ""
+date = ""
+atlas_commit = ""
+developer = false
+preflight = false
+familiar_with = ["?"]
+knows_languages = ["?"]
+
+# Block 1, card 1
+[[attempt]]
+mode = ""
+target = ""
+outcome = ""
+seconds = "?"
+wrong_selections = "?"
+
+# Block 1, card 2
+[[attempt]]
+mode = ""
+target = ""
+outcome = ""
+seconds = "?"
+wrong_selections = "?"
+
+# Block 1, card 3
+[[attempt]]
+mode = ""
+target = ""
+outcome = ""
+seconds = "?"
+wrong_selections = "?"
+
+# Block 2, card 1
+[[attempt]]
+mode = ""
+target = ""
+outcome = ""
+seconds = "?"
+wrong_selections = "?"
+
+# Block 2, card 2
+[[attempt]]
+mode = ""
+target = ""
+outcome = ""
+seconds = "?"
+wrong_selections = "?"
+
+# Block 2, card 3
+[[attempt]]
+mode = ""
+target = ""
+outcome = ""
+seconds = "?"
+wrong_selections = "?"
