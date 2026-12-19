@@ -28,15 +28,17 @@ identity = "demo._helper"
 site = { repo = "fixture", path = "example.py.txt", line = 7, column = 5 }
 
 [[flag]]
+votes = { first = "yes", second = "no", decision = "no", reason = "TODO inside a string literal, outside a comment." }
+[flag.marker]
 language = "python"
 rule = "marked_debt"
 confidence = "high"
 site = { repo = "fixture", path = "example.py.txt", line = 8, column = 13 }
-votes = { first = "yes", second = "no", decision = "no", reason = "TODO inside a string literal, outside a comment." }
 
 [[flag]]
+votes = { first = "yes", second = "yes" }
+[flag.marker]
 language = "python"
 rule = "marked_debt"
 confidence = "high"
 site = { repo = "fixture", path = "example.py.txt", line = 10, column = 3 }
-votes = { first = "yes", second = "yes" }

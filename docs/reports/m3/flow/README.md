@@ -52,7 +52,14 @@ byte of the identifying token. No absolute paths, dot segments or local names.
 
 Each `candidate` has an `entry` and `votes`. Each `detection` is an entry,
 including unmatched output. Use `detection = []` at the top for no output.
-Each `flag` has a site, language, rule, confidence and votes. In `votes`,
+Freeze the survey and raw selection in a separate TOML inventory **before
+flag review**. It has the same header, candidates (including their votes)
+and detections. Each `[[flag]]` in the inventory directly contains the four
+marker fields `site`, `language`, `rule` and `confidence`. In the reviewed
+sample put these under `[flag.marker]` and record `votes` on `[[flag]]`.
+Do not regenerate the inventory from the submitted labels.
+
+In `votes`,
 `first` and `second` are required, each `yes` or `no`. A split requires
 `decision` (same vocabulary) and only a split permits it. Every split or
 final no requires a nonblank `reason`. For candidates, yes includes the
@@ -130,8 +137,9 @@ true positive. Illustrative precision is 1/2.
 [The integration suite](../../../../crates/atlas-bench/tests/flow_evaluation.rs)
 runs with the workspace tests in Actions. It expands invented rows in
 memory for boundary checks. For the later evidence report deserialize the
-approved TOML as `Sample`, use `final_score()` and only then compare
-`meets_targets()`. The validator checks structure, pins, duplicates, votes
-and arithmetic. Source fidelity, reviewer independence beyond distinct
-codes, inventory completeness and compliance with the eventual approved
+reviewed TOML as `Sample` and the independent inventory as `Sample<Marker>`.
+`sample.final_score(&inventory)` returns the counts and whether both targets
+were met. It verifies pins, structure, duplicates, votes and exact inventory
+agreement regardless of row order. Source fidelity, reviewer independence
+beyond distinct codes, completeness of the original inventory and the approved
 sampling plan still require a separate audit. No M3 report is generated here.

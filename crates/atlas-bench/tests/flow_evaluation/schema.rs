@@ -8,13 +8,13 @@ use serde::Deserialize;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Sample {
+pub struct Sample<F = Flag> {
     pub annotator: String,
     pub reviewer: String,
     pub pins: BTreeMap<String, String>,
     pub candidate: Vec<Candidate>,
     pub detection: Vec<Entry>,
-    pub flag: Vec<Flag>,
+    pub flag: Vec<F>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
@@ -47,14 +47,14 @@ pub struct Entry {
     pub site: Site,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
 #[serde(rename_all = "lowercase")]
 pub enum Vote {
     Yes,
     No,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
 #[serde(deny_unknown_fields)]
 pub struct Votes {
     pub first: Vote,
@@ -75,7 +75,7 @@ impl Votes {
     }
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
 #[serde(deny_unknown_fields)]
 pub struct Candidate {
     pub entry: Entry,
@@ -85,14 +85,20 @@ pub struct Candidate {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Flag {
+    pub marker: Marker,
+    pub votes: Votes,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(deny_unknown_fields)]
+pub struct Marker {
     pub site: Site,
     pub language: String,
     pub rule: String,
     pub confidence: String,
-    pub votes: Votes,
 }
 
-impl Flag {
+impl Marker {
     fn check(&self) -> Result<()> {
         const LANGUAGES: &[&str] = &[
             "typescript",
@@ -146,16 +152,30 @@ impl Score<'_> {
         let found = self.by_kind.values().map(|counts| counts.0).sum::<usize>();
         (found, found + self.misses.len())
     }
-
-    pub fn meets_targets(&self) -> bool {
-        let (found, truth) = self.recall();
-        let (correct, flags) = self.precision;
-        truth > 0 && found * 10 >= truth * 9 && flags == 500 && correct >= 475
-    }
 }
 
 fn clean(value: &str) -> bool {
     !value.is_empty() && value.trim() == value && !value.chars().any(char::is_control)
+}
+
+fn canonical_route(identity: &str) -> bool {
+    let Some((method, path)) = identity.split_once(' ') else {
+        return false;
+    };
+    let valid = |b: u8| b.is_ascii_uppercase() || b == b'-';
+    !method.is_empty()
+        && method.bytes().all(valid)
+        && path.starts_with('/')
+        && !path.contains(char::is_whitespace)
+        && !path.contains(['{', '}', '<', '>', '[', ']'])
+        && !path.split('/').any(|part| part.starts_with(':'))
+}
+
+// Compare multisets so a duplicated row in the frozen input also fails.
+fn sorted<T: Ord>(rows: impl Iterator<Item = T>) -> Vec<T> {
+    let mut rows: Vec<_> = rows.collect();
+    rows.sort_unstable();
+    rows
 }
 
 impl Sample {
@@ -175,6 +195,9 @@ impl Sample {
         for entry in entries {
             self.check_site(&entry.site)?;
             ensure!(clean(&entry.unit) && clean(&entry.identity), "blank key");
+            if entry.kind == Kind::HttpRoute {
+                ensure!(canonical_route(&entry.identity), "noncanonical route");
+            }
             let key = (&entry.site.repo, &entry.unit, &entry.kind, &entry.identity);
             ensure!(keys.insert(key), "duplicate identity {entry:?}");
             let site = (&entry.site, &entry.kind);
@@ -185,7 +208,10 @@ impl Sample {
 
     /// The small example can show counts but cannot supply final evidence.
     pub fn counts(&self) -> Result<Score<'_>> {
-        ensure!(clean(&self.annotator) && clean(&self.reviewer), "blank role");
+        ensure!(
+            clean(&self.annotator) && clean(&self.reviewer),
+            "blank role"
+        );
         ensure!(
             !self.annotator.eq_ignore_ascii_case(&self.reviewer),
             "review must be independent"
@@ -198,7 +224,10 @@ impl Sample {
         };
         for row in &self.candidate {
             let entry = &row.entry;
-            let accepted = row.votes.accepted().with_context(|| entry.identity.clone())?;
+            let accepted = row
+                .votes
+                .accepted()
+                .with_context(|| entry.identity.clone())?;
             if !accepted {
                 continue;
             }
@@ -214,9 +243,11 @@ impl Sample {
         ensure!(!self.flag.is_empty(), "empty sample");
         let mut sites = BTreeSet::new();
         for flag in &self.flag {
-            self.check_site(&flag.site)?;
-            flag.check().with_context(|| format!("{:?}", flag.site))?;
-            let key = (&flag.site, &flag.rule);
+            let marker = &flag.marker;
+            let site = &marker.site;
+            self.check_site(site)?;
+            marker.check().with_context(|| format!("{site:?}"))?;
+            let key = (site, &marker.rule);
             ensure!(sites.insert(key), "duplicate flag {key:?}");
             if !flag.votes.accepted().with_context(|| format!("{key:?}"))? {
                 score.false_positives.push(flag);
@@ -227,13 +258,34 @@ impl Sample {
         Ok(score)
     }
 
-    pub fn final_score(&self) -> Result<Score<'_>> {
+    /// Only this path can judge the targets. The inventory comes from the
+    /// separately frozen survey and emissions, before flag review.
+    pub fn final_score(&self, frozen: &Sample<Marker>) -> Result<(Score<'_>, bool)> {
         let manifest = Manifest::embedded()?;
         for (repo, commit) in &self.pins {
             let pinned = manifest.get(repo).context("unknown repository")?;
             ensure!(pinned.commit == *commit, "wrong pin for {repo}");
         }
         ensure!(self.flag.len() == 500, "expected exactly 500 flags");
-        self.counts()
+        let score = self.counts()?;
+        ensure!(
+            self.pins == frozen.pins
+                && self.annotator == frozen.annotator
+                && self.reviewer == frozen.reviewer,
+            "changed panel"
+        );
+        ensure!(
+            sorted(self.candidate.iter()) == sorted(frozen.candidate.iter()),
+            "changed survey"
+        );
+        ensure!(
+            sorted(self.detection.iter()) == sorted(frozen.detection.iter()),
+            "changed detections"
+        );
+        let markers = sorted(self.flag.iter().map(|row| &row.marker));
+        ensure!(markers == sorted(frozen.flag.iter()), "changed sample");
+        let (found, truth) = score.recall();
+        let (correct, _) = score.precision;
+        Ok((score, found * 10 >= truth * 9 && correct >= 475))
     }
 }
