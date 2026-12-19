@@ -51,6 +51,7 @@ fn literal(lang: Lang, node: Node<'_>, src: &[u8]) -> Option<Kind> {
     let raw = &src[node.byte_range()];
     match node.kind() {
         "null" | "none" | "undefined" => Some(Kind::Null),
+        "true" | "false" | "boolean_literal" => Some(Kind::SpecialConstant),
         "identifier" if lang == Lang::Rust && raw == b"None" => Some(Kind::Null),
         "string" | "string_literal" if matches!(raw, b"\"\"" | b"''") => Some(Kind::Empty),
         "string" if lang == Lang::Python => {

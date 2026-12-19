@@ -80,7 +80,8 @@ fn query(lang: Lang) -> Option<&'static Query> {
 }
 
 /// Extract from the same bytes used to produce `symbols` with [`crate::extract_file`].
-/// Source order, then kind. No partial results on timeout or syntax errors.
+/// Source order, then kind. No partial results on timeout. For a file with
+/// syntax errors, keep intact definitions alongside [`crate::FileParse::problem`].
 /// Languages without an edge case query yield no cases.
 pub fn extract(
     ctx: &mut ThreadCtx<'_>,
@@ -95,9 +96,6 @@ pub fn extract(
     let Some((tree, deadline)) = ctx.parse_tree(lang, bytes, &mut outcome) else {
         return Err(crate::problems::outcome_problem(&outcome).unwrap_or(ParseProblem::NoGrammar));
     };
-    if let Some(problem) = crate::problems::syntax_errors(&tree, deadline) {
-        return Err(problem);
-    }
 
     let mut out = Vec::new();
     let mut scopes: Vec<Scope<'_>> = Vec::new();
@@ -145,12 +143,16 @@ pub fn extract(
                             continue;
                         };
                         test = unwrapped(condition);
-                        let (exits, rejects) = exit_kind(node, bytes);
-                        if exits && is_guard(node) {
+                        let exit = exit_kind(node, bytes);
+                        if exit.is_some() && is_guard(node) {
                             emit(Kind::Guard, test, None);
                         }
-                        if rejects {
-                            let rejected = conditions::rejected(lang, test, bytes);
+                        if let Some(Exit::Reject { direct }) = exit {
+                            let rejected = if direct {
+                                conditions::rejected(lang, test, bytes)
+                            } else {
+                                None
+                            };
                             emit(Kind::Validation, test, rejected);
                         }
                     }
@@ -216,7 +218,8 @@ impl<'t> Scope<'t> {
         let owner = symbols
             .get(index)
             .filter(|s| {
-                s.bytes == (start, definition.end_byte() as u32)
+                !definition.has_error()
+                    && s.bytes == (start, definition.end_byte() as u32)
                     && matches!(s.kind, SymbolKind::Method | SymbolKind::Function)
             })
             .map(|_| index as u32);
@@ -228,20 +231,27 @@ impl<'t> Scope<'t> {
     }
 }
 
-fn early(node: Node<'_>, body: Option<Node<'_>>) -> bool {
-    let statement = node
-        .parent()
-        .filter(|p| p.kind() == "expression_statement")
-        .unwrap_or(node);
-    if statement.parent() != body {
-        return true;
-    }
-    let mut next = statement.next_named_sibling();
-    while let Some(n) = next {
-        if !n.is_extra() {
+/// A return in a final, unconditional block is still the normal exit.
+fn early(mut node: Node<'_>, body: Option<Node<'_>>) -> bool {
+    while let Some(parent) = node.parent() {
+        if parent.kind() == "expression_statement" {
+            node = parent;
+            continue;
+        }
+        if !matches!(parent.kind(), "block" | "statement_block") {
             return true;
         }
-        next = n.next_named_sibling();
+        let mut next = node.next_named_sibling();
+        while let Some(n) = next {
+            if !n.is_extra() {
+                return true;
+            }
+            next = n.next_named_sibling();
+        }
+        if Some(parent) == body {
+            return false;
+        }
+        node = parent;
     }
     false
 }
@@ -253,7 +263,8 @@ fn is_guard(node: Node<'_>) -> bool {
 }
 
 fn first(node: Node<'_>) -> Option<Node<'_>> {
-    node.named_children(&mut node.walk()).find(|n| !n.is_extra())
+    node.named_children(&mut node.walk())
+        .find(|n| !n.is_extra())
 }
 
 fn unwrapped(mut node: Node<'_>) -> Node<'_> {
@@ -267,28 +278,33 @@ fn unwrapped(mut node: Node<'_>) -> Node<'_> {
     node
 }
 
-/// Only a direct exit counts. With multiple statements an earlier one could
-/// bypass the throw, so we cannot claim that the condition rejects a value.
-/// A fallback return alone is not evidence of rejection either.
-fn exit_kind(branch: Node<'_>, src: &[u8]) -> (bool, bool) {
-    let Some(mut exit) = branch.child_by_field_name("consequence") else {
-        return (false, false);
-    };
+enum Exit {
+    Return,
+    Reject { direct: bool },
+}
+
+/// Recognize calls such as logging before an exit. In that case report
+/// the branch but withhold a value, since earlier code can change the input.
+fn exit_kind(branch: Node<'_>, src: &[u8]) -> Option<Exit> {
+    let mut exit = branch.child_by_field_name("consequence")?;
+    let mut direct = true;
     if matches!(exit.kind(), "block" | "statement_block") {
-        let mut cursor = exit.walk();
-        let mut statements = exit.named_children(&mut cursor).filter(|n| !n.is_extra());
-        let Some(only) = statements.next() else {
-            return (false, false);
-        };
-        if statements.next().is_some() {
-            return (false, false);
+        let block = exit;
+        let mut cursor = block.walk();
+        let mut statements = block.named_children(&mut cursor).filter(|n| !n.is_extra());
+        exit = statements.next()?;
+        for next in statements {
+            if !matches!(unwrapped(exit).kind(), "call" | "call_expression") {
+                return None;
+            }
+            direct = false;
+            exit = next;
         }
-        exit = only;
     }
     exit = unwrapped(exit);
     match exit.kind() {
-        "throw_statement" | "raise_statement" => (true, true),
-        "return_statement" => (true, false),
+        "throw_statement" | "raise_statement" => Some(Exit::Reject { direct }),
+        "return_statement" => Some(Exit::Return),
         "return_expression" => {
             let rejects = first(exit).map(unwrapped).is_some_and(|value| {
                 value.kind() == "call_expression"
@@ -296,8 +312,12 @@ fn exit_kind(branch: Node<'_>, src: &[u8]) -> (bool, bool) {
                         .child_by_field_name("function")
                         .is_some_and(|f| matches!(&src[f.byte_range()], b"Err" | b"Result::Err"))
             });
-            (true, rejects)
+            if rejects {
+                Some(Exit::Reject { direct })
+            } else {
+                Some(Exit::Return)
+            }
         }
-        _ => (false, false),
+        _ => None,
     }
 }

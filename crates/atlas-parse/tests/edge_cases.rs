@@ -131,6 +131,35 @@ fn conditional_exit_and_rebindable_names_do_not_establish_rejected_values() {
 }
 
 #[test]
+fn boolean_rejection_and_logging_before_an_exit() {
+    check(
+        Lang::JavaScript,
+        concat!(
+            "function f(x) {\n",
+            "  if (x === false) throw 1;\n",
+            "  if (x == true) throw 2;\n",
+            "  if (invalid(x)) { log(x); throw 3; }\n",
+            "  if (x === 4) { log(x); throw 4; }\n",
+            "  { return 1; }\n",
+            "}\n",
+        ),
+        concat!(
+            "f:2 Guard | x === false\n",
+            "f:2 Validation | x === false | false\n",
+            "f:2 SpecialConstant | x === false\n",
+            "f:3 Guard | x == true\n",
+            "f:3 Validation | x == true\n",
+            "f:3 SpecialConstant | x == true\n",
+            "f:4 Guard | invalid(x)\n",
+            "f:4 Validation | invalid(x)\n",
+            "f:5 Guard | x === 4\n",
+            "f:5 Validation | x === 4\n",
+            "f:5 SpecialConstant | x === 4\n",
+        ),
+    );
+}
+
+#[test]
 fn ordinary_code_and_lookalikes_are_not_cases() {
     let web = r#"function ordinary(x) {
         // if (x === null) throw new Error();
@@ -189,18 +218,23 @@ fn excerpt_is_a_bounded_utf8_slice_even_late_on_a_long_line() {
 }
 
 #[test]
-fn failures_never_report_partial_cases() {
+fn intact_functions_survive_syntax_errors_but_limits_discard_partial_cases() {
     let mut ctx = context();
     let lang = Lang::JavaScript;
     let src = b"function f(a) { if (a === null) throw 1; }";
     let file = extract_file(&mut ctx, lang, src);
     assert_eq!(file.problem, None);
     let mut broken = src.to_vec();
-    broken.extend_from_slice(b"\nfunction bad(");
+    broken.extend_from_slice(b"\nfunction bad(x) { if (x) return 1; const y = ; }");
+    let recovered = extract_file(&mut ctx, lang, &broken);
     assert!(matches!(
-        extract(&mut ctx, lang, &broken, &file.symbols),
-        Err(ParseProblem::SyntaxErrors { first_line: 2, .. })
+        recovered.problem,
+        Some(ParseProblem::SyntaxErrors { first_line: 2, .. })
     ));
+    let intact = extract(&mut ctx, lang, src, &file.symbols).unwrap();
+    assert_eq!(intact.len(), 3);
+    let rows = extract(&mut ctx, lang, &broken, &recovered.symbols).unwrap();
+    assert_eq!(rows, intact);
     ctx.max_nesting = 1;
     assert_eq!(
         extract(&mut ctx, lang, src, &file.symbols),
