@@ -303,7 +303,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage, onCommi
     }
     // Start the next Tab on the map (#492). The docked rail has its own
     // webview, and the block canvas may still be loading or unavailable.
-    const fallback = document.querySelector<HTMLElement>(".input-surface, .bw-canvas canvas")
+    const fallback = document.querySelector<HTMLElement>(".input-surface, [data-search-map]")
       ?? document.querySelector<HTMLElement>("[data-search-fallback]");
     if (fallback) fallback.focus();
     else inputRef.current?.blur();

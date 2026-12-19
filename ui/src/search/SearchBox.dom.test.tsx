@@ -114,10 +114,10 @@ test("Ctrl+K and Cmd+K open the box and put the focus in it; Escape closes it", 
 test.each(["native", "blocks", "docked"])("Escape with no opener returns focus in the %s view", async (view) => {
   await open();
   render(view === "native" ? <div className="input-surface" tabIndex={0} />
-    : view === "blocks" ? <div className="bw-canvas"><canvas tabIndex={0} /></div>
+    : view === "blocks" ? <div data-search-map tabIndex={0} />
     : <SearchButton />);
   const target = view === "docked" ? screen.getByRole("button", { name: "Search" })
-    : document.querySelector(view === "native" ? ".input-surface" : ".bw-canvas canvas");
+    : document.querySelector(view === "native" ? ".input-surface" : "[data-search-map]");
   expect(document.activeElement).toBe(document.body);
   fireEvent.keyDown(window, { key: "k", ctrlKey: true });
   expect(document.activeElement).toBe(field());

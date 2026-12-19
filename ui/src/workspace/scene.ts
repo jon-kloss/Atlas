@@ -28,6 +28,7 @@ export function createScene(
   canvas.setAttribute("aria-label", strings.map);
   canvas.setAttribute("aria-description", strings.help);
   canvas.tabIndex = 0;
+  canvas.dataset.searchMap = "";
   const labels = document.createElement("div");
   labels.className = "block-labels";
   const tooltip = document.createElement("div");
