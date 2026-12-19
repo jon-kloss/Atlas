@@ -1,0 +1,44 @@
+# Synthetic only. Lines and byte columns refer to example.py.txt.
+annotator = "A"
+reviewer = "B"
+pins = { fixture = "synthetic" }
+
+[[candidate]]
+entry = { unit = "demo", kind = "public_api", identity = "demo.publish", site = { repo = "fixture", path = "example.py.txt", line = 1, column = 5 } }
+votes = { first = "yes", second = "yes" }
+
+[[candidate]]
+entry = { unit = "demo", kind = "public_api", identity = "demo.archive", site = { repo = "fixture", path = "example.py.txt", line = 4, column = 5 } }
+votes = { first = "yes", second = "yes" }
+
+[[candidate]]
+entry = { unit = "demo", kind = "public_api", identity = "demo._helper", site = { repo = "fixture", path = "example.py.txt", line = 7, column = 5 } }
+votes = { first = "yes", second = "no", decision = "no", reason = "Private by the frozen underscore convention." }
+
+[[detection]]
+unit = "demo"
+kind = "public_api"
+identity = "demo.publish"
+site = { repo = "fixture", path = "example.py.txt", line = 1, column = 5 }
+
+[[detection]]
+unit = "demo"
+kind = "public_api"
+identity = "demo._helper"
+site = { repo = "fixture", path = "example.py.txt", line = 7, column = 5 }
+
+[[flag]]
+votes = { first = "yes", second = "no", decision = "no", reason = "TODO inside a string literal, outside a comment." }
+[flag.marker]
+language = "python"
+rule = "marked_debt"
+confidence = "high"
+site = { repo = "fixture", path = "example.py.txt", line = 8, column = 13 }
+
+[[flag]]
+votes = { first = "yes", second = "yes" }
+[flag.marker]
+language = "python"
+rule = "marked_debt"
+confidence = "high"
+site = { repo = "fixture", path = "example.py.txt", line = 10, column = 3 }
