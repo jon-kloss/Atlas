@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { api, type NodeRef } from "../api/client";
 import { blocks as t } from "../strings/blocks";
 import { answerFor, result, type Answer } from "./answers";
 import { extractReferences, type Item } from "./evidence";
 import type { Block, City } from "./geometry";
-import { needsLinks, type Question, type Suggestion } from "./questions";
+import { needsLinks, type Question } from "./questions";
 import { useQuery, type Query } from "./useQuery";
 import { useChangedFiles, useIndex } from "../state/selectors";
 import { ParseProblems } from "../regions/status/ParseProblems";
@@ -13,22 +13,59 @@ import { problemsLabel } from "../regions/status/status";
 export type Page = keyof typeof t.pages;
 type PinnedNote = Item & { text: string };
 const sessionNotes = new Map<string, PinnedNote[]>();
-const suggestions = Object.keys(t.suggestions) as Suggestion[];
+const empty = result("");
+type InvestigationQuery = Query & { city: City; loading: string; origin?: string };
+type MapTarget = { open: boolean; partial: boolean; select: (id: string) => void };
 
-export function useInvestigation(root: string, city: City | undefined, current: Block | undefined, show: (p: Page) => void) {
-  const [question, ask] = useState("");
-  const [query, setQuery] = useState<Query>();
-  const [local, setLocal] = useState<Answer>(() => result(""));
-  const { answer: remote } = useQuery(query, t.checking, t.unavailable);
-  const answer = remote ?? local;
+export function useInvestigation(
+  root: string, city: City | undefined, current: Block | undefined, show: (p: Page) => void,
+  map?: MapTarget,
+) {
+  const [question, setQuestion] = useState("");
+  const [query, setQuery] = useState<InvestigationQuery>();
+  const [local, setLocal] = useState<{ city?: City; answer: Answer }>();
+  const [editing, setEditing] = useState(false);
+  const stale = query && query.city !== city;
+  const { answer: remote, settled, checking } = useQuery(stale ? undefined : query, query?.loading ?? t.checking, t.unavailable);
+  // Keep completed evidence for Notes and Share while a new draft hides
+  // the old answer. Graph changes invalidate both through the same query.
+  const outdated = stale || (!query && local && local.city !== city);
+  const response = outdated ? result(t.askUpdated) : remote ?? local?.answer ?? empty;
+  const evidence = outdated || (query && !settled) ? empty : response;
+  const answer = editing ? empty : response;
+  // A graph refresh can replace evidence, but only the original, still open
+  // submission can move the map. Reopening the panel never replays a jump.
+  const pending = useRef(false);
+  const open = map?.open;
+  const move = useEffectEvent((id: string) => map?.select(id));
+  useEffect(() => {
+    if (!open || stale || query?.origin !== current?.id) pending.current = false;
+    if (!pending.current || !settled) return;
+    pending.current = false;
+    if (answer.destination) move(answer.destination.id);
+  }, [open, stale, query, current?.id, answer.destination, settled]);
+
+  function cancelNavigation() {
+    pending.current = false;
+  }
+
+  function ask(text: string) {
+    cancelNavigation();
+    if (!settled) setQuery(undefined);
+    setEditing(true);
+    setQuestion(text);
+  }
+
   const [input, paste] = useState("");
   const [diff, review] = useState(false);
   const [notes, updateNotes] = useState(() => sessionNotes.get(root) ?? []);
   const [note, draft] = useState("");
 
   function reply(value: Answer) {
+    pending.current = false;
     setQuery(undefined);
-    setLocal(value);
+    setEditing(false);
+    setLocal({ answer: value, city });
     show("Ask");
   }
 
@@ -39,18 +76,25 @@ export function useInvestigation(root: string, city: City | undefined, current: 
       return show("Debug");
     }
     if (q.action === "note") {
-      draft(answer.title);
+      draft(evidence.title);
       return show("Notes");
     }
     if (!city) return reply(result(t.askHelp));
-    const request = q.action === "search" ? q : { action: q.action };
-    setQuery({ graph: needsLinks(request), run: () => answerFor(city, current, request) });
+    const graph = needsLinks(q);
+    const loading = graph ? t.askLinks : q.action === "history" ? t.askHistory :
+      q.action === "explain" ? t.askOverview : t.askPaths;
+    setEditing(false);
+    setLocal(undefined);
+    pending.current = page === "Ask";
+    if (page !== "Ask") setQuestion("");
+    setQuery({ city, graph, loading, origin: current?.id, run: () => answerFor(city, current, q, map?.partial) });
     show(page);
   }
 
   function locate() {
     if (!city) return;
     const items = extractReferences(city, input, diff, root);
+    ask("");
     reply(result(t.located(items.length, diff), items));
   }
 
@@ -64,11 +108,12 @@ export function useInvestigation(root: string, city: City | undefined, current: 
 
   return {
     question, ask, submit, answer, input, paste, diff, review, locate, note, draft, notes, pin,
+    evidence, checking: !editing && checking, cancelNavigation,
     missing: () => reply(result(t.missing)),
   };
 }
 
-type Investigation = ReturnType<typeof useInvestigation>;
+export type Investigation = ReturnType<typeof useInvestigation>;
 
 export function FileList({ items, pick }: { items: Item[]; pick: (id: string) => void }) {
   const [limit, more] = useState(80);
@@ -94,7 +139,7 @@ export function FileList({ items, pick }: { items: Item[]; pick: (id: string) =>
 }
 
 interface Props {
-  page: "Ask" | "Learn" | "History" | "Notes" | "Share" | "Debug";
+  page: "Learn" | "History" | "Notes" | "Share" | "Debug";
   state: Investigation;
   pick: (id: string) => void;
   path: Item[];
@@ -150,24 +195,12 @@ export function InvestigationPanel({ page, state, pick, path, file, inspect }: P
       ))}
     </>
   );
-  if (page === "Share") return <Share notes={notes} path={path} answer={answer} />;
+  if (page === "Share") return <Share notes={notes} path={path} answer={state.evidence} />;
   return (
     <>
       <p>{t.local}</p>
       <p role="status">{answer.title}</p>
       <FileList items={answer.items} pick={pick} />
-      {page === "Ask" && <h3>{t.explore}</h3>}
-      {page === "Ask" && suggestions.map((action) => (
-        <button
-          key={action}
-          onClick={() => {
-            state.ask(t.suggestions[action]);
-            state.submit({ action });
-          }}
-        >
-          {t.suggestions[action]}
-        </button>
-      ))}
       {page === "History" && inspect && <button onClick={inspect}>{t.inspector}</button>}
     </>
   );
