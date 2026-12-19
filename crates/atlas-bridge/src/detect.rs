@@ -57,23 +57,14 @@ fn mac_app(name: &str) -> bool {
                 .is_some_and(|h| Path::new(&h).join("Applications").join(&app).is_dir()))
 }
 
-fn url_editor(scheme: &str) -> bool {
-    let (cli, app) = match scheme {
-        "vscode" => ("code", "Visual Studio Code"),
-        "cursor" => ("cursor", "Cursor"),
-        "windsurf" => ("windsurf", "Windsurf"),
-        _ => return false,
-    };
-    if program_path(cli, None).is_some() || mac_app(app) {
+fn url_editor(hints: &crate::Installation, root: Option<&Path>) -> bool {
+    let cli = &hints.cli;
+    if program_path(cli, root).is_some() || mac_app(&hints.mac_app) {
         return true;
     }
     #[cfg(windows)]
     {
-        let folder = if scheme == "vscode" {
-            "Microsoft VS Code"
-        } else {
-            app
-        };
+        let folder = &hints.windows_folder;
         ["LOCALAPPDATA", "ProgramFiles"]
             .into_iter()
             .filter_map(std::env::var_os)
@@ -92,13 +83,16 @@ fn url_editor(scheme: &str) -> bool {
     }
 }
 
-pub fn detected(row: &EditorRow) -> bool {
+pub fn detected(row: &EditorRow, root: Option<&Path>) -> bool {
     match &row.detect {
-        Some(Detect::OnPath(name)) => program_path(name, None).is_some(),
-        Some(Detect::UrlScheme(scheme)) => url_editor(scheme),
+        Some(Detect::OnPath(name)) => program_path(name, root).is_some(),
+        Some(Detect::UrlScheme(_)) => row
+            .installation
+            .as_ref()
+            .is_some_and(|h| url_editor(h, root)),
         Some(Detect::MacApp(name)) => {
             mac_app(name)
-                && matches!(&row.template, LaunchTemplate::Command(c) if program_path(&c[0], None).is_some())
+                && matches!(&row.template, LaunchTemplate::Command(c) if program_path(&c[0], root).is_some())
         }
         None => false,
     }

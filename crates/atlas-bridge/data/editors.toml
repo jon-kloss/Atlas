@@ -8,6 +8,7 @@ name = "VS Code"
 status = "confirmed"
 url = "vscode://file/{path}:{line}:{column}"
 detect = { url_scheme = "vscode" }
+installation = { cli = "code", mac_app = "Visual Studio Code", windows_folder = "Microsoft VS Code" }
 
 [[editor]]
 id = "cursor"
@@ -15,6 +16,7 @@ name = "Cursor"
 status = "unverified"
 url = "cursor://file/{path}:{line}:{column}"
 detect = { url_scheme = "cursor" }
+installation = { cli = "cursor", mac_app = "Cursor", windows_folder = "Cursor" }
 
 [[editor]]
 id = "windsurf"
@@ -22,6 +24,7 @@ name = "Windsurf"
 status = "unverified"
 url = "windsurf://file/{path}:{line}:{column}"
 detect = { url_scheme = "windsurf" }
+installation = { cli = "windsurf", mac_app = "Windsurf", windows_folder = "Windsurf" }
 
 [[editor]]
 id = "zed"

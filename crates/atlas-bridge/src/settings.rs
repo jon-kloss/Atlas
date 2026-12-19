@@ -44,6 +44,9 @@ pub fn custom_editor(program: &Path, args: &[String]) -> Result<EditorRow, Bridg
         .file_stem()
         .and_then(|n| n.to_str())
         .ok_or_else(|| bad("choose an editor executable"))?;
+    if name.len() > 128 || name.chars().any(char::is_control) {
+        return Err(bad("choose an editor with a short, printable name"));
+    }
     match name.to_ascii_lowercase().as_str() {
         "sh" | "bash" | "zsh" | "dash" | "fish" | "ksh" | "cmd" | "powershell" | "pwsh" | "env"
         | "python" | "python3" | "node" | "ruby" | "perl" | "wscript" | "cscript" => {
@@ -57,6 +60,7 @@ pub fn custom_editor(program: &Path, args: &[String]) -> Result<EditorRow, Bridg
         id: "custom".into(),
         name: name.to_owned(),
         detect: Some(Detect::OnPath(path.to_owned())),
+        installation: None,
         template: LaunchTemplate::Command(row::checked("custom", command)?),
         status: RowStatus::Unverified,
     })
@@ -91,8 +95,14 @@ impl Preferences {
         let mut settings = text
             .parse::<toml::Table>()
             .map_err(|_| bad("invalid settings.toml"))?;
-        let editors = toml::Value::try_from(self).map_err(|_| bad("invalid editor settings"))?;
-        settings.insert("editors".into(), editors);
+        let mut editors = match settings.remove("editors") {
+            Some(toml::Value::Table(table)) => table,
+            Some(_) => return Err(bad("invalid editor settings")),
+            None => toml::Table::new(),
+        };
+        let fields = toml::Table::try_from(self).map_err(|_| bad("invalid editor settings"))?;
+        editors.extend(fields);
+        settings.insert("editors".into(), toml::Value::Table(editors));
         toml::to_string(&settings).map_err(|_| bad("cannot save settings.toml"))
     }
 }

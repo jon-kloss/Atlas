@@ -152,10 +152,15 @@ fn custom_target_is_literal_and_a_missing_editor_is_recoverable() {
     let settings = Settings {
         file: Some(r._dir.path().join("settings.toml")),
         override_id: None,
+        ..Default::default()
     };
     let args = ["--line", "{line}", "--column", "{column}", "{path}"].map(str::to_owned);
     settings
-        .save("custom".into(), args.into(), Some(program.clone()))
+        .save(
+            "custom".into(),
+            args.into(),
+            Some(program.canonicalize().unwrap()),
+        )
         .unwrap();
     let editor = settings.selected().unwrap();
     open_in_editor(&r.paths, &l, &editor, id(1), Some(3), Some(2)).unwrap();
@@ -197,12 +202,43 @@ fn fake_program(path: &Path) {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_saved_executable_replaced_by_a_symlink_is_refused() {
+    let r = repo();
+    let l = RecordingLauncher::default();
+    let folder = r._dir.path().canonicalize().unwrap();
+    let program = folder.join("trusted-editor");
+    let other = folder.join("interpreter");
+    fake_program(&other);
+    let editor = atlas_bridge::custom_editor(&program, &["{path}".into()]).unwrap();
+    std::os::unix::fs::symlink(other, program).unwrap();
+    let err = open_in_editor(&r.paths, &l, &editor, id(1), None, None).unwrap_err();
+    assert_eq!(err.code, ErrorCode::Refused);
+    assert!(l.launched.lock().unwrap().is_empty());
+}
+
 #[test]
 fn project_executables_are_never_launched() {
     let r = repo();
     let l = RecordingLauncher::default();
     let program = r.root.join("zed.exe");
     fake_program(&program);
+    let settings = Settings {
+        file: Some(r._dir.path().join("settings.toml")),
+        ..Default::default()
+    };
+    settings.set_root(r.root.clone());
+    settings.save("cursor".into(), vec![], None).unwrap();
+    let err = settings
+        .save(
+            "custom".into(),
+            vec!["{path}".into()],
+            Some(program.clone()),
+        )
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Refused);
+    assert_eq!(settings.selected().unwrap().id, "cursor");
     let editor = atlas_bridge::custom_editor(&program, &["{path}".into()]).unwrap();
     let err = open_in_editor(&r.paths, &l, &editor, id(1), None, None).unwrap_err();
     assert_eq!(err.code, ErrorCode::Refused);

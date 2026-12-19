@@ -32,11 +32,20 @@ pub enum Detect {
     MacApp(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Installation {
+    pub cli: String,
+    pub mac_app: String,
+    pub windows_folder: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditorRow {
     pub id: String,
     pub name: String,
     pub detect: Option<Detect>,
+    pub installation: Option<Installation>,
     pub template: LaunchTemplate,
     pub status: RowStatus,
 }
@@ -54,6 +63,7 @@ struct Raw {
     name: String,
     status: RowStatus,
     detect: Option<Detect>,
+    installation: Option<Installation>,
     url: Option<String>,
     command: Option<Vec<String>>,
     terminal: Option<Vec<String>>,
@@ -95,6 +105,7 @@ pub fn parse_rows(text: &str) -> Result<Vec<EditorRow>, BridgeError> {
             id: raw.id,
             name: raw.name,
             detect: raw.detect,
+            installation: raw.installation,
             template,
             status: raw.status,
         });

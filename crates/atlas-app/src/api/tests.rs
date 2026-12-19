@@ -854,6 +854,7 @@ fn open_in_editor_launches_through_the_state_launcher() {
     app.manage(crate::editor::Settings {
         file: Some(dir.path().join("settings.toml")),
         override_id: None,
+        ..Default::default()
     });
     let set = |id: &str| {
         invoke(

@@ -41,6 +41,7 @@ pub fn briefing_frame_len(b: &atlas_api::briefing::Briefing) -> usize {
 }
 
 pub use binary::{BINARY_COMMANDS, FileEntry, NodePaths, node_paths, request_bytes};
+pub(crate) use editors::editor_failure;
 pub use hub::{EventHub, Sink};
 
 use crate::nav::NavCommand;

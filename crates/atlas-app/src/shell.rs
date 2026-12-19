@@ -660,6 +660,7 @@ fn setup(
             .ok()
             .map(|p| p.join("settings.toml")),
         override_id: options.editor.clone(),
+        ..Default::default()
     });
     let shell_frame = forwarded.shell_frame.take();
     let watch = forwarded.watch.clone();

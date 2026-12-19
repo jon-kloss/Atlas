@@ -13,10 +13,17 @@ export function EditorPicker() {
   const [options, setOptions] = useState<EditorOptions | null>(null);
   const [error, setError] = useState("");
   const [open, setOpen] = useState(false);
+  const [revision, refresh] = useState(0);
   const [id, setId] = useState("");
   const [args, setArgs] = useState("");
   const [saving, setSaving] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const changed = () => refresh((n) => n + 1);
+    window.addEventListener("atlas-editor-saved", changed);
+    return () => window.removeEventListener("atlas-editor-saved", changed);
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -35,7 +42,7 @@ export function EditorPicker() {
       }
     })();
     return () => { live = false; };
-  }, [open]);
+  }, [revision]);
 
   useEffect(() => {
     if (open) dialog.current?.showModal();
@@ -49,6 +56,7 @@ export function EditorPicker() {
     setError("");
     try {
       if (await api.setEditor(custom ? "custom" : id, custom ? args.split("\n") : [], id === "browse")) {
+        window.dispatchEvent(new Event("atlas-editor-saved"));
         editorNotice.set(null);
         dialog.current?.close();
       }
@@ -62,7 +70,12 @@ export function EditorPicker() {
   return (
     <>
       <button type="button" className="editor-choice" aria-haspopup="dialog" aria-label={t.settings}
-        title={t.settings} onClick={() => setOpen(true)}>
+        title={t.settings} onClick={() => {
+          setOptions(null);
+          setId("");
+          refresh((n) => n + 1);
+          setOpen(true);
+        }}>
         {options?.configured && selected ? t.current(selected.name)
           : detected.length ? t.suggested(detected[0].name) : t.settings}
       </button>

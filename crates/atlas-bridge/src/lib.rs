@@ -13,6 +13,8 @@ mod template;
 pub use detect::{detected, program_path};
 pub use error::BridgeError;
 pub use launch::{Launcher, RecordingLauncher, SystemLauncher};
-pub use row::{Detect, EditorRow, LaunchTemplate, RowStatus, builtin_rows, parse_rows, row};
+pub use row::{
+    Detect, EditorRow, Installation, LaunchTemplate, RowStatus, builtin_rows, parse_rows, row,
+};
 pub use settings::{Preferences, check_arguments, custom_editor};
 pub use template::{Launch, Target, render};

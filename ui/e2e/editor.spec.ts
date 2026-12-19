@@ -48,6 +48,23 @@ test("a failed launch says so in the status area, and can be dismissed", async (
   await expect(notice).toHaveCount(0);
 });
 
+test("a custom template keeps its argument order across edits", async ({ page, open }) => {
+  await open("inspector");
+  await select(page, id(1));
+  const choose = page.getByRole("button", { name: "Choose default editor" });
+  await choose.click();
+  const dialog = page.getByRole("dialog", { name: "Choose default editor" });
+  await dialog.getByRole("combobox").selectOption("browse");
+  const args = "--line\n{line}\n--column\n{column}\n{path}";
+  await dialog.getByRole("textbox").fill(args);
+  await dialog.getByRole("button", { name: "Browse and save" }).click();
+  await expect(choose).toHaveText("Editor · Local editor");
+  await choose.click();
+  await expect(dialog.getByRole("textbox")).toHaveValue(args);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect.poll(() => calls(page)).toEqual([]);
+});
+
 test("a suggestion is optional and the saved target can change", async ({ page, open, shot }) => {
   await open("inspector");
   await select(page, id(1));

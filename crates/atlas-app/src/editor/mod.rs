@@ -182,6 +182,11 @@ pub fn open_in_editor(
     if let atlas_bridge::Launch::Command { program, .. } = &mut launch {
         let path = atlas_bridge::program_path(program, Some(&place.root))
             .ok_or_else(|| refused(&launch_failed(&editor.name)))?;
+        // Custom editors are saved by canonical path. A replacement
+        // symlink must not redirect the user's trust to a new target.
+        if editor.id == "custom" && path != std::path::Path::new(program) {
+            return Err(refused("The editor changed. Choose the executable again."));
+        }
         *program = path
             .into_os_string()
             .into_string()

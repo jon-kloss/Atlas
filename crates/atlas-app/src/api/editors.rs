@@ -11,6 +11,22 @@ pub(super) fn settings<R: Runtime>(app: &AppHandle<R>) -> Settings {
         .unwrap_or_default()
 }
 
+// With focus on the native map the inspector may be collapsed. Report the
+// failed shortcut in a native dialog, on the editor worker thread.
+pub(crate) fn editor_failure<R: Runtime>(app: &AppHandle<R>, error: ApiError) {
+    if export::ensure_dialog(app).is_ok() {
+        app.dialog()
+            .message(format!(
+                "{} Choose another default in the inspector.",
+                error.message
+            ))
+            .title("Open in editor")
+            .show(|_| {});
+    } else {
+        eprintln!("atlas-app: could not open in the editor: {}", error.message);
+    }
+}
+
 /// Editor choices in suggestion order and the current target.
 #[tauri::command]
 pub async fn editor_options<R: Runtime>(app: AppHandle<R>) -> Result<EditorOptions, ApiError> {
@@ -42,9 +58,24 @@ pub async fn set_editor<R: Runtime>(
             let Some(file) = file else {
                 return Ok(false);
             };
-            Some(file.into_path().map_err(|_| {
+            let path = file.into_path().map_err(|_| {
                 ApiError::new(ErrorCode::Refused, "Choose a local editor executable.")
-            })?)
+            })?;
+            let program = backend.editors.resolve_program(&path)?;
+            atlas_bridge::custom_editor(&program, &args)
+                .map_err(|e| ApiError::new(ErrorCode::Refused, e.to_string()))?;
+            let trust = app.dialog()
+                .message(format!(
+                    "Atlas will send project files to {}. Only continue if you trust this program to open files as text. Never choose a script interpreter.",
+                    program.display()
+                ))
+                .title("Trust this editor?")
+                .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancel)
+                .blocking_show();
+            if !trust {
+                return Ok(false);
+            }
+            Some(program)
         } else {
             None
         };

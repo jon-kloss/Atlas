@@ -49,8 +49,38 @@ fn quoted_unicode_and_braces_are_not_rescanned() {
 }
 
 #[test]
+fn a_new_url_row_can_be_detected_entirely_from_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("example-editor.exe");
+    let row = atlas_bridge::parse_rows(&format!(
+        r#"
+        [[editor]]
+        id = "example"
+        name = "Example"
+        status = "unverified"
+        url = "example://file/{{path}}:{{line}}"
+        detect = {{ url_scheme = "example" }}
+        installation = {{ cli = '{}', mac_app = "AtlasFixture", windows_folder = "AtlasFixture" }}
+    "#,
+        path.display()
+    ))
+    .unwrap()
+    .remove(0);
+    assert!(!atlas_bridge::detected(&row, None));
+    std::fs::write(&path, "").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    assert!(atlas_bridge::detected(&row, None));
+    let root = dir.path().canonicalize().unwrap();
+    assert!(!atlas_bridge::detected(&row, Some(&root)));
+}
+
+#[test]
 fn changing_the_default_preserves_other_settings() {
-    let text = "[general]\ntheme = \"night\"\n";
+    let text = "[general]\ntheme = \"night\"\n[editors]\nbridge = false\n";
     let mut prefs = Preferences::read(text).unwrap();
     prefs.default = Some("zed".into());
     let updated = prefs.update(text).unwrap();
@@ -61,6 +91,10 @@ fn changing_the_default_preserves_other_settings() {
     assert_eq!(
         updated.parse::<toml::Table>().unwrap()["general"]["theme"].as_str(),
         Some("night")
+    );
+    assert_eq!(
+        updated.parse::<toml::Table>().unwrap()["editors"]["bridge"].as_bool(),
+        Some(false)
     );
     assert!(prefs.update("invalid = [").is_err());
 }

@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use atlas_api::{ApiError, EditorChoice, EditorOptions};
 use atlas_bridge::{EditorRow, LaunchTemplate, Preferences, custom_editor, detected, program_path};
@@ -12,6 +12,7 @@ use super::{DEFAULT_EDITOR, builtin_rows, check_id, refused, row};
 pub struct Settings {
     pub file: Option<PathBuf>,
     pub override_id: Option<String>,
+    pub root: Arc<Mutex<Option<PathBuf>>>,
 }
 
 fn invalid(e: atlas_bridge::BridgeError) -> ApiError {
@@ -36,17 +37,36 @@ fn options(
         .collect();
     // Stable within each group: the first detected row is the suggestion.
     choices.sort_by_key(|choice| !choice.detected);
-    let saved = startup.or(prefs.default.as_deref());
+    let saved = startup
+        .or(prefs.default.as_deref())
+        .filter(|id| choices.iter().any(|choice| choice.id == *id));
     EditorOptions {
         choices,
         selected: saved.unwrap_or(DEFAULT_EDITOR).to_owned(),
         configured: saved.is_some(),
         overridden: startup.is_some(),
-        arguments: prefs.command.iter().skip(1).cloned().collect(),
+        arguments: match custom.map(|row| row.template) {
+            Some(LaunchTemplate::Command(command)) => command.into_iter().skip(1).collect(),
+            _ => Vec::new(),
+        },
     }
 }
 
 impl Settings {
+    pub fn set_root(&self, root: PathBuf) {
+        *self
+            .root
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(root);
+    }
+
+    fn root(&self) -> Option<PathBuf> {
+        self.root
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     fn read(&self) -> Result<(String, Preferences), ApiError> {
         let Some(file) = &self.file else {
             return Ok((String::new(), Preferences::default()));
@@ -66,7 +86,10 @@ impl Settings {
 
     pub fn options(&self) -> Result<EditorOptions, ApiError> {
         let (_, prefs) = self.read()?;
-        Ok(options(&prefs, self.override_id.as_deref(), detected))
+        let root = self.root();
+        Ok(options(&prefs, self.override_id.as_deref(), |r| {
+            detected(r, root.as_deref())
+        }))
     }
 
     pub fn selected(&self) -> Result<EditorRow, ApiError> {
@@ -81,6 +104,13 @@ impl Settings {
                 .ok_or_else(|| refused("Choose an editor.")),
             id => builtin(id),
         }
+    }
+
+    pub fn resolve_program(&self, path: &std::path::Path) -> Result<PathBuf, ApiError> {
+        path.to_str()
+            .filter(|_| path.is_absolute())
+            .and_then(|p| program_path(p, self.root().as_deref()))
+            .ok_or_else(|| refused("Choose an installed editor outside this repository."))
     }
 
     pub fn save(
@@ -102,10 +132,9 @@ impl Settings {
             let path = picked
                 .or_else(|| prefs.command.first().map(PathBuf::from))
                 .ok_or_else(|| refused("Choose an editor executable."))?;
-            let path = path
-                .to_str()
-                .and_then(|p| program_path(p, None))
-                .ok_or_else(|| refused("Choose an installed editor executable."))?;
+            if self.resolve_program(&path)? != path {
+                return Err(refused("The editor changed. Choose the executable again."));
+            }
             let editor = custom_editor(&path, &arguments).map_err(invalid)?;
             if let LaunchTemplate::Command(command) = editor.template {
                 prefs.command = command;
@@ -146,6 +175,18 @@ fn builtin(id: &str) -> Result<EditorRow, ApiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_saved_values_do_not_leak_into_options() {
+        let prefs = Preferences {
+            command: vec!["not an editor".into(), "x".repeat(10000)],
+            default: Some("x".repeat(10000)),
+        };
+        let list = options(&prefs, None, |_| false);
+        assert!(list.arguments.is_empty());
+        assert_eq!(list.selected, DEFAULT_EDITOR);
+        assert!(!list.configured);
+    }
 
     #[test]
     fn suggestions_are_stable_and_do_not_replace_a_choice() {

@@ -58,6 +58,10 @@ impl MainThreadState {
     pub(super) fn open_repo(&mut self, root: PathBuf, label: String) {
         // An empty repository is replaced (#137): stop it first.
         self.stop_repo();
+        self.window
+            .app_handle()
+            .state::<crate::editor::Settings>()
+            .set_root(root.clone());
         self.repo.fitted_city = false;
         self.repo.fitted_ready = false;
         self.repo.highways = None;
