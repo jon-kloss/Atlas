@@ -1,0 +1,10 @@
+def publish(item):
+    return item.strip()
+
+def archive(item):
+    return item.lower()
+
+def _helper():
+    return "TODO"
+
+# TODO document archive
