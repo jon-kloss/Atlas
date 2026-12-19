@@ -101,6 +101,7 @@ pub struct Outcome {
 #[derive(Default)]
 pub struct Navigator {
     flight: Option<(Flight, Purpose)>,
+    reduced_motion: bool,
     history: ViewHistory,
     rest: RestWatch,
     world: Option<Arc<NavWorld>>,
@@ -195,7 +196,15 @@ impl Navigator {
 
     /// Another repository: forget the city, the scene and the history.
     pub fn clear(&mut self) {
-        *self = Navigator::default();
+        *self = Navigator {
+            reduced_motion: self.reduced_motion,
+            ..Navigator::default()
+        };
+    }
+
+    /// A running flight lands on the next frame. New ones land in `fly`.
+    pub fn set_reduced_motion(&mut self, on: bool) {
+        self.reduced_motion = on;
     }
 
     #[must_use]
@@ -294,7 +303,11 @@ impl Navigator {
             self.settle_rest(ctx.camera, ctx.now_ms, selection);
             return false;
         };
-        let (pose, done) = flight.at(ctx.now_ms);
+        let (pose, done) = if self.reduced_motion {
+            (flight.to, true)
+        } else {
+            flight.at(ctx.now_ms)
+        };
         pose.apply(ctx.camera);
         if done {
             self.flight = None;

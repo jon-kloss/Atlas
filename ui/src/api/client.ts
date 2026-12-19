@@ -167,6 +167,7 @@ export interface Api extends LinksApi, BriefingApi, IntrosApi {
   listLenses(): Promise<LensInfo[]>;
   setMode(mode: MapMode): Promise<void>;
   setTheme(theme: Theme): Promise<void>;
+  setReducedMotion(on: boolean): Promise<void>;
   /** How much of the window the panels cover, in CSS pixels (#127). */
   setMapInsets(insets: MapInsets): Promise<void>;
   /**
@@ -342,6 +343,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     listLenses: async () => (await backend).listLenses(),
     setMode: async (mode) => (await backend).setMode(mode),
     setTheme: async (theme) => (await backend).setTheme(theme),
+    setReducedMotion: async (on) => (await backend).setReducedMotion(on),
     setMapInsets: async (insets) => (await backend).setMapInsets(insets),
     setDockedSizes: async (sizes) => (await backend).setDockedSizes(sizes),
     openRepository: async (path) => (await backend).openRepository(path),
@@ -414,6 +416,7 @@ export const api: Api = createApi({
   listLenses: async () => (await backend()).listLenses(),
   setMode: async (mode) => (await backend()).setMode(mode),
   setTheme: async (theme) => (await backend()).setTheme(theme),
+  setReducedMotion: async (on) => (await backend()).setReducedMotion(on),
   setMapInsets: async (insets) => (await backend()).setMapInsets(insets),
   setDockedSizes: async (sizes) => (await backend()).setDockedSizes(sizes),
   openRepository: async (path) => (await backend()).openRepository(path),

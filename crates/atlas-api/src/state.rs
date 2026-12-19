@@ -34,6 +34,8 @@ pub struct Snapshot {
     pub time_window: TimeWindow,
     pub mode: MapMode,
     pub theme: Theme,
+    /// Flights cut and direction arrows stand still (SDD 17.4).
+    pub reduced_motion: bool,
     /// Low-power mode is on (#116): lower frame-rate cap, fewer effects.
     pub low_power: bool,
     /// The nodes the last change on disk touched (#141), so open panels
@@ -394,6 +396,9 @@ impl Snapshot {
             ApiEvent::TimeWindowChanged { time_window } => self.time_window = *time_window,
             ApiEvent::ModeChanged { mode } => self.mode = *mode,
             ApiEvent::ThemeChanged { theme } => self.theme = *theme,
+            ApiEvent::ReducedMotionChanged { reduced_motion } => {
+                self.reduced_motion = *reduced_motion;
+            }
             ApiEvent::LowPowerChanged { low_power } => self.low_power = *low_power,
             ApiEvent::InsetsChanged { insets } => self.insets = *insets,
             ApiEvent::DockedSizesChanged { docked } => self.docked = *docked,
@@ -662,6 +667,7 @@ mod tests {
                 "timeWindow": "days90",
                 "mode": "3d",
                 "theme": "night",
+                "reducedMotion": false,
                 "lowPower": false,
                 "changedFiles": {"generation": 0, "nodes": [], "more": false},
                 "layoutGeneration": 0,
@@ -879,6 +885,9 @@ mod tests {
             },
             ApiEvent::ThemeChanged {
                 theme: Theme::Blueprint,
+            },
+            ApiEvent::ReducedMotionChanged {
+                reduced_motion: true,
             },
             ApiEvent::LowPowerChanged { low_power: true },
             ApiEvent::FilesChanged {
