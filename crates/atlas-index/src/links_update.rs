@@ -76,6 +76,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use atlas_core::refs::name_key;
@@ -322,6 +323,7 @@ pub(crate) type Resolvers = fn(Arc<Manifests>) -> Vec<Box<dyn LangResolver>>;
 
 /// The resolve stage's inputs, kept between updates (see the module notes).
 pub(crate) struct LinkState {
+    cancel: Arc<AtomicBool>,
     root: PathBuf,
     queries: Queries,
     resolvers: Resolvers,
@@ -674,6 +676,7 @@ impl LinkState {
         parse_cache: bool,
         resolvers: Resolvers,
         check: bool,
+        cancel: Arc<AtomicBool>,
     ) -> Result<LinkState> {
         let queries = Queries::new().map_err(AtlasError::Parse)?;
         let pool = rayon::ThreadPoolBuilder::new()
@@ -682,6 +685,7 @@ impl LinkState {
             .build()
             .map_err(|e| AtlasError::Invalid(format!("thread pool: {e}")))?;
         Ok(LinkState {
+            cancel,
             root: root.to_path_buf(),
             queries,
             resolvers,
@@ -776,6 +780,7 @@ impl LinkState {
     /// Read the inputs from the store: the resolve stage's first pass.
     /// Returns the files that own rows but are no longer in the store.
     fn load(&mut self, store: &mut Store, stats: &mut LinkUpdateStats) -> Result<Vec<NodeId>> {
+        let cancel = &self.cancel;
         let (files, units) = load_rows(store)?;
         let mut parent: HashMap<NodeId, (Option<NodeId>, NodeKind)> = HashMap::new();
         store.for_each_node(&[NodeKind::Unit, NodeKind::Module], |n| {
@@ -801,6 +806,7 @@ impl LinkState {
             .collect();
         let mut stored = Vec::with_capacity(files.len());
         for f in &files {
+            crate::cold::check(cancel)?;
             stored.push(
                 if f.hash.is_some() && f.flags.bits() & crate::links::UNPARSED.bits() == 0 {
                     store.symbols_of(f.id)?
@@ -809,7 +815,7 @@ impl LinkState {
                 },
             );
         }
-        let cache = self.parse_cache.then(|| StoreCache::open(store));
+        let cache = self.parse_cache.then(|| StoreCache::live(store, cancel));
         let reader = Reader {
             root: &self.root,
             queries: &self.queries,
@@ -820,6 +826,7 @@ impl LinkState {
             files
                 .par_iter()
                 .zip(stored)
+                .take_any_while(|_| !cancel.load(Ordering::Relaxed))
                 .map_init(
                     || self.new_ctx(),
                     |ctx, (f, mut stored)| {
@@ -865,6 +872,7 @@ impl LinkState {
                 )
                 .collect()
         });
+        crate::cold::check(cancel)?;
         let mut held = Vec::with_capacity(part.len());
         for (h, hit) in part {
             match hit {
@@ -889,7 +897,7 @@ impl LinkState {
         gone.sort_unstable();
         gone.dedup();
         gone.retain(|id| !present.contains(id));
-        self.manifests = Arc::new(read_manifests(&self.root, &files));
+        self.manifests = Arc::new(read_manifests(&self.root, &files, cancel)?);
         self.held_sum = files.iter().zip(&held).map(|(f, h)| held_bytes(f, h)).sum();
         self.files = files;
         self.held = held;
@@ -897,6 +905,7 @@ impl LinkState {
         self.units = units;
         self.unit_of = unit_of;
         self.reindex();
+        crate::cold::check(&self.cancel)?;
         // At open, a store whose links came with a SCIP index (story #309)
         // keeps them: re-resolving every file would turn each Exact edge
         // into a resolver edge. Later reloads (a manifest or container
@@ -1445,6 +1454,7 @@ impl LinkState {
     }
 
     fn ensure_kept_inner(&mut self, stats: &mut LinkUpdateStats) -> Result<()> {
+        crate::cold::check(&self.cancel)?;
         let reshaped = self
             .reshape
             .as_ref()
@@ -1457,7 +1467,9 @@ impl LinkState {
         match &mut self.kept {
             None => {
                 let repo = repo_of(&self.files, &self.held, &self.units)?;
-                let kept = self.pool.install(|| Kept::build(&repo, &registry));
+                let build = || Kept::build(&repo, &registry, &self.cancel);
+                let kept = self.pool.install(build)?;
+                crate::cold::check(&self.cancel)?;
                 self.kept_sum = kept.table_bytes();
                 self.kept = Some(kept);
                 stats.rebuilt = true;
@@ -1562,7 +1574,8 @@ impl LinkState {
         let registry = self.registry();
         let repo = repo_of(&self.files, &self.held, &self.units)?;
         let fresh = if self.check && !stats.rebuilt {
-            let fresh = self.pool.install(|| Kept::build(&repo, &registry));
+            let build = || Kept::build(&repo, &registry, &self.cancel);
+            let fresh = self.pool.install(build)?;
             if !kept.same(&fresh) {
                 return Err(AtlasError::Invalid(
                     "link state check: the kept resolver state differs from a fresh build".into(),
@@ -1645,6 +1658,7 @@ impl LinkState {
             store.write(|tx| plan.write(tx))?;
             drop = plan.drop;
         }
+        crate::cold::check(&self.cancel)?;
         let mut pending = std::mem::take(&mut self.pending);
         let mut written: Vec<NodeId> = drop;
         let mut resolved: Vec<NodeId> = Vec::new();
@@ -1654,6 +1668,7 @@ impl LinkState {
             return Err(e);
         }
         let result = self.with_resolvers(&mut stats, |r, stats| {
+            crate::cold::check(&r.state.cancel)?;
             let mut chunk = BTreeSet::new();
             while chunk.len() < STEP_FILES {
                 match pending.pop_first() {
@@ -1759,7 +1774,7 @@ impl Resolving<'_> {
     ) -> Result<(Vec<FileRows>, Option<Cached>)> {
         let st = self.state;
         let t = Instant::now();
-        let cache = st.parse_cache.then(|| StoreCache::open(store));
+        let cache = st.parse_cache.then(|| StoreCache::live(store, &st.cancel));
         let reader = Reader {
             root: &st.root,
             queries: &st.queries,
@@ -1772,6 +1787,7 @@ impl Resolving<'_> {
         type Out = (Vec<EdgeRow>, Vec<SiteRow>, Vec<i64>, Option<bool>, bool);
         let part: Vec<Option<Out>> = st.pool.install(|| {
             todo.par_iter()
+                .take_any_while(|_| !st.cancel.load(Ordering::Relaxed))
                 .map_init(
                     || st.new_ctx(),
                     |ctx, &idx| {
@@ -1810,6 +1826,7 @@ impl Resolving<'_> {
                 )
                 .collect()
         });
+        crate::cold::check(&st.cancel)?;
         let mut out = Vec::new();
         for (&idx, row) in todo.iter().zip(part) {
             let Some((edges, sites, names, hit, same)) = row else {

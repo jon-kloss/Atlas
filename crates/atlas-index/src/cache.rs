@@ -10,7 +10,8 @@
 //! docs/research/index-size.md): 0.42 to 0.50 of their size on the dense test
 //! repositories. A payload that does not decompress or decode is a miss.
 
-use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use atlas_core::{Lang, Result};
@@ -50,19 +51,31 @@ pub(crate) struct StoreCache {
 }
 
 impl StoreCache {
+    /// A live link pass also stops while its cache reader waits for a lock.
+    pub(crate) fn live(store: &Store, stop: &Arc<AtomicBool>) -> Self {
+        Self::with_reader(store, Some(stop))
+    }
+
     /// A cache over `store`'s file. A reader that cannot be opened only
     /// means every lookup misses.
     pub(crate) fn open(store: &Store) -> Self {
+        Self::with_reader(store, None)
+    }
+
+    fn with_reader(store: &Store, stop: Option<&Arc<AtomicBool>>) -> Self {
         let reader = store
             .file_path()
             .and_then(|p| Store::open_read_only(&p).ok())
-            .inspect(|s| {
-                // A lookup waits for a writer's checkpoint instead of missing.
-                let _ = s
-                    .raw_connection()
-                    .busy_timeout(std::time::Duration::from_secs(5));
-            })
-            .map(Mutex::new);
+            .and_then(|mut reader| {
+                if let Some(stop) = stop {
+                    reader.cancel_on(Arc::clone(stop)).ok()?;
+                } else {
+                    let _ = reader
+                        .raw_connection()
+                        .busy_timeout(std::time::Duration::from_secs(5));
+                }
+                Some(Mutex::new(reader))
+            });
         StoreCache {
             reader,
             pending: Mutex::new(Vec::new()),

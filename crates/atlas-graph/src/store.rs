@@ -17,6 +17,34 @@ const PRAGMAS: &str =
     "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;";
 
 impl Store {
+    /// Make a live session's connection interruptible during both long
+    /// statements (including FTS5 optimize) and waits for another writer.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn cancel_on(&mut self, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Result<()> {
+        use std::sync::atomic::Ordering;
+        use std::time::{Duration, Instant};
+
+        // Keep SQLite's five-second lock budget outside shutdown. A
+        // progress callback alone never runs while SQLite waits on a lock.
+        let busy = stop.clone();
+        let mut since = Instant::now();
+        self.conn
+            .busy_handler(Some(move |attempt| {
+                if attempt == 0 {
+                    since = Instant::now();
+                }
+                if busy.load(Ordering::Relaxed) || since.elapsed() >= Duration::from_secs(5) {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+                true
+            }))
+            .map_err(db_err)?;
+        self.conn
+            .progress_handler(1000, Some(move || stop.load(Ordering::Relaxed)))
+            .map_err(db_err)
+    }
+
     /// Create a new database at `path` (the file must not exist), with its
     /// folder `0700` and the file `0600` on Unix.
     pub fn create(path: &Path) -> Result<Store> {
@@ -173,5 +201,42 @@ impl Store {
     /// typed API does not cover yet.
     pub fn raw_connection(&self) -> &Connection {
         &self.conn
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    #[test]
+    fn progress_interrupts_an_active_text_merge() {
+        let mut store = Store::in_memory().unwrap();
+        // Small pages and separate commits give optimize enough segment
+        // writes to reach the progress callback without a competing writer.
+        store
+            .conn
+            .execute_batch("INSERT INTO text_index(text_index, rank) VALUES ('pgsz', 128)")
+            .unwrap();
+        for _ in 0..3 {
+            store
+                .conn
+                .execute_batch(
+                    "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<4096)
+                     INSERT INTO text_index(ident) SELECT 'term' || i FROM n",
+                )
+                .unwrap();
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        store.cancel_on(Arc::clone(&stop)).unwrap();
+        // Only the SQLite callback sees this flag, after execution begins.
+        stop.store(true, Ordering::Relaxed);
+        let err = store.optimize_text().unwrap_err();
+        assert!(err.to_string().contains("interrupted"), "{err}");
+        stop.store(false, Ordering::Relaxed);
+        store.optimize_text().unwrap();
+        assert_eq!(store.text_rows().unwrap(), 3 * 4096);
     }
 }

@@ -206,7 +206,7 @@ fn cancelled() -> AtlasError {
     AtlasError::Invalid(CANCELLED.into())
 }
 
-fn check(cancel: &AtomicBool) -> Result<()> {
+pub(crate) fn check(cancel: &AtomicBool) -> Result<()> {
     if cancel.load(Ordering::Relaxed) {
         Err(cancelled())
     } else {
