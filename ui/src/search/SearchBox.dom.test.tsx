@@ -111,6 +111,21 @@ test("Ctrl+K and Cmd+K open the box and put the focus in it; Escape closes it", 
   expect(atlasStore.getState().local.searchOpen).toBe(true);
 });
 
+test.each(["native", "blocks", "docked"])("Escape with no opener returns focus in the %s view", async (view) => {
+  await open();
+  render(view === "native" ? <div className="input-surface" tabIndex={0} />
+    : view === "blocks" ? <div data-search-map tabIndex={0} />
+    : <SearchButton />);
+  const target = view === "docked" ? screen.getByRole("button", { name: "Search" })
+    : document.querySelector(view === "native" ? ".input-surface" : "[data-search-map]");
+  expect(document.activeElement).toBe(document.body);
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  expect(document.activeElement).toBe(field());
+  key("Escape");
+  expect(field().getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(target);
+});
+
 test("the empty box lists the landmarks and one line of examples, then recent searches", async () => {
   const { storage } = await open();
   // Measures are current: the top-ranked files are the landmarks.
