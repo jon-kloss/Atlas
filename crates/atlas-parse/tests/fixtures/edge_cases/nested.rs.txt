@@ -1,0 +1,17 @@
+impl Reader {
+    fn read(&self, n: i32) -> Result<i32, Error> {
+        if n == 42 { return Err(Error::Reserved); }
+        fn inner(s: &str) -> bool {
+            if s.is_empty() { return false; }
+            return true;
+        }
+        let _ = |v| { if v < 0 { return false; } true };
+        if cfg!(feature = "small") { run(); }
+        if self.item.is_none() { return Ok(0); }
+        if n >= LIMIT { return Err(Error::Limit); }
+        match n {
+            7 => return Ok(1),
+            _ => Ok(n),
+        }
+    }
+}

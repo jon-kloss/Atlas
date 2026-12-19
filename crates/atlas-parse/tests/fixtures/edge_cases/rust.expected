@@ -1,0 +1,17 @@
+read:3 Guard | n == 42
+read:3 Validation | n == 42 | 42
+read:3 SpecialConstant | n == 42
+read:3 EarlyReturn | return Err(Error::Reserved)
+inner:5 Guard | s.is_empty()
+inner:5 Empty | s.is_empty()
+inner:5 EarlyReturn | return false
+read:9 FeatureFlag | cfg!(feature = "small")
+read:10 Guard | self.item.is_none()
+read:10 Null | self.item.is_none()
+read:10 EarlyReturn | return Ok(0)
+read:11 Guard | n >= LIMIT
+read:11 Validation | n >= LIMIT
+read:11 Boundary | n >= LIMIT
+read:11 EarlyReturn | return Err(Error::Limit)
+read:13 SpecialConstant | 7
+read:13 EarlyReturn | return Ok(1)
