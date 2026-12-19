@@ -6,6 +6,8 @@
 (call_expression function: (field_expression
   argument: (_) @qualifier field: (field_identifier) @name)) @ref.call
 (call_expression function: (parenthesized_expression
+  (field_expression argument: (_) @qualifier field: (field_identifier) @name))) @ref.call
+(call_expression function: (parenthesized_expression
   (pointer_expression operator: "*" @qualifier argument: (identifier) @name))) @ref.call
 (call_expression function: (parenthesized_expression
   (pointer_expression argument: (field_expression

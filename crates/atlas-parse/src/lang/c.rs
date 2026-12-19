@@ -41,9 +41,17 @@ fn file_scope(mut node: Node<'_>) -> bool {
 
 fn has_specifier(node: Node<'_>, src: &[u8], kind: &str, word: &[u8]) -> bool {
     let mut cursor = node.walk();
+    let first = node.child_by_field_name("declarator");
     node.named_children(&mut cursor)
-        .take_while(|n| n.kind() != "compound_statement")
+        .take_while(|n| Some(*n) != first)
         .any(|n| n.kind() == kind && &src[n.byte_range()] == word)
+}
+
+fn multiple(decl: Node<'_>) -> bool {
+    let mut cursor = decl.walk();
+    decl.children_by_field_name("declarator", &mut cursor)
+        .nth(1)
+        .is_some()
 }
 
 fn skip(node: Node<'_>, kind: SymbolKind, src: &[u8]) -> bool {
@@ -57,11 +65,20 @@ fn skip(node: Node<'_>, kind: SymbolKind, src: &[u8]) -> bool {
                 file_scope(decl) && has_specifier(decl, src, "type_qualifier", b"const")
             })
         }
+        // For a single anonymous typedef keep only the whole-definition match.
+        SymbolKind::Type if node.kind() == "type_definition" => multiple(node),
+        SymbolKind::Type if node.kind() == "type_identifier" => node.parent().is_some_and(|decl| {
+            !multiple(decl)
+                && decl.child_by_field_name("type").is_some_and(|ty| {
+                    ty.child_by_field_name("body").is_some()
+                        && ty.child_by_field_name("name").is_none()
+                })
+        }),
         _ => false,
     }
 }
 
-fn decorate(node: Node<'_>, src: &[u8], sym: &mut Symbol, _: &mut FileState) {
+fn decorate(node: Node<'_>, src: &[u8], sym: &mut Symbol, file: &mut FileState) {
     let mut decl = node;
     if let Some(parent) = node.parent()
         && matches!(parent.kind(), "declaration" | "type_definition")
@@ -74,27 +91,47 @@ fn decorate(node: Node<'_>, src: &[u8], sym: &mut Symbol, _: &mut FileState) {
         // A lone declarator owns its return type and storage class too.
         // A list needs disjoint ranges. Likewise, keep an inline tag definition
         // beside the alias rather than overlapping it (typedef struct S {...} T).
-        let mut cursor = decl.walk();
-        let multiple = decl
-            .children_by_field_name("declarator", &mut cursor)
-            .nth(1)
-            .is_some();
         let inline = decl
             .child_by_field_name("type")
             .is_some_and(|ty| ty.child_by_field_name("body").is_some());
-        if !multiple && !inline {
+        if !multiple(decl) && !inline {
             sym.bytes = (decl.start_byte() as u32, decl.end_byte() as u32);
             sym.start_line = decl.start_position().row as u32 + 1;
             sym.end_line = decl.end_position().row as u32 + 1;
-            sym.sig = sym.bytes;
-            sym.sig_lines = (sym.start_line, sym.end_line);
+            let mut end = decl.end_byte();
+            if sym.kind != SymbolKind::Function
+                && let Some(i) = src[decl.byte_range()].iter().position(|&b| b == b'\n')
+            {
+                end = decl.start_byte() + i;
+            }
+            let sig = crate::extract::span(src, decl.start_byte(), end, decl.start_position().row);
+            sym.sig = sig.bytes;
+            sym.sig_lines = sig.lines;
         }
     }
     // Only functions and objects have external linkage. A header prototype
     // and a definition are separate navigable sites even in the same file.
-    sym.exported = matches!(decl.kind(), "function_definition" | "declaration")
-        && file_scope(decl)
-        && !has_specifier(decl, src, "storage_class_specifier", b"static");
+    if !matches!(decl.kind(), "function_definition" | "declaration") || !file_scope(decl) {
+        return;
+    }
+    if has_specifier(decl, src, "storage_class_specifier", b"static") {
+        // A later definition inherits the prototype's linkage, except in a
+        // different arm of the conditional that contains the prototype.
+        if sym.kind == SymbolKind::Function
+            && let Some(parent) = decl.parent()
+        {
+            let end = parent
+                .child_by_field_name("alternative")
+                .map_or(parent.end_byte(), |alt| alt.start_byte());
+            let until = file.c_statics.entry(sym.name.clone()).or_default();
+            *until = (*until).max(end);
+        }
+        return;
+    }
+    sym.exported = file
+        .c_statics
+        .get(&sym.name)
+        .is_none_or(|&end| decl.start_byte() >= end);
 }
 
 fn imports(node: Node<'_>, src: &[u8], out: &mut Vec<RawImport>) {

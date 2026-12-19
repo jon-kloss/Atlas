@@ -229,6 +229,85 @@ fn lists_tags_and_pointer_declarators_are_distinct() {
 }
 
 #[test]
+fn anonymous_typedef_owns_members_and_multiline_signatures_stay_short() {
+    let src = b"typedef struct {\n    Callback run;\n} Ops;\n\
+                typedef enum { A, B } Mode;\n\
+                const int limit =\n    10;\n\
+                typedef int (*Callback)(\n    int);\n";
+    let fp = parse(&Queries::new().unwrap(), src);
+    assert_eq!(fp.problem, None);
+    let mut bytes = Vec::new();
+    fp.encode(&mut bytes);
+    let warm = FileParse::decode(&bytes).unwrap();
+    assert_eq!(warm, fp);
+    assert_eq!(
+        symbols(&warm),
+        [
+            ("Ops", Type, false),
+            ("Mode", Type, false),
+            ("Mode.A", Constant, false),
+            ("Mode.B", Constant, false),
+            ("limit", Constant, true),
+            ("Callback", Type, false),
+        ]
+    );
+    assert_eq!(sites(&warm), [(TypeUse, "Callback", "", Some(0), 2, 4)]);
+    assert_eq!(warm.symbols[2].parent, Some(1));
+    assert_eq!(
+        slice(src, warm.symbols[0].bytes),
+        "typedef struct {\n    Callback run;\n} Ops;"
+    );
+    assert_eq!(slice(src, warm.symbols[4].sig), "const int limit =");
+    assert_eq!(slice(src, warm.symbols[5].sig), "typedef int (*Callback)(");
+    assert_eq!(warm.symbols[5].sig_lines, (7, 7));
+}
+
+#[test]
+fn internal_linkage_is_inherited_only_in_compatible_branches() {
+    let src = b"static int helper(void);\nint helper(void) { return 1; }\n\
+                #ifdef LOCAL\nstatic int choose(void);\nint choose(void) { return helper(); }\n\
+                #else\nint choose(void) { return 2; }\n#endif\n";
+    let fp = parse(&Queries::new().unwrap(), src);
+    assert_eq!(fp.problem, None);
+    assert_eq!(
+        symbols(&fp),
+        [
+            ("helper", Function, false),
+            ("helper", Function, false),
+            ("choose", Function, false),
+            ("choose", Function, false),
+            ("choose", Function, true),
+        ]
+    );
+}
+
+#[test]
+fn pointer_prototypes_match_definitions_and_member_calls_keep_the_receiver() {
+    let src = b"char **names(void);\nchar **names(void) { return 0; }\n\
+                int (*factory(void))(int);\nint (*factory(void))(int) { return 0; }\n\
+                int call(struct Ops *ops) {\n    return (ops->run)(1);\n}\n";
+    let fp = parse(&Queries::new().unwrap(), src);
+    assert_eq!(fp.problem, None);
+    assert_eq!(
+        symbols(&fp),
+        [
+            ("names", Function, true),
+            ("names", Function, true),
+            ("factory", Function, true),
+            ("factory", Function, true),
+            ("call", Function, true),
+        ]
+    );
+    assert_eq!(
+        sites(&fp),
+        [
+            (TypeUse, "Ops", "", Some(4), 5, 16),
+            (Call, "run", "ops", Some(4), 6, 17),
+        ]
+    );
+}
+
+#[test]
 fn syntax_error_keeps_the_good_function_and_its_call() {
     let src = b"int good(void) { return ok(); }\nint broken( {\n";
     let fp = parse(&Queries::new().unwrap(), src);

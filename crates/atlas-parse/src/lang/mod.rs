@@ -264,6 +264,8 @@ pub struct FileState {
     /// Names the file exports by a clause or an assignment elsewhere than
     /// at the definition (`export { a as b }`, `module.exports = a`).
     pub(crate) exported_names: std::collections::HashSet<String>,
+    /// End offset of each preceding C function's internal linkage.
+    c_statics: HashMap<String, usize>,
     /// Per-file answers about container nodes, keyed by node id, so a
     /// question about a container with many members is answered once per
     /// file rather than once per member (issue #162).

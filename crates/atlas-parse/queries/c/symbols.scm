@@ -32,6 +32,15 @@
           declarator: (function_declarator declarator: (identifier) @name))))
   ] @def.function)
 
+; Give a single alias of an anonymous tag ownership of the body and members.
+(type_definition
+  type: [
+    (struct_specifier !name body: (_) @body)
+    (union_specifier !name body: (_) @body)
+    (enum_specifier !name body: (_) @body)
+  ]
+  declarator: (type_identifier) @name) @def.type
+
 (type_definition
   declarator: [
     (type_identifier) @name
