@@ -53,6 +53,8 @@ export const blocks = {
   location: (path: string, line?: number) => line ? `${path} · L${line}` : path,
   more: (n: number) => `Show more (${number(n)})`,
   ask: "Ask Atlas",
+  headerAsk: "Ask in the search bar",
+  exitAsk: "Exit Ask mode",
   askHint: "Ask about a file or its dependencies…",
   askScope: "Local index · No model connected",
   askBack: "Back to previous file",

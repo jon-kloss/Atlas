@@ -10,7 +10,7 @@ import {
   useActiveTheme,
   useOpenTool,
 } from "../state/selectors";
-import { closeTool } from "../state/store";
+import { closeTool, setSearchOpen } from "../state/store";
 import { Inspector } from "../inspector/Inspector";
 import { SearchBox, SearchKey, useSearchReselect } from "../search/SearchBox";
 import { SearchRegion } from "../regions/Regions";
@@ -25,7 +25,7 @@ import { matches } from "./geometry";
 import { blocks as t } from "../strings/blocks";
 import { FileList, InvestigationPanel, useInvestigation, type Page } from "./Investigation";
 import { Flows, useFlow } from "./Flows";
-import { AskAtlas } from "./AskAtlas";
+import { AskAtlas, HeaderAsk, askShortcut } from "./AskAtlas";
 import { usePanelFocus } from "./usePanelFocus";
 import "./workspace.css";
 import "./ask.css";
@@ -69,12 +69,45 @@ export default function Workspace({
   const expected = useRef("");
   const { active, preview, find, highlighted, files, failed } = useBlockFocus(city);
   const current = active ? city?.byId.get(active) : undefined;
+  const [quickAsk, setQuickAsk] = useState(false);
+  const askOpener = useRef<HTMLElement | null>(null);
   function show(next?: Page) {
+    setQuickAsk(false);
     closeTool();
     setPage(next);
   }
   const asking = page === "Ask" && !tool;
   const trigger = useRef<HTMLButtonElement>(null);
+  // SearchKey owns Ctrl/Cmd K. Capture only the shifted chord, including
+  // while the ordinary search results or a code editor have focus.
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.altKey || !event.shiftKey ||
+          !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k") return;
+      event.preventDefault();
+      event.stopPropagation();
+      const active = document.activeElement;
+      if (active?.closest(".bw-header-ask")) {
+        active.closest(".bw-header-ask")?.querySelector("input")?.focus();
+        return;
+      }
+      askOpener.current = active instanceof HTMLElement && active !== document.body &&
+        !active.closest(".region-search") ? active : null;
+      setSearchOpen(false);
+      setPage((p) => p === "Ask" ? undefined : p);
+      setQuickAsk(true);
+    }
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+  useEffect(() => {
+    if (search) setQuickAsk(false);
+  }, [search]);
+  function cancelQuickAsk() {
+    setQuickAsk(false);
+    const target = askOpener.current;
+    (target?.isConnected ? target : trigger.current)?.focus();
+  }
   const [previous, setPrevious] = useState<{ id?: string; view: MapView }>();
   const investigation = useInvestigation(repo.rootLabel, city, current, show, {
     open: asking && !search && !failure && !error && index.phase === "ready",
@@ -261,7 +294,12 @@ export default function Workspace({
           {repo.name}　{repo.branch}
         </span>
         <SearchRegion open={search}>
-          <SearchBox onCommit={onSearchCommit} />
+          <div hidden={quickAsk && !search}>
+            <SearchBox onCommit={onSearchCommit} />
+          </div>
+          {quickAsk && !search && (
+            <HeaderAsk state={investigation} cancel={cancelQuickAsk} close={() => setQuickAsk(false)} />
+          )}
         </SearchRegion>
         <SearchKey />
         <button onClick={native}>{t.nativeMap}</button>
@@ -274,7 +312,9 @@ export default function Workspace({
           {(Object.keys(icons) as (keyof typeof icons)[]).map((n) => (
             <button key={n} aria-pressed={page === n && !tool} onClick={() => toggle(n)}
               ref={n === "Ask" ? trigger : undefined}
-              aria-label={n === "Ask" ? t.pages.Ask : undefined} title={n === "Ask" ? t.ask : undefined}>
+              aria-label={n === "Ask" ? t.pages.Ask : undefined}
+              aria-keyshortcuts={n === "Ask" ? "Control+Shift+K Meta+Shift+K" : undefined}
+              title={n === "Ask" ? t.ask + " · " + t.headerAsk + " · " + askShortcut : undefined}>
               <svg
                 width="20"
                 viewBox="0 0 24 24"

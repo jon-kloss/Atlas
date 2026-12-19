@@ -3,6 +3,62 @@ import { blocks as t } from "../strings/blocks";
 import { FileList, type Investigation } from "./Investigation";
 import { parseQuestion, type Question, type Suggestion } from "./questions";
 
+export const askShortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ ⇧ K" : "Ctrl Shift K";
+
+function Send({ question }: { question: string }) {
+  return (
+    <button disabled={!question.trim()} aria-label={t.submit}>
+      <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor"
+        strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M10 17V3m-6 6 6-6 6 6"/>
+      </svg>
+    </button>
+  );
+}
+
+function focusField(field: HTMLInputElement | HTMLTextAreaElement | null) {
+  if (!field) return;
+  field.focus();
+  field.setSelectionRange(field.value.length, field.value.length);
+}
+
+export function HeaderAsk({ state, cancel, close }: {
+  state: Investigation;
+  cancel: () => void;
+  close: () => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => focusField(input.current), []);
+  return (
+    <form className="bw-header-ask"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!state.question.trim()) return;
+        close();
+        state.submit(parseQuestion(state.question));
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
+        e.preventDefault();
+        e.stopPropagation();
+        cancel();
+      }}
+      onMouseDown={(e) => {
+        // WebKit can blur the input without focusing the button before click.
+        if (e.target instanceof Element && e.target.closest("button")) e.preventDefault();
+      }}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) close();
+      }}>
+      <b>{t.ask}</b>
+      <input ref={input} aria-label={t.ask} placeholder={t.askHint}
+        autoComplete="off" value={state.question} onChange={(e) => state.ask(e.target.value)} />
+      <button type="button" aria-label={t.exitAsk} onClick={cancel}>Esc</button>
+      <Send question={state.question} />
+    </form>
+  );
+}
+
 const suggestions = Object.keys(t.suggestions) as Suggestion[];
 
 interface Props {
@@ -15,7 +71,7 @@ interface Props {
 
 export function AskAtlas({ state, context, pick, back, backLabel }: Props) {
   const { question, ask, submit, answer, checking } = state;
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   const results = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLDetailsElement>(null);
   const primary: Suggestion[] = context
@@ -23,10 +79,7 @@ export function AskAtlas({ state, context, pick, back, backLabel }: Props) {
     : ["start", "largest", "authentication"];
 
   function focusQuestion() {
-    const field = input.current;
-    if (!field) return;
-    field.focus();
-    field.setSelectionRange(field.value.length, field.value.length);
+    focusField(input.current);
   }
 
   useLayoutEffect(focusQuestion, []);
@@ -50,6 +103,7 @@ export function AskAtlas({ state, context, pick, back, backLabel }: Props) {
   }
 
   const { choose } = answer;
+  const split = (context?.lastIndexOf("/") ?? -1) + 1;
   function pickResult(id: string) {
     if (!choose) return pick(id);
     const file = answer.items.find((item) => item.id === id);
@@ -58,22 +112,26 @@ export function AskAtlas({ state, context, pick, back, backLabel }: Props) {
 
   return (
     <div className="bw-ask">
-      <div className="bw-ask-heading">{t.askScope}</div>
+      <div className="bw-ask-heading">{t.askScope}<kbd title={t.headerAsk}>{askShortcut}</kbd></div>
       <form onSubmit={(e) => {
         e.preventDefault();
         if (question.trim()) run(parseQuestion(question));
       }}>
-        <input ref={input} aria-label={t.ask} placeholder={t.askHint} value={question}
-          onChange={(e) => ask(e.target.value)} autoComplete="off" />
-        <button disabled={!question.trim()} aria-label={t.submit}>
-          <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor"
-            strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M10 17V3m-6 6 6-6 6 6"/>
-          </svg>
-        </button>
+        <textarea ref={input} rows={2} aria-label={t.ask} placeholder={t.askHint} value={question}
+          onChange={(e) => ask(e.target.value)} autoComplete="off"
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+            e.preventDefault();
+            if (question.trim()) run(parseQuestion(question));
+          }} />
+        <Send question={question} />
       </form>
       <div className="bw-ask-context">
-        <span title={context}>{context ? t.askSelection + " · " + context : t.askNoSelection}</span>
+        {context ? (
+          <div title={context}>
+            <span>{t.askSelection} · {context.slice(0, split)}</span><b>{context.slice(split)}</b>
+          </div>
+        ) : <span>{t.askNoSelection}</span>
         {back && <button onClick={() => {
           focusQuestion();
           back();

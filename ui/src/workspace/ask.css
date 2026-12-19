@@ -49,6 +49,25 @@
 .bw-ask-context {
   flex-wrap: wrap;
 }
+.bw-ask-heading kbd {
+  font: 11px var(--font-ui);
+  white-space: nowrap;
+  border: 1px solid var(--line);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.bw-ask-context > div {
+  display: flex;
+  min-width: 0;
+  font-family: var(--font-mono);
+}
+.bw-ask-context b {
+  color: var(--text);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  flex-shrink: 0;
+  max-width: 100%;
+}
 .bw-ask-context span {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -61,6 +80,28 @@
   flex: none;
   text-align: left;
 }
+.bw-header-ask {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  padding: 4px 5px 4px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--mint);
+  font-size: 13px;
+}
+.bw-header-ask b {
+  color: var(--mint);
+  white-space: nowrap;
+  font-weight: 600;
+}
+.bw-header-ask button[type="button"] {
+  font-size: 12px;
+  color: var(--soft);
+  padding: 3px 6px;
+  border-color: var(--line);
+}
+.bw-header-ask button svg { color: inherit; }
 .bw-ask form {
   border: 1px solid var(--line);
   background: var(--deck);
@@ -70,12 +111,22 @@
 .bw-ask form:focus-within {
   border-color: var(--mint);
 }
-.bw-ask form input {
+.bw-ask form textarea {
+  resize: none;
+  field-sizing: content;
+  line-height: 1.45;
+  min-height: 3.9em;
+  max-height: 7em;
+  overflow-wrap: anywhere;
+}
+.bw-header-ask input,
+.bw-ask form textarea {
   flex: 1;
   outline: none;
   font-size: 14px;
   padding-inline: 6px;
 }
+.bw-header-ask button:last-child,
 .bw-ask form button {
   display: grid;
   place-items: center;

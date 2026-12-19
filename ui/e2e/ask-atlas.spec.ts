@@ -10,12 +10,13 @@ test("Ask opens on the left rail, visits a file and leaves the map and global se
   const trigger = rail.getByRole("button", { name: "Ask", exact: true });
   const panel = page.getByRole("complementary", { name: "Ask Atlas", exact: true });
   const input = panel.getByRole("textbox");
-  const caretAtEnd = () => input.evaluate((el: HTMLInputElement) =>
+  const caretAtEnd = () => input.evaluate((el: HTMLTextAreaElement) =>
     el.selectionStart === el.value.length && el.selectionEnd === el.value.length);
   const camera = () => canvas.evaluate(({ dataset: d }) => [d.x, d.z, d.zoom]);
   const home = await camera();
   await expect(trigger).toHaveAttribute("aria-pressed", "false");
-  await expect(trigger).toHaveAttribute("title", "Ask Atlas");
+  await expect(trigger).toHaveAttribute("title", /Ask in the search bar/);
+  await expect(trigger).toHaveAttribute("aria-keyshortcuts", "Control+Shift+K Meta+Shift+K");
   await expect(rail.getByRole("button").nth(1)).toHaveText("Ask");
   await expect(input).toHaveCount(0);
   await shot("ask-rail-collapsed");
@@ -63,6 +64,8 @@ test("Ask opens on the left rail, visits a file and leaves the map and global se
   await expect.poll(camera).not.toEqual(home);
   await expect(panel.locator(".bw-row").first()).toBeInViewport({ ratio: 1 });
   await expect(panel.locator(".bw-row").first()).toContainText(file);
+  await expect(panel.locator(".bw-ask-context b")).toHaveText("args_binary.rs");
+  expect(await input.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
   await shot("ask-rail-narrow-result");
 
   const context = panel.locator(".bw-ask-context");
@@ -114,4 +117,57 @@ test("Ask opens on the left rail, visits a file and leaves the map and global se
   await expect(page.getByRole("button", { name: "Close panel" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
+});
+
+test("header Ask shares a draft with the rail and never feeds it into search", async ({ page, shot }) => {
+  await page.setViewportSize({ width: 1440, height: 850 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?mock=search&blocks");
+  const canvas = page.getByLabel("Interactive file blocks");
+  await expect(canvas).toHaveAttribute("data-buildings", /^[1-9]/);
+  const trigger = page.getByRole("button", { name: "Ask", exact: true });
+  const search = page.getByRole("combobox", { name: /Search files/ });
+  const top = page.locator("header").getByRole("textbox", { name: "Ask Atlas" });
+  const panel = page.getByRole("complementary", { name: "Ask Atlas" });
+  const field = panel.getByRole("textbox", { name: "Ask Atlas" });
+  const draft = "Where is crates/cli/tests/args_binary.rs?";
+  await canvas.focus();
+  await page.keyboard.press("Control+Shift+k");
+  await expect(top).toBeFocused();
+  await top.fill(draft);
+  await shot("ask-header-question");
+  await top.press("Escape");
+  await expect(canvas).toBeFocused();
+  await expect(search).toBeVisible();
+  await expect(search).toHaveValue("");
+  await trigger.click();
+  await expect(field).toHaveValue(draft);
+  await field.press("Shift+Enter");
+  await expect(field).toHaveValue(draft + "\n");
+  await field.fill(draft);
+  await field.press("Meta+Shift+k");
+  await expect(top).toBeFocused();
+  await expect(top).toHaveValue(draft);
+  await expect(field).toHaveCount(0);
+  await top.press("Control+k");
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("");
+  await search.fill("args_binary");
+  const results = page.getByRole("listbox", { name: "Search results" });
+  await expect(results).toContainText("args_binary.rs");
+  await search.press("Control+Shift+k");
+  await expect(top).toBeFocused();
+  await expect(top).toHaveValue(draft);
+  await expect(results).toHaveCount(0);
+  await top.press("Enter");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue(draft);
+  await expect(search).toBeVisible();
+  await expect(search).not.toHaveValue(draft);
+  await expect(top).toHaveCount(0);
+  await expect(panel.locator(".bw-ask-context b")).toHaveText("args_binary.rs");
+  await expect(panel.getByRole("status")).toContainText("1 matching file path");
+  await expect(canvas).not.toHaveAttribute("data-zoom", "1");
+  await expect(page.locator(".bw-legend > details")).not.toHaveAttribute("open", "");
+  await shot("ask-header-answer");
 });
