@@ -95,5 +95,5 @@ fn many_rust_test_functions_keep_inner_cfg_test() {
     assert!(!fp.outcome.timed_out, "{:?}", fp.outcome);
     assert_eq!(fp.symbols.len(), N);
     assert!(fp.symbols.iter().all(|s| s.test));
-    assert!(!fp.has_test_marker);
+    assert!(fp.has_test_marker);
 }

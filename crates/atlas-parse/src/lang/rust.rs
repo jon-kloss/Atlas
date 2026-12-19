@@ -4,14 +4,16 @@
 //! - `test` is an attribute whose path ends in `test` on the item
 //!   (`#[test]`, `#[tokio::test]`), `#[cfg(test)]` on the item, or
 //!   `#[cfg(test)]` on any enclosing item (such as `mod tests`).
-//! - The file's test marker is a test function outside any `#[cfg(test)]`
-//!   item: inline test modules mark their symbols, not the file.
+//! - File-level `#![cfg(test)]` and standalone test functions mark the
+//!   file. Inline test modules mark their symbols. A `cfg(not(test))`
+//!   guard rules out both kinds of evidence within its scope.
 //! - The doc comment is the run of outer doc comments (`///`, `/** */`)
 //!   before the item, attributes and plain comments between them allowed.
 //!   tree-sitter places attributes and comments before an item as its
 //!   siblings, so they are outside the definition span.
 //! - `macro_rules!` definitions and anything inside a macro invocation are
-//!   not symbols (SDD 21: parsed as written).
+//!   not symbols (SDD 21: parsed as written). A macro-generated `#[test]`
+//!   therefore supplies no inline test origin, even in a cfg(test) module.
 //!
 //! References (`queries/rust/refs.scm`):
 //! - Imports: one per leaf of a `use` tree, with the path before the leaf in
@@ -75,7 +77,10 @@ pub static SPEC: LangSpec = LangSpec {
     scope_name,
     decorate,
     skip: |_, _, _| false,
-    scan_file: |_, _, _| {},
+    scan_file: |root, src, file| {
+        // A test-only file can have no symbols (for example, only imports).
+        file.has_test_marker = inner_cfg(root, src, file) == TestCfg::Required;
+    },
     refs_query: Some(include_str!("../../queries/rust/refs.scm")),
     imports,
     refine,
@@ -877,11 +882,16 @@ fn decorate(def: Node<'_>, src: &[u8], sym: &mut Symbol, file: &mut FileState) {
     sym.exported = has_plain_pub(def, src) || in_pub_trait(def, src);
     sym.doc = doc_span(def, src);
     let own = attrs(def, src);
-    let under_cfg_test = enclosing_items(def).any(|a| attrs(a, src).cfg_test)
-        || std::iter::successors(def.parent(), |p| p.parent())
-            .any(|p| inner_cfg_test_memo(p, src, file));
-    sym.test = own.test || own.cfg_test || under_cfg_test;
-    if own.test && !own.cfg_test && !under_cfg_test && is_function(def) {
+    let mut cfg = own.cfg;
+    for p in std::iter::successors(def.parent(), |p| p.parent()) {
+        if p.kind().ends_with("_item") {
+            cfg = cfg.max(attrs(p, src).cfg);
+        } else if matches!(p.kind(), "source_file" | "declaration_list") {
+            cfg = cfg.max(inner_cfg(p, src, file));
+        }
+    }
+    sym.test = cfg == TestCfg::Required || (cfg == TestCfg::Either && own.test);
+    if own.test && cfg == TestCfg::Either && is_function(def) {
         file.has_test_marker = true;
     }
 }
@@ -905,70 +915,78 @@ fn in_pub_trait(def: Node<'_>, src: &[u8]) -> bool {
         .is_some_and(|t| t.kind() == "trait_item" && has_plain_pub(t, src))
 }
 
-/// [`inner_cfg_test`], answered once per container: it reads every child of
-/// the container, so asking it for each member of a file or module with many
-/// items was quadratic (issue #162).
-fn inner_cfg_test_memo(n: Node<'_>, src: &[u8], file: &mut FileState) -> bool {
-    if !matches!(n.kind(), "source_file" | "declaration_list") {
-        return false;
-    }
-    *file
-        .container_memo
-        .entry(n.id())
-        .or_insert_with(|| inner_cfg_test(n, src))
+/// Guards on an item and its ancestors all apply. Take the strongest:
+/// exclusion wins even over a nested positive guard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum TestCfg {
+    #[default]
+    Either,
+    Required,
+    Excluded,
 }
 
-/// `#![cfg(test)]` at the top of the file or of a module body (`n` is the
-/// `source_file` or a `declaration_list`).
-fn inner_cfg_test(n: Node<'_>, src: &[u8]) -> bool {
-    if !matches!(n.kind(), "source_file" | "declaration_list") {
-        return false;
-    }
-    let mut c = n.walk();
-    n.named_children(&mut c)
-        .filter(|i| i.kind() == "inner_attribute_item")
-        .filter_map(|i| i.named_child(0).filter(|a| a.kind() == "attribute"))
-        .any(|a| {
-            let mut out = Attrs::default();
+/// Read inner attributes once per file or module body. Scanning all the
+/// siblings for each member would be quadratic (issue #162).
+fn inner_cfg(n: Node<'_>, src: &[u8], file: &mut FileState) -> TestCfg {
+    *file.container_memo.entry(n.id()).or_insert_with(|| {
+        let mut out = Attrs::default();
+        let mut c = n.walk();
+        for a in n
+            .named_children(&mut c)
+            .filter(|i| i.kind() == "inner_attribute_item")
+            .filter_map(attribute)
+        {
             read_attribute(a, src, &mut out);
-            out.cfg_test
-        })
+        }
+        out.cfg
+    })
 }
 
-/// The arguments of `cfg(...)` require `test`: `(test)` or `(all(..., test, ...))`.
-fn cfg_requires_test(args: &str) -> bool {
-    let a: String = args.chars().filter(|c| !c.is_whitespace()).collect();
-    if a == "(test)" {
-        return true;
-    }
-    let Some(inner) = a.strip_prefix("(all(").and_then(|r| r.strip_suffix("))")) else {
-        return false;
-    };
-    let mut depth = 0i32;
-    let mut part = String::new();
-    let mut parts = Vec::new();
-    for ch in inner.chars() {
-        match ch {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            ',' if depth == 0 => {
-                parts.push(std::mem::take(&mut part));
-                continue;
-            }
-            _ => {}
+/// Recognise direct test and not(test) predicates, including terms of
+/// all(...). Nested token trees and string literals stay single tokens.
+fn test_cfg(args: Node<'_>, src: &[u8]) -> TestCfg {
+    fn tokens(tree: Node<'_>) -> Vec<Node<'_>> {
+        let mut c = tree.walk();
+        let mut items: Vec<_> = tree
+            .children(&mut c)
+            .filter(|t| !t.is_extra() && !matches!(t.kind(), "(" | ")"))
+            .collect();
+        if items.last().is_some_and(|t| t.kind() == ",") {
+            items.pop();
         }
-        part.push(ch);
+        items
     }
-    parts.push(part);
-    parts.iter().any(|p| p == "test")
+    let predicate = |term: &[Node<'_>]| match term {
+        [id] if &src[id.byte_range()] == b"test" => TestCfg::Required,
+        [id, arg] if &src[id.byte_range()] == b"not" && opens(*arg) == Some("(") => {
+            match tokens(*arg).as_slice() {
+                [name] if &src[name.byte_range()] == b"test" => TestCfg::Excluded,
+                _ => TestCfg::Either,
+            }
+        }
+        _ => TestCfg::Either,
+    };
+    match tokens(args).as_slice() {
+        [id, list] if &src[id.byte_range()] == b"all" && opens(*list) == Some("(") => tokens(*list)
+            .split(|t| t.kind() == ",")
+            .map(predicate)
+            .max()
+            .unwrap_or_default(),
+        term => predicate(term),
+    }
 }
 
 #[derive(Default)]
 struct Attrs {
     /// An attribute whose path ends in `test`.
     test: bool,
-    /// `#[cfg(test)]`.
-    cfg_test: bool,
+    cfg: TestCfg,
+}
+
+/// A comment between `[` and the path is also a named child.
+fn attribute(n: Node<'_>) -> Option<Node<'_>> {
+    let mut c = n.walk();
+    n.named_children(&mut c).find(|a| a.kind() == "attribute")
 }
 
 /// The outer attributes written before `item`.
@@ -978,7 +996,7 @@ fn attrs(item: Node<'_>, src: &[u8]) -> Attrs {
     while let Some(n) = prev {
         match n.kind() {
             "attribute_item" => {
-                if let Some(a) = n.named_child(0).filter(|a| a.kind() == "attribute") {
+                if let Some(a) = attribute(n) {
                     read_attribute(a, src, &mut out);
                 }
             }
@@ -1005,19 +1023,12 @@ fn read_attribute(a: Node<'_>, src: &[u8], out: &mut Attrs) {
     if &src[last.byte_range()] == b"test" {
         out.test = true;
     }
-    if path.kind() == "identifier" && &src[path.byte_range()] == b"cfg" {
-        let args = a
-            .child_by_field_name("arguments")
-            .map(|t| text_one_line(t, src));
-        if args.is_some_and(|t| cfg_requires_test(&t)) {
-            out.cfg_test = true;
-        }
+    if path.kind() == "identifier"
+        && &src[path.byte_range()] == b"cfg"
+        && let Some(args) = a.child_by_field_name("arguments")
+    {
+        out.cfg = out.cfg.max(test_cfg(args, src));
     }
-}
-
-/// The items (not blocks or lists) that enclose `n`.
-fn enclosing_items(n: Node<'_>) -> impl Iterator<Item = Node<'_>> {
-    std::iter::successors(n.parent(), |p| p.parent()).filter(|p| p.kind().ends_with("_item"))
 }
 
 fn is_outer_doc(n: Node<'_>) -> bool {
@@ -1061,16 +1072,23 @@ mod tests {
 
     #[test]
     fn cfg_test_forms() {
+        use TestCfg::{Either, Excluded, Required};
         for (a, want) in [
-            ("(test)", true),
-            ("( test )", true),
-            ("(all(test, feature = \"x\"))", true),
-            ("(all(unix, not(test)))", false),
-            ("(not(test))", false),
-            ("(any(test, unix))", false),
-            ("(feature = \"test\")", false),
+            ("(test)", Required),
+            ("( test )", Required),
+            ("(all(test, feature = \"x\"))", Required),
+            ("(all(unix, not(test)))", Excluded),
+            ("(not(/* guard */ test),)", Excluded),
+            ("(not(test))", Excluded),
+            ("(any(test, unix))", Either),
+            ("(feature = \"test\")", Either),
+            ("(all(feature = \"x,not(test),y\", unix))", Either),
         ] {
-            assert_eq!(cfg_requires_test(a), want, "{a}");
+            let src = format!("#![cfg{a}]");
+            let tree = parse(&src);
+            let mut file = FileState::default();
+            let cfg = inner_cfg(tree.root_node(), src.as_bytes(), &mut file);
+            assert_eq!(cfg, want, "{a}");
         }
     }
 
