@@ -1,0 +1,13 @@
+[adapter]
+name = "board"
+language = "typescript"
+detect = { import = "board" }
+
+[[entry_point]]
+kind = "http_route"
+query = "queries/register.scm"
+
+[[edge]]
+kind = "sends"
+query = "queries/send.scm"
+match = "http_route"
