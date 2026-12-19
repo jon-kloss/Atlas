@@ -49,7 +49,7 @@ fn malformed_or_unreviewed_input_is_invalid() {
     for (from, to) in [
         ("reviewer = \"B\"", "reviewer = \"a\""),
         ("demo.publish", " "),
-        ("example.py.txt", "../example.py.txt"),
+        ("path = \"example.py.txt\"", "path = \"../example.py.txt\""),
         ("line = 1,", "line = 0,"),
         ("column = 5", "column = 0"),
         ("repo = \"fixture\"", "repo = \"unknown\""),
