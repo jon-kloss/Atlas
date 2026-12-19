@@ -135,16 +135,19 @@ fn tsx_rows_read_jsx_text_as_strings() {
 }
 
 #[test]
-fn c_has_one_file_row() {
+fn c_rows() {
     check(
         Lang::C,
         C,
-        &[(
-            "<file>",
-            "kmalloc order size printk",
-            "kernel memory allocator round up",
-            "linux slab allocating pages",
-        )],
+        &[
+            ("<file>", "", "kernel memory allocator", "linux slab"),
+            (
+                "kmalloc_order",
+                "kmalloc order size printk",
+                "round up",
+                "allocating pages",
+            ),
+        ],
     );
 }
 

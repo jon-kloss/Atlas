@@ -48,7 +48,7 @@ impl Lang {
     pub fn symbol_separator(self) -> Option<&'static str> {
         match self {
             Lang::Rust => Some("::"),
-            Lang::Python | Lang::TypeScript | Lang::Tsx | Lang::JavaScript => Some("."),
+            Lang::C | Lang::Python | Lang::TypeScript | Lang::Tsx | Lang::JavaScript => Some("."),
             _ => None,
         }
     }
@@ -106,6 +106,7 @@ mod tests {
             (Lang::Tsx, "App.render", "render"),
             (Lang::JavaScript, "a.b.c", "c"),
             (Lang::C, "a::b", "a::b"),
+            (Lang::C, "Color.RED", "RED"),
             (Lang::Other, "x.y", "x.y"),
             (Lang::Python, "trailing.", "trailing."),
         ];
