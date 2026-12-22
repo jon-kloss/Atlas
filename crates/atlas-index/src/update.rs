@@ -30,7 +30,7 @@ use atlas_core::{AtlasError, MetricKey, NodeFlags, NodeId, NodeKind, RepoPath, R
 use atlas_git::{FirstCommits, GitRepo, NO_COMMIT_TIME};
 use atlas_graph::schema::meta_key;
 use atlas_graph::{Graph, NodeRow, Store};
-use atlas_parse::{FileParse, ParseProblem, Queries, ThreadCtx};
+use atlas_parse::{FileParse, Queries, ThreadCtx};
 use atlas_walk::{
     ChangeBatch, FileEntry, Tree, Unit, WalkOptions, build_tree, discover_units,
     units::disk_reader, units::is_manifest, walk, walk_paths,
@@ -89,6 +89,8 @@ pub(crate) struct Outcome {
     pub head_moved: bool,
     /// What re-resolution wrote, when links are kept (story #306).
     pub links: Option<crate::links_update::LinkOutcome>,
+    /// Registrations also have a file projection in sessions without a resolver.
+    pub entry_files: Vec<NodeId>,
 }
 
 /// The incremental state of one repository: the listing as last written,
@@ -220,9 +222,6 @@ struct Step {
     stats: UpdateStats,
     started: Instant,
 }
-
-/// What reading one file for parsing gave (see [`parse_one`]).
-type ParseResult = std::result::Result<(FileParse, [u8; 32], u64, bool), ParseProblem>;
 
 /// Rows and metrics of one file, as the cold index would leave them.
 struct FileWrite {
@@ -722,6 +721,7 @@ impl Updater {
         let mut words = text::Batch::default();
         // Parses with references, for re-resolution (story #306).
         let mut parses: HashMap<NodeId, FileParse> = HashMap::new();
+        let mut entries = crate::entries::Entries::default();
         for (k, &i) in dirty.iter().enumerate() {
             let f = &files[i];
             let id = ids[i];
@@ -752,6 +752,9 @@ impl Updater {
                 }
             }
             let problem = skipped_problem(f, &self.queries, self.max_parse);
+            if stored.is_some_and(|s| s.flags.contains(NodeFlags::ENTRY_POINT)) {
+                entries.forget(store, id)?;
+            }
             problem_metrics(id, problem.as_ref(), &mut metrics);
             let mut was_inline = false;
             if stored.is_some() {
@@ -778,7 +781,7 @@ impl Updater {
 
         // Parse on the pool, in file order.
         let cache = self.parse_cache.then(|| StoreCache::open(store));
-        let parsed: Vec<ParseResult> = {
+        let parsed: Vec<crate::cold::ParseResult> = {
             let (root, max_parse, queries, cache) =
                 (&self.root, self.max_parse, &self.queries, cache.as_ref());
             let files = &files;
@@ -794,7 +797,17 @@ impl Updater {
                             ctx.refs = refs;
                             ctx
                         },
-                        |ctx, (i, _)| parse_one(root, max_parse, queries, cache, ctx, &files[*i]),
+                        |ctx, (i, _)| {
+                            parse_one(
+                                root,
+                                max_parse,
+                                queries,
+                                cache,
+                                ctx,
+                                &files[*i],
+                                crate::entries::Location::new(tree_ref, &paths, *i),
+                            )
+                        },
                     )
                     .collect()
             })
@@ -802,6 +815,13 @@ impl Updater {
         for ((i, mut row), result) in to_parse.into_iter().zip(parsed) {
             let id = ids[i];
             let known = self.stored.contains_key(&id);
+            if self
+                .stored
+                .get(&id)
+                .is_some_and(|s| s.flags.contains(NodeFlags::ENTRY_POINT))
+            {
+                entries.forget(store, id)?;
+            }
             let mut metrics = Vec::with_capacity(6);
             if known {
                 words.forget.push(id);
@@ -834,7 +854,7 @@ impl Updater {
                         },
                     ));
                 }
-                Ok((fp, hash, len, cached)) => {
+                Ok((fp, hash, len, cached, routes)) => {
                     stats.files_parsed += 1;
                     if cached {
                         stats.cache_hits += 1;
@@ -859,6 +879,7 @@ impl Updater {
                     words.add(id, &fp, &sa.ids);
                     let mut rows = Vec::with_capacity(fp.symbols.len());
                     symbol_rows(&row, &fp, &sa.ids, &mut rows);
+                    entries.bind(&mut row, &mut rows, routes, &mut self.taken);
                     parse_metrics(id, &fp, &sa.ids, len, &mut metrics);
                     let mut a = old.clone();
                     let mut b = rows.clone();
@@ -954,6 +975,13 @@ impl Updater {
 
         // Symbols of removed files leave the taken set too.
         for id in &removed_files {
+            if self
+                .stored
+                .get(id)
+                .is_some_and(|s| s.flags.contains(NodeFlags::ENTRY_POINT))
+            {
+                entries.forget(store, *id)?;
+            }
             for s in store.symbols_of(*id)? {
                 gone_symbol_ids.push(s.id);
             }
@@ -973,8 +1001,11 @@ impl Updater {
         // Tests edges and counts of the measure stage (story #458) even
         // when no link row changes: the measures must read as stale. So
         // does a Rust file that gained or lost inline tests (issue #479).
-        let test_flip = if self.link_state.is_some() {
-            let mut flip = false;
+        entries.finish();
+        // A registration alone can change unused results and the catalogue
+        // without changing any resolver reference.
+        let measure_change = if self.link_state.is_some() {
+            let mut flip = !entries.files.is_empty();
             for (_, w) in &writes {
                 let now_test = w.row.flags.contains(NodeFlags::TEST);
                 let old = store.node(w.row.id)?;
@@ -1031,6 +1062,7 @@ impl Updater {
         // links), then deletes: a removed node's number is needed to find
         // its rows, and a kept symbol keeps its number (story #385).
         store.write(|tx| {
+            entries.clear(tx)?;
             flush(tx, &new_entries, &hit_keys, now)?;
             if self.text {
                 text::forget(tx, &words)?;
@@ -1054,13 +1086,14 @@ impl Updater {
                     tx.retain_symbols_of(w.row.id, &keep)?;
                 }
             }
+            entries.insert(tx)?;
             if self.text {
                 text::insert(tx, &words)?;
             }
             if let Some(p) = &mut link_plan {
                 p.write(tx)?;
             }
-            if let Some(v) = test_flip {
+            if let Some(v) = measure_change {
                 tx.set_meta(crate::measure::LINKS_VERSION, &(v + 1).to_string())?;
             }
             tx.delete_nodes(&removed_files)?;
@@ -1089,6 +1122,11 @@ impl Updater {
         // The change for the in-memory graph and for listeners.
         let mut change = GraphChange::default();
         let mut gc = atlas_graph::GraphChange::default();
+        for id in &entries.removed {
+            self.taken.remove(id);
+        }
+        gc.removed.extend(entries.removed);
+        gc.upserted.extend(entries.nodes);
         gc.removed.extend(removed_files.iter().copied());
         gc.removed.extend(container_removed.iter().copied());
         gc.upserted.extend(container_upserts.iter().cloned());
@@ -1184,14 +1222,23 @@ impl Updater {
             self.links = self.find_links();
         }
         stats.ms = ms(started);
-        let links =
-            link_plan.map(|p| p.outcome(self.link_state.as_ref().map_or(0, |l| l.pending_work())));
+        let links = link_plan.map(|p| {
+            let mut outcome = p.outcome(self.link_state.as_ref().map_or(0, |l| l.pending_work()));
+            if !entries.files.is_empty() {
+                outcome.written.append(&mut entries.files);
+                outcome.written.sort_unstable();
+                outcome.written.dedup();
+                outcome.stats.files_written = outcome.written.len() as u64;
+            }
+            outcome
+        });
         Ok(Outcome {
             change,
             graph: gc,
             stats,
             head_moved: false,
             links,
+            entry_files: entries.files,
         })
     }
 
