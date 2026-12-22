@@ -220,6 +220,147 @@ fn lossy_decoding_keeps_valid_fields_and_package_names_match_exactly() {
     assert_eq!(rows[0].flags, NodeFlags::DEPLOYABLE);
 }
 
+#[cfg(unix)]
+#[test]
+fn linked_evidence_matches_in_its_unit_and_reads_only_validated_targets() {
+    use std::os::unix::fs::symlink;
+
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    let outside = tempfile::tempdir().unwrap();
+    put(root, "app/Cargo.toml", "[package]\nname='app'");
+    put(root, "shared/code/main.rs", "fn main() {}");
+    symlink("../shared/code", root.join("app/src")).unwrap();
+    put(root, "cmd/go.mod", "module cmd");
+    put(root, "shared/start.txt", "package main");
+    symlink("../shared/start.txt", root.join("cmd/run.go")).unwrap();
+    put(
+        root,
+        "shared/manifest",
+        r#"{"name":"server","scripts":{"start":"run"},"dependencies":{"express":"1"}}"#,
+    );
+    fs::create_dir(root.join("svc")).unwrap();
+    symlink("../shared/manifest", root.join("svc/package.json")).unwrap();
+
+    put(root, "sdk/Cargo.toml", "[package]\nname='sdk'");
+    put(outside.path(), "src/main.rs", "fn main() {}");
+    symlink(outside.path().join("src"), root.join("sdk/src")).unwrap();
+    symlink(
+        outside.path().join("src/main.rs"),
+        root.join("sdk/Dockerfile"),
+    )
+    .unwrap();
+    symlink("missing", root.join("sdk/project.godot")).unwrap();
+
+    let result = walk(&WalkOptions::new(root));
+    assert!(result.errors.is_empty());
+    let files = &result.files;
+    let disk = disk_reader(root);
+    assert!(disk(&path("sdk/src/main.rs")).is_none());
+    let read = |p: &RepoPath| {
+        assert!(
+            matches!(
+                p.as_bytes(),
+                b"app/Cargo.toml"
+                    | b"sdk/Cargo.toml"
+                    | b"cmd/go.mod"
+                    | b"shared/start.txt"
+                    | b"shared/manifest"
+            ),
+            "unexpected read {p:?}"
+        );
+        disk(p)
+    };
+    let units = discover_units(files, "repo", &read);
+    let tree = build_tree(files, &units);
+    let rows = classify_units(&tree, files, &result.unit_overrides, &read, |_| &[]);
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0].evidence.path, path("app/src/main.rs"));
+    assert_eq!(rows[1].evidence.path, path("cmd/run.go"));
+    assert_eq!(rows[2].root, path("sdk"));
+    assert_eq!(rows[2].archetype, Library);
+    assert_eq!(rows[2].flags, NodeFlags::EMPTY);
+    assert_eq!(units[3].name, "server");
+    assert_eq!(rows[3].archetype, Service);
+    assert_eq!(rows[3].evidence.path, path("svc/package.json"));
+    for i in [0, 1, 3] {
+        assert_eq!(rows[i].flags, NodeFlags::DEPLOYABLE);
+    }
+}
+
+#[test]
+fn go_package_clause_skips_comments_between_tokens() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    put(root, "go.mod", "module demo");
+    for (source, runs) in [
+        ("package /* comment */ main\n", true),
+        ("package/**/main;", true),
+        (
+            "// license\npackage // ignored\n/* more */ main // command",
+            true,
+        ),
+        ("package // main\nsdk\n", false),
+        ("package /* main */ sdk\n", false),
+        ("package /* main", false),
+        ("packagemain", false),
+        ("package mainframe", false),
+    ] {
+        put(root, "run.go", source);
+        let rows = districts(root, false);
+        assert_eq!(
+            rows[0].archetype,
+            if runs { Cli } else { Library },
+            "{source}"
+        );
+        assert_eq!(
+            rows[0].flags.contains(NodeFlags::DEPLOYABLE),
+            runs,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn cmake_counts_commands_outside_comments_and_literal_arguments() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    let ignored = r##"
+        # add_library(fake fake.c)
+        message("add_executable(demo main.c)")
+        message("escaped \" quote # )
+                 add_executable(demo main.c)")
+        #[==[ first line ]]
+        add_executable(commented main.c)
+        ]==]
+        set(example [=[)
+            add_executable(example main.c)
+        ]=])
+    "##;
+    put(root, "CMakeLists.txt", ignored);
+    assert!(districts(root, false).is_empty());
+
+    let library = format!("{ignored}\nproject(\"Demo #1\")\nadd_library(sdk lib.c)");
+    put(root, "CMakeLists.txt", &library);
+    let rows = districts(root, false);
+    assert_eq!(rows[0].archetype, Library);
+    assert_eq!(rows[0].flags, NodeFlags::EMPTY);
+
+    put(
+        root,
+        "CMakeLists.txt",
+        &format!("{library}\nADD_EXECUTABLE (\"demo\" # comment\nmain.c)"),
+    );
+    let files = walk(&WalkOptions::new(root)).files;
+    assert_eq!(
+        discover_units(&files, "repo", &disk_reader(root))[0].name,
+        "Demo #1"
+    );
+    let rows = districts(root, false);
+    assert_eq!(rows[0].archetype, Cli);
+    assert_eq!(rows[0].flags, NodeFlags::DEPLOYABLE);
+}
+
 #[test]
 fn cmake_references_do_not_count_as_built_targets() {
     let dir = tempfile::tempdir().unwrap();

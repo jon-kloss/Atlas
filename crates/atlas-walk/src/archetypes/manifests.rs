@@ -140,9 +140,8 @@ pub(super) fn cargo_bin(rel: &[u8]) -> bool {
     name.is_some_and(|n| !n.is_empty() && !n.starts_with(b".") && !n.contains(&b'/'))
 }
 
-/// The package clause must be first, after whitespace and comments.
-pub(super) fn go_main(text: &str) -> bool {
-    let mut s = text.trim_start_matches('\u{feff}').trim_start();
+fn skip_go_trivia(text: &str) -> &str {
+    let mut s = text.trim_start();
     loop {
         if let Some(comment) = s.strip_prefix("//") {
             s = comment
@@ -153,9 +152,24 @@ pub(super) fn go_main(text: &str) -> bool {
                 .split_once("*/")
                 .map_or("", |(_, rest)| rest.trim_start());
         } else {
-            let mut words = s.split(|c: char| c.is_whitespace() || c == ';' || c == '/');
-            return words.next() == Some("package")
-                && words.find(|w| !w.is_empty()) == Some("main");
+            return s;
         }
     }
+}
+
+/// Comments can separate the two tokens of the package clause.
+pub(super) fn go_main(text: &str) -> bool {
+    let code = skip_go_trivia(text.trim_start_matches('\u{feff}'));
+    let Some(rest) = code.strip_prefix("package") else {
+        return false;
+    };
+    let name = skip_go_trivia(rest);
+    name.len() < rest.len()
+        && name.strip_prefix("main").is_some_and(|tail| {
+            tail.is_empty()
+                || tail.starts_with(char::is_whitespace)
+                || tail.starts_with(';')
+                || tail.starts_with("//")
+                || tail.starts_with("/*")
+        })
 }

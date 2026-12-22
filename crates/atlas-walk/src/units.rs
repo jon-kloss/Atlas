@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
 
-use atlas_core::RepoPath;
+use atlas_core::{NodeFlags, RepoPath};
 
 use crate::FileEntry;
 
@@ -48,6 +48,13 @@ struct Candidate {
     kind: ManifestKind,
     /// File name (for `.csproj` and `.uproject`, the stem source).
     path: RepoPath,
+    /// A link resolved to a directly walked file, never the alias for reads.
+    target: Option<RepoPath>,
+}
+
+/// Only links settled by the walk against directly visited files can count.
+pub(crate) fn unresolved_link(file: &FileEntry) -> bool {
+    (file.is_symlink || file.flags.contains(NodeFlags::VIA_LINK)) && file.link_target.is_none()
 }
 
 fn ends_with_ci(name: &[u8], ext: &[u8]) -> bool {
@@ -119,7 +126,7 @@ pub(crate) fn bounded_text(
 /// `None`: the manifest does not make a unit. `Some(name)`: it does, with
 /// that name when one could be read.
 fn resolve(c: &Candidate, read: &dyn Fn(&RepoPath) -> Option<Vec<u8>>) -> Option<Option<String>> {
-    let text = || bounded_text(&c.path, read);
+    let text = || bounded_text(c.target.as_ref().unwrap_or(&c.path), read);
     match c.kind {
         ManifestKind::CsProj | ManifestKind::UnrealProject => Some(stem(&c.path)),
         ManifestKind::PackageJson => {
@@ -241,54 +248,107 @@ fn godot_name(text: &str) -> Option<String> {
     None
 }
 
-/// `None`: no `add_executable(` or `add_library(`, so not a unit.
-pub(crate) fn cmake_target(text: &str) -> Option<(Option<String>, bool)> {
-    let code: String = text
-        .lines()
-        .map(|l| l.split('#').next().unwrap_or(""))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let lower = code.to_ascii_lowercase();
-    let call = |cmd: &str, mut from: usize| -> Option<usize> {
-        while let Some(p) = lower[from..].find(cmd) {
-            let at = from + p;
-            let before_ok = at == 0
-                || !(lower.as_bytes()[at - 1].is_ascii_alphanumeric()
-                    || lower.as_bytes()[at - 1] == b'_');
-            let after = lower[at + cmd.len()..].trim_start();
-            if before_ok && after.starts_with('(') {
-                return Some(lower.len() - after.len() + 1);
+/// Byte length of a CMake bracket argument or bracket comment body.
+/// The closing delimiter must have the same number of '=' characters.
+fn bracket_len(s: &str) -> Option<usize> {
+    let open = s.strip_prefix('[')?;
+    let equals = open.len() - open.trim_start_matches('=').len();
+    let content = open[equals..].strip_prefix('[')?;
+    let close = format!("]{}]", &open[..equals]);
+    Some(
+        content
+            .find(&close)
+            .map_or(s.len(), |at| at + close.len() * 2),
+    )
+}
+
+/// Keep quoted and bracket arguments whole, including any command-looking
+/// text. Only a parenthesis outside an argument changes the nesting depth.
+fn cmake_token<'a>(input: &mut &'a str) -> Option<&'a str> {
+    loop {
+        let s = input.trim_start();
+        let first = s.as_bytes().first()?;
+        if let Some(comment) = s.strip_prefix('#') {
+            *input = match bracket_len(comment) {
+                Some(n) => &comment[n..],
+                None => comment.split_once('\n').map_or("", |(_, rest)| rest),
+            };
+            continue;
+        }
+        let n = if matches!(first, b'(' | b')') {
+            1
+        } else if let Some(n) = bracket_len(s) {
+            n
+        } else {
+            let mut quoted = false;
+            let mut chars = s.char_indices();
+            let mut end = s.len();
+            while let Some((i, c)) = chars.next() {
+                if c == '\\' {
+                    chars.next();
+                } else if c == '"' {
+                    quoted = !quoted;
+                } else if !quoted && (c.is_whitespace() || matches!(c, '(' | ')' | '#')) {
+                    end = i;
+                    break;
+                }
             }
-            from = at + cmd.len();
-        }
-        None
-    };
-    let first = call("add_executable", 0);
-    if first.is_none() && call("add_library", 0).is_none() {
-        return None;
-    }
-    // Imported and alias targets name executables built elsewhere.
-    let executable = std::iter::successors(first, |p| call("add_executable", *p)).any(|p| {
-        let mut args = lower[p..]
-            .split(')')
-            .next()
-            .unwrap_or("")
-            .split_whitespace();
-        args.next().is_some() && !matches!(args.next(), Some("imported" | "alias"))
-    });
-    // Arguments are taken from `code`, so the case of the name is kept.
-    let name = call("project", 0).and_then(|p| {
-        let arg = code[p..].trim_start();
-        let arg = match arg.strip_prefix('"') {
-            Some(q) => q.split('"').next()?,
-            None => arg.split(|c: char| c.is_whitespace() || c == ')').next()?,
+            end
         };
-        if arg.contains('$') {
-            return None;
+        *input = &s[n..];
+        return Some(&s[..n]);
+    }
+}
+
+/// Only command invocations count. Imported and alias targets name
+/// executables built elsewhere, so they do not make the unit runnable.
+pub(crate) fn cmake_target(text: &str) -> Option<(Option<String>, bool)> {
+    let mut input = text.trim_start_matches('\u{feff}');
+    let mut name = None;
+    let mut target = false;
+    let mut executable = false;
+    while let Some(cmd) = cmake_token(&mut input) {
+        if cmake_token(&mut input) != Some("(") {
+            continue;
         }
-        clean(arg)
-    });
-    Some((name, executable))
+        let mut depth = 1;
+        let mut args = [None, None];
+        let mut slots = args.iter_mut();
+        while let Some(token) = cmake_token(&mut input) {
+            match token {
+                "(" => depth += 1,
+                ")" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ if depth == 1 => {
+                    if let Some(slot) = slots.next() {
+                        *slot = Some(token.trim_matches('"'));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(first) = args[0] else {
+            continue;
+        };
+        if depth != 0 {
+            break;
+        }
+        if cmd.eq_ignore_ascii_case("project") && name.is_none() && !first.contains('$') {
+            name = clean(first);
+        } else if cmd.eq_ignore_ascii_case("add_library") {
+            target = true;
+        } else if cmd.eq_ignore_ascii_case("add_executable") {
+            target = true;
+            executable |= !args[1].is_some_and(|kind| {
+                kind.eq_ignore_ascii_case("imported") || kind.eq_ignore_ascii_case("alias")
+            });
+        }
+    }
+    target.then_some((name, executable))
 }
 
 /// Whether `path` is a manifest by its name: a change to it can change the
@@ -320,17 +380,18 @@ pub fn discover_units_with(
 ) -> Vec<Unit> {
     let mut folders: BTreeMap<RepoPath, Vec<Candidate>> = BTreeMap::new();
     for f in files {
-        if f.is_symlink {
+        if unresolved_link(f) {
             continue;
         }
         let Ok(path) = RepoPath::from_rel_os(&f.rel_path) else {
             continue;
         };
         if let Some((folder, kind)) = candidate_of(&path) {
-            folders
-                .entry(folder)
-                .or_default()
-                .push(Candidate { kind, path });
+            folders.entry(folder).or_default().push(Candidate {
+                kind,
+                path,
+                target: f.link_target.clone(),
+            });
         }
     }
     let mut units = Vec::new();
@@ -371,13 +432,16 @@ pub fn discover_units_with(
 /// A reader for [`discover_units`] over a folder on disk: no symlinks, at
 /// most one byte more than [`MAX_MANIFEST_BYTES`], nothing outside `root`.
 pub fn disk_reader(root: &Path) -> impl Fn(&RepoPath) -> Option<Vec<u8>> + '_ {
+    let canonical_root = root.canonicalize().ok();
     move |p| {
+        let root = canonical_root.as_ref()?;
         let full = p.to_os(root);
-        if std::fs::symlink_metadata(&full)
-            .ok()?
-            .file_type()
-            .is_symlink()
-        {
+        if !std::fs::symlink_metadata(&full).ok()?.is_file() {
+            return None;
+        }
+        // An ancestor may have been replaced by a link since the walk.
+        let full = full.canonicalize().ok()?;
+        if !full.starts_with(root) {
             return None;
         }
         let mut buf = Vec::new();

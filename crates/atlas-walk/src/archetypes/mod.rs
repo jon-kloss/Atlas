@@ -22,7 +22,7 @@ use std::sync::LazyLock;
 use atlas_core::{Import, ImportForm, Lang, NodeFlags, RepoPath};
 use globset::{Candidate, GlobBuilder, GlobSet, GlobSetBuilder};
 
-use crate::units::{bounded_text, candidate_of};
+use crate::units::{bounded_text, candidate_of, unresolved_link};
 use crate::{FileEntry, Tree};
 
 use self::rules::RULES;
@@ -115,7 +115,7 @@ struct Facts {
     go_main: Option<RepoPath>,
 }
 
-fn keep_first<T: Ord>(slot: &mut Option<T>, item: T) {
+fn keep_min<T: Ord>(slot: &mut Option<T>, item: T) {
     if slot.as_ref().is_none_or(|old| item < *old) {
         *slot = Some(item);
     }
@@ -127,7 +127,7 @@ impl Facts {
             path: path.clone(),
             reason,
         };
-        keep_first(&mut self.matched, (rank, item));
+        keep_min(&mut self.matched, (rank, item));
     }
 
     fn package(&mut self, path: &RepoPath, module: &str) {
@@ -152,7 +152,7 @@ impl Facts {
             path: path.clone(),
             reason,
         };
-        keep_first(&mut self.runnable, item);
+        keep_min(&mut self.runnable, item);
     }
 
     fn binary(&mut self, path: &RepoPath, reason: &'static str) {
@@ -232,8 +232,8 @@ pub fn classify_units<'a>(
         let Some(index) = tree.file_unit[i] else {
             continue;
         };
-        let skip = NodeFlags::VIA_LINK | NodeFlags::VENDORED | NodeFlags::LFS_POINTER;
-        if file.is_symlink || !(file.flags & skip).is_empty() {
+        let skip = NodeFlags::VENDORED | NodeFlags::LFS_POINTER;
+        if unresolved_link(file) || !(file.flags & skip).is_empty() {
             continue;
         }
         let Ok(path) = RepoPath::from_rel_os(&file.rel_path) else {
@@ -243,12 +243,13 @@ pub fn classify_units<'a>(
         let f = &mut facts[index];
         let start = unit.root.as_bytes().len() + usize::from(!unit.root.is_root());
         let rel = &path.as_bytes()[start..];
-        let text = || bounded_text(&path, read);
+        // Match the path in this unit, read the target validated by the walk.
+        let text = || bounded_text(file.link_target.as_ref().unwrap_or(&path), read);
         if let Some((folder, kind)) = candidate_of(&path)
             && folder == unit.root
         {
             if kind == unit.manifest {
-                keep_first(&mut f.manifest, path.clone());
+                keep_min(&mut f.manifest, path.clone());
             }
             f.manifest(&path, kind, text);
         }
@@ -256,7 +257,7 @@ pub fn classify_units<'a>(
             f.runs(&path, "Dockerfile");
         }
         if manifests::cargo_bin(rel) {
-            keep_first(&mut f.cargo_bin, path.clone());
+            keep_min(&mut f.cargo_bin, path.clone());
         }
         if file.flags.contains(NodeFlags::TEST) || file.flags.contains(NodeFlags::GENERATED) {
             continue;
@@ -266,7 +267,7 @@ pub fn classify_units<'a>(
             && !rel.ends_with(b"_test.go")
             && text().is_some_and(|s| manifests::go_main(&s))
         {
-            keep_first(&mut f.go_main, path.clone());
+            keep_min(&mut f.go_main, path.clone());
         }
         PATTERNS
             .files
