@@ -130,5 +130,17 @@ fn fastapi_routes_follow_includes_and_decorators_on_open_and_edit() {
         index_cold(&fresh_options, &mut fresh, &|_| {}, &stop).unwrap();
         assert_eq!(evidence(&fresh), live.with_store(evidence).unwrap());
     }
+    fs::remove_file(root.join("service.py")).unwrap();
+    live.apply_batch(ChangeBatch {
+        removed: vec![RepoPath::from_bytes(b"service.py".to_vec()).unwrap()],
+        ..ChangeBatch::default()
+    })
+    .unwrap();
+    let aliases = EXPECTED
+        .lines()
+        .filter(|line| line.starts_with("aliases.py:"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    check(&live, &aliases);
     live.shutdown();
 }

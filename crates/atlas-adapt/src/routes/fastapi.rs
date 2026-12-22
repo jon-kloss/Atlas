@@ -2,6 +2,7 @@
 //! declared on that router. Never emit an unmounted suffix as an app route.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use atlas_core::{ImportForm, Lang};
 use tree_sitter::{Node, QueryCursor, StreamingIterator};
@@ -9,13 +10,33 @@ use tree_sitter::{Node, QueryCursor, StreamingIterator};
 use super::{Route, literal};
 use crate::{Adapter, Declaration};
 
+// Byte spans in the declaring file, from the decorator out to the app.
+// Preserve separate calls even if their literal prefixes happen to match.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Site {
+    Prefix(Range<usize>),
+    Include(Range<usize>),
+}
+
+#[derive(Clone)]
+pub(super) struct Registration {
+    pub(super) route: Route,
+    sites: Vec<Site>,
+}
+
+#[derive(Default)]
+struct Prefix {
+    text: String,
+    site: Option<Range<usize>>,
+}
+
 enum Binding {
     Module,
     Factory(&'static str),
     App,
     Router {
-        prefix: String,
-        registered: Vec<Route>,
+        prefix: Prefix,
+        registered: Vec<Registration>,
     },
 }
 
@@ -77,7 +98,7 @@ fn arguments<'t>(
     call: Node<'t>,
     src: &[u8],
     operation: Operation,
-) -> Option<(Option<Node<'t>>, String)> {
+) -> Option<(Option<Node<'t>>, Prefix)> {
     let first = match operation {
         Operation::Constructor => None,
         Operation::Include => Some("router"),
@@ -111,14 +132,17 @@ fn arguments<'t>(
                     if !text.is_empty() && (!text.starts_with('/') || text.ends_with('/')) {
                         return None;
                     }
-                    prefix = Some(text);
+                    prefix = Some(Prefix {
+                        text: text.to_owned(),
+                        site: Some(node.byte_range()),
+                    });
                 }
             }
             _ if first.is_none() || value.is_some() => return None,
             _ => value = Some(arg),
         }
     }
-    Some((value, prefix.unwrap_or_default().to_owned()))
+    Some((value, prefix.unwrap_or_default()))
 }
 
 fn constructor(call: Node<'_>, src: &[u8], names: &Names) -> Option<Binding> {
@@ -139,7 +163,7 @@ fn constructor(call: Node<'_>, src: &[u8], names: &Names) -> Option<Binding> {
     };
     let (_, prefix) = arguments(call, src, Operation::Constructor)?;
     match kind {
-        "FastAPI" if prefix.is_empty() => Some(Binding::App),
+        "FastAPI" if prefix.text.is_empty() => Some(Binding::App),
         "APIRouter" => Some(Binding::Router {
             prefix,
             registered: Vec::new(),
@@ -151,7 +175,7 @@ fn constructor(call: Node<'_>, src: &[u8], names: &Names) -> Option<Binding> {
 #[derive(Default)]
 struct Module {
     names: Names,
-    entries: Vec<Route>,
+    entries: Vec<Registration>,
     expanded_bytes: usize,
 }
 
@@ -162,15 +186,22 @@ impl Module {
     // Fixed overhead keeps the admission decision identical on all targets.
     const ROUTE_OVERHEAD: usize = 96;
 
-    fn register(&mut self, receiver: &str, mount: &str, mut route: Route) {
+    fn register(&mut self, receiver: &str, mount: &str, mut entry: Registration) {
+        let route = &mut entry.route;
         let (prefix, destination) = match self.names.get_mut(receiver) {
             Some(Binding::App) if !mount.is_empty() || !route.path.is_empty() => {
                 ("", &mut self.entries)
             }
-            Some(Binding::Router { prefix, registered }) => (prefix.as_str(), registered),
+            Some(Binding::Router { prefix, registered }) => {
+                if let Some(site) = &prefix.site {
+                    entry.sites.push(Site::Prefix(site.clone()));
+                }
+                (prefix.text.as_str(), registered)
+            }
             _ => return,
         };
         let size = Self::ROUTE_OVERHEAD
+            + 24 * entry.sites.len()
             + route.method.len()
             + route.handler.len()
             + route.path.len()
@@ -179,7 +210,7 @@ impl Module {
         self.expanded_bytes = self.expanded_bytes.saturating_add(size);
         if self.expanded_bytes <= Self::MAX_EXPANSION {
             route.path = format!("{prefix}{mount}{}", route.path);
-            destination.push(route);
+            destination.push(entry);
         }
     }
 
@@ -200,8 +231,12 @@ impl Module {
         let Binding::Router { registered, .. } = self.names.get(name)? else {
             return None;
         };
-        for route in registered.clone() {
-            self.register(owner, &prefix, route);
+        for mut entry in registered.clone() {
+            if let Some(site) = &prefix.site {
+                entry.sites.push(Site::Prefix(site.clone()));
+            }
+            entry.sites.push(Site::Include(call.byte_range()));
+            self.register(owner, &prefix.text, entry);
         }
         Some(())
     }
@@ -296,25 +331,23 @@ impl Module {
                     && let Some(method) = text("method")
                     && let Some(handler) = text("handler")
                 {
-                    self.register(
-                        receiver,
-                        "",
-                        Route {
-                            method: method.to_ascii_uppercase(),
-                            path: path.to_owned(),
-                            handler: handler.to_owned(),
-                            handler_line: def.start_position().row as u32 + 1,
-                            start_line: target.start_position().row as u32 + 1,
-                            end_line: call.end_position().row as u32 + 1,
-                        },
-                    );
+                    let route = Route {
+                        method: method.to_ascii_uppercase(),
+                        path: path.to_owned(),
+                        handler: handler.to_owned(),
+                        handler_line: def.start_position().row as u32 + 1,
+                        start_line: target.start_position().row as u32 + 1,
+                        end_line: call.end_position().row as u32 + 1,
+                    };
+                    let sites = Vec::new();
+                    self.register(receiver, "", Registration { route, sites });
                 }
             }
         }
     }
 }
 
-pub(super) fn collect(adapter: &Adapter, root: Node<'_>, src: &[u8], out: &mut Vec<Route>) {
+pub(super) fn bind(adapter: &Adapter, root: Node<'_>, src: &[u8]) -> Vec<Registration> {
     let mut module = Module::default();
     for stmt in root.named_children(&mut root.walk()) {
         if stmt.has_error() {
@@ -345,12 +378,65 @@ pub(super) fn collect(adapter: &Adapter, root: Node<'_>, src: &[u8], out: &mut V
             _ => module.names.clear(),
         }
     }
-    out.extend(module.entries);
+    module.entries
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mounted_routes_retain_their_own_include_chain() {
+        let src = r#"from fastapi import FastAPI, APIRouter
+app = FastAPI()
+root = APIRouter(prefix="/v1")
+child = APIRouter(prefix="/teams")
+@child.get("/all")
+def list_teams(): pass
+root.include_router(child, prefix="/staff")
+app.include_router(root)
+app.include_router(child, prefix="/public")
+"#;
+        let adapter = crate::builtins()
+            .adapters
+            .iter()
+            .find(|a| a.name == "fastapi")
+            .unwrap();
+        let mut parser = tree_sitter::Parser::new();
+        let grammar = atlas_parse::language(Lang::Python).unwrap();
+        parser.set_language(&grammar).unwrap();
+        let tree = parser.parse(src, None).unwrap();
+        let entries = bind(adapter, tree.root_node(), src.as_bytes());
+        let [nested, public] = entries.as_slice() else {
+            panic!("expected both mounts");
+        };
+        let span = |text: &str| {
+            let start = src.find(text).unwrap();
+            start..start + text.len()
+        };
+        assert_eq!(nested.route.path, "/v1/staff/teams/all");
+        assert_eq!(public.route.path, "/public/teams/all");
+        assert_eq!(nested.route.start_line, 5);
+        assert_eq!(public.route.start_line, 5);
+        assert_eq!(
+            nested.sites,
+            [
+                Site::Prefix(span("\"/teams\"")),
+                Site::Prefix(span("\"/staff\"")),
+                Site::Include(span("root.include_router(child, prefix=\"/staff\")")),
+                Site::Prefix(span("\"/v1\"")),
+                Site::Include(span("app.include_router(root)")),
+            ]
+        );
+        assert_eq!(
+            public.sites,
+            [
+                Site::Prefix(span("\"/teams\"")),
+                Site::Prefix(span("\"/public\"")),
+                Site::Include(span("app.include_router(child, prefix=\"/public\")")),
+            ]
+        );
+    }
 
     #[test]
     fn expansion_budget_counts_the_mounted_path_at_the_boundary() {
@@ -368,9 +454,13 @@ mod tests {
             ..Module::default()
         };
         module.names.insert("app".into(), Binding::App);
-        module.register("app", "/v1", route.clone());
+        let entry = Registration {
+            route,
+            sites: Vec::new(),
+        };
+        module.register("app", "/v1", entry.clone());
         assert_eq!(module.expanded_bytes, Module::MAX_EXPANSION);
-        module.register("app", "/v1", route);
+        module.register("app", "/v1", entry);
         assert_eq!(module.entries.len(), 1);
     }
 }

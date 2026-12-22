@@ -3,6 +3,8 @@
 //! captured factory against a value import and the handler against a
 //! module-level definition. Unproven bindings do not create entries.
 
+mod fastapi;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
@@ -29,7 +31,10 @@ pub fn builtins() -> &'static Catalogue {
         };
     }
     static PACKS: LazyLock<Catalogue> = LazyLock::new(|| Catalogue {
-        adapters: vec![pack!("express.toml", "express.scm")],
+        adapters: vec![
+            pack!("express.toml", "express.scm"),
+            pack!("fastapi.toml", "fastapi.scm"),
+        ],
         diagnostics: Vec::new(),
     });
     &PACKS
@@ -184,7 +189,7 @@ fn intact(mut n: Node<'_>) -> bool {
 }
 
 /// Run the embedded rules on the exact bytes being indexed (also on a
-/// parse-cache hit). @target names the imported factory, @handler a local
+/// parse-cache hit). For Express, @target names the imported factory, @handler a local
 /// function, @method a verb and @path a quoted literal. @name and @resource
 /// are available for query-local binding checks. No project file reads.
 pub fn routes(catalogue: &Catalogue, input: RouteSource<'_>) -> Vec<Route> {
@@ -210,6 +215,12 @@ pub fn routes(catalogue: &Catalogue, input: RouteSource<'_>) -> Vec<Route> {
             continue;
         };
         let root = tree.root_node();
+        if adapter.origin == Origin::BuiltIn && lang == Lang::Python && adapter.name == "fastapi" {
+            // Route currently carries only the decorator's source span.
+            let entries = fastapi::bind(adapter, root, source);
+            out.extend(entries.into_iter().map(|entry| entry.route));
+            continue;
+        }
         let bindings = Bindings::read(root, source, &adapter.import);
         if bindings.factories.is_empty() {
             continue;
