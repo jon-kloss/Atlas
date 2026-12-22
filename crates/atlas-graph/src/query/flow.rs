@@ -225,7 +225,9 @@ impl<'a> Walk<'a> {
                 step.folded.push((id, Fold::Logging));
                 continue;
             }
-            if node.short && let Some(file) = node.file {
+            if node.short
+                && let Some(file) = node.file
+            {
                 let outgoing = self.calls(id)?;
                 if self.local_only(&outgoing, file)? {
                     if outgoing.truncated {
