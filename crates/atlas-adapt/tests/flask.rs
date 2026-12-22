@@ -125,6 +125,10 @@ app.register_blueprint(other)
         affected
     );
     assert_eq!(
+        paths("class Config:\n    bp: Blueprint\n    bp.url_prefix = computed"),
+        affected
+    );
+    assert_eq!(
         paths("class Config:\n    bp = unrelated\n    bp.url_prefix = computed"),
         [
             "/old/posts",
@@ -133,6 +137,51 @@ app.register_blueprint(other)
             "/archive/posts"
         ]
     );
+}
+
+#[test]
+fn only_a_value_assignment_binds_an_annotated_receiver() {
+    let annotated = HOME.replace("app =", "app: Flask\napp =");
+    let entries = inspect(&annotated);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].handler, "home");
+    assert_eq!(entries[0].start_line, 4);
+    assert!(inspect(&HOME.replace("app = Flask(__name__)", "app: Flask")).is_empty());
+}
+
+#[test]
+fn empty_prefix_still_joins_a_relative_rule() {
+    let source = r#"from flask import Flask, Blueprint
+app = Flask(__name__)
+bp = Blueprint("blog", __name__)
+@bp.route("posts")
+def posts(): pass
+app.register_blueprint(bp, url_prefix="")
+"#;
+    let entries = inspect(source);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].path, "/posts");
+    for replacement in ["", ", url_prefix=None", ", url_prefix=dynamic"] {
+        assert!(inspect(&source.replace(", url_prefix=\"\"", replacement)).is_empty());
+    }
+}
+
+#[test]
+fn automatic_options_never_claims_a_handler_edge() {
+    let verbs = |option: &str| {
+        let rule = format!("route('/', methods=['POST', 'OPTIONS']{option})");
+        inspect(&HOME.replace("get('/')", &rule))
+            .into_iter()
+            .map(|entry| entry.method)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(verbs(", provide_automatic_options=True"), ["POST"]);
+    assert_eq!(verbs(", provide_automatic_options=flag"), ["POST"]);
+    assert_eq!(
+        verbs(", provide_automatic_options=False"),
+        ["OPTIONS", "POST"]
+    );
+    assert_eq!(verbs(""), ["OPTIONS", "POST"]);
 }
 
 #[test]

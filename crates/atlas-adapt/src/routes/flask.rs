@@ -35,15 +35,13 @@ fn arguments(call: Node<'_>) -> Option<Node<'_>> {
     (args.kind() == "argument_list").then_some(args)
 }
 
-// Distinguish absent options from options that cannot be established.
-// In particular **kwargs could supply either methods or url_prefix.
-fn options<'t>(
+// Splats could supply any option. Never confuse unknown with absent.
+fn keywords<'t, 's>(
     args: Node<'t>,
-    source: &[u8],
+    source: &'s [u8],
     positional: usize,
-    key: &str,
-) -> Option<Option<Node<'t>>> {
-    let mut found = None;
+) -> Option<HashMap<&'s str, Node<'t>>> {
+    let mut values = HashMap::new();
     let mut count = 0;
     for arg in args.named_children(&mut args.walk()) {
         match arg.kind() {
@@ -52,45 +50,65 @@ fn options<'t>(
             "keyword_argument" => {
                 let name = field(arg, "name", source)?;
                 let value = arg.child_by_field_name("value")?;
-                // Build-only and redirect rules never dispatch the HTTP handler.
-                // WebSocket rules and aliases are not direct HTTP registrations.
-                if key == "methods" {
-                    match name {
-                        "build_only" | "websocket" | "alias" if value.kind() != "false" => {
-                            return None;
-                        }
-                        "redirect_to" if value.kind() != "none" => return None,
-                        _ => {}
-                    }
-                }
-                if name == key {
-                    if found.is_some() {
-                        return None;
-                    }
-                    found = Some(value);
+                if values.insert(name, value).is_some() {
+                    return None;
                 }
             }
             _ => count += 1,
         }
     }
-    (count == positional).then_some(found)
+    (count == positional).then_some(values)
 }
 
-// None as a Python value falls back to the blueprint's current prefix.
-// An unknown value cannot fall back to an earlier literal.
-fn url_prefix<'s>(
-    value: Option<Node<'_>>,
-    source: &'s [u8],
-    fallback: Option<&'s str>,
-) -> Option<&'s str> {
-    match value {
-        Some(node) if node.kind() != "none" => literal(node, source),
-        _ => fallback,
+#[derive(Clone, Copy)]
+enum Prefix<'s> {
+    Unknown,
+    Absent,
+    Literal(&'s str),
+}
+
+impl<'s> Prefix<'s> {
+    fn read(value: Option<Node<'_>>, source: &'s [u8], fallback: Self) -> Self {
+        match value {
+            Some(node) if node.kind() != "none" => {
+                literal(node, source).map_or(Self::Unknown, Self::Literal)
+            }
+            _ => fallback,
+        }
+    }
+
+    // Flask joins even an explicitly empty prefix to a nonempty rule.
+    fn join(self, path: &str) -> Option<String> {
+        let rule = match self {
+            Self::Unknown => return None,
+            Self::Absent => path.to_owned(),
+            Self::Literal(prefix) if path.is_empty() => prefix.to_owned(),
+            Self::Literal(prefix) => format!(
+                "{}/{}",
+                prefix.trim_end_matches('/'),
+                path.trim_start_matches('/')
+            ),
+        };
+        rule.starts_with('/').then_some(rule)
     }
 }
 
 fn methods(verb: &str, args: Node<'_>, source: &[u8]) -> Option<BTreeSet<String>> {
-    let Some(values) = options(args, source, 1, "methods")? else {
+    let options = keywords(args, source, 1)?;
+    // Keep direct HTTP registrations only. Redirects and build-only rules
+    // cannot dispatch the handler.
+    for key in ["build_only", "websocket", "alias"] {
+        if options.get(key).is_some_and(|n| n.kind() != "false") {
+            return None;
+        }
+    }
+    if options
+        .get("redirect_to")
+        .is_some_and(|n| n.kind() != "none")
+    {
+        return None;
+    }
+    let Some(values) = options.get("methods") else {
         let method = if verb == "route" { "GET" } else { verb };
         return Some(BTreeSet::from([method.to_ascii_uppercase()]));
     };
@@ -108,6 +126,14 @@ fn methods(verb: &str, args: Node<'_>, source: &[u8]) -> Option<BTreeSet<String>
         }
         result.insert(method.to_ascii_uppercase());
     }
+    // Flask handles automatic OPTIONS before invoking the view. When
+    // explicitly listed, OPTIONS defaults to the view unless overridden.
+    if options
+        .get("provide_automatic_options")
+        .is_some_and(|n| !matches!(n.kind(), "false" | "none"))
+    {
+        result.remove("OPTIONS");
+    }
     Some(result)
 }
 
@@ -117,8 +143,8 @@ enum Binding<'s> {
     Alias(&'s str),
     App,
     Blueprint {
-        prefix: Option<&'s str>,
-        mounts: Vec<(usize, &'s str)>,
+        prefix: Prefix<'s>,
+        mounts: Vec<(usize, Prefix<'s>)>,
     },
     Other,
 }
@@ -211,7 +237,9 @@ impl<'s> Module<'s> {
         match factory {
             "Flask" if args.named_child_count() > 0 => Some(Binding::App),
             "Blueprint" => {
-                let prefix = url_prefix(options(args, source, 2, "url_prefix")?, source, Some(""));
+                let options = keywords(args, source, 2)?;
+                let prefix =
+                    Prefix::read(options.get("url_prefix").copied(), source, Prefix::Absent);
                 Some(Binding::Blueprint {
                     prefix,
                     mounts: Vec::new(),
@@ -238,7 +266,8 @@ impl<'s> Module<'s> {
         let (_, Binding::Blueprint { prefix, mounts }) = self.names.get_mut(name)? else {
             return None;
         };
-        let effective = url_prefix(options(args, source, 1, "url_prefix")?, source, *prefix)?;
+        let options = keywords(args, source, 1)?;
+        let effective = Prefix::read(options.get("url_prefix").copied(), source, *prefix);
         mounts.push((call.start_byte(), effective));
         Some(())
     }
@@ -263,7 +292,7 @@ impl<'s> Module<'s> {
                         && let Some((_, Binding::Blueprint { prefix, .. })) =
                             self.names.get_mut(object)
                     {
-                        *prefix = None;
+                        *prefix = Prefix::Unknown;
                     } else {
                         self.replaced
                             .entry((object, attr))
@@ -279,11 +308,12 @@ impl<'s> Module<'s> {
 
     fn assignment(&mut self, node: Node<'_>, source: &'s [u8], direct: bool) -> Option<()> {
         let left = node.child_by_field_name("left")?;
-        let Some(right) = node
-            .child_by_field_name("right")
-            .filter(|_| node.kind() == "assignment")
-        else {
+        if node.kind() != "assignment" {
             return self.invalidate(left, source);
+        }
+        let Some(right) = node.child_by_field_name("right") else {
+            // A bare annotation neither binds a name nor changes an attribute.
+            return Some(());
         };
         match (left.kind(), right.kind()) {
             ("identifier", "identifier")
@@ -304,7 +334,7 @@ impl<'s> Module<'s> {
                     && let Some((_, Binding::Blueprint { prefix, .. })) =
                         self.names.get_mut(field(left, "object", source)?) =>
             {
-                *prefix = url_prefix(Some(right), source, Some(""));
+                *prefix = Prefix::read(Some(right), source, Prefix::Absent);
             }
             ("identifier", "call")
                 if direct && let Some(value) = self.constructor(right, source) =>
@@ -394,20 +424,7 @@ impl<'s> Module<'s> {
             Binding::Blueprint { mounts, .. } => mounts
                 .iter()
                 .filter(|(registration, _)| *registration > at)
-                .map(|(_, prefix)| {
-                    if prefix.is_empty() {
-                        path.to_owned()
-                    } else if path.is_empty() {
-                        prefix.to_string()
-                    } else {
-                        format!(
-                            "{}/{}",
-                            prefix.trim_end_matches('/'),
-                            path.trim_start_matches('/')
-                        )
-                    }
-                })
-                .filter(|path| path.starts_with('/'))
+                .filter_map(|(_, prefix)| prefix.join(path))
                 .collect(),
             _ => Vec::new(),
         }
