@@ -3,6 +3,8 @@
 //! captured factory against a value import and the handler against a
 //! module-level definition. Unproven bindings do not create entries.
 
+mod fastify;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
@@ -29,7 +31,21 @@ pub fn builtins() -> &'static Catalogue {
         };
     }
     static PACKS: LazyLock<Catalogue> = LazyLock::new(|| Catalogue {
-        adapters: vec![pack!("express.toml", "express.scm")],
+        adapters: vec![
+            pack!("express.toml", "express.scm"),
+            pack!(
+                "fastify.toml",
+                "fastify.scm",
+                "fastify-plugin.scm",
+                "fastify-route.scm"
+            ),
+            pack!(
+                "fastify-js.toml",
+                "fastify.scm",
+                "fastify-plugin.scm",
+                "fastify-route.scm"
+            ),
+        ],
         diagnostics: Vec::new(),
     });
     &PACKS
@@ -184,9 +200,10 @@ fn intact(mut n: Node<'_>) -> bool {
 }
 
 /// Run the embedded rules on the exact bytes being indexed (also on a
-/// parse-cache hit). @target names the imported factory, @handler a local
-/// function, @method a verb and @path a quoted literal. @name and @resource
-/// are available for query-local binding checks. No project file reads.
+/// parse-cache hit). The standard binder expects @target to name the
+/// imported factory, @handler a local function, @method a verb and @path
+/// a quoted literal. Fastify binds @target on the route options call.
+/// No project file reads.
 pub fn routes(catalogue: &Catalogue, input: RouteSource<'_>) -> Vec<Route> {
     let lang = input.lang;
     let source = input.bytes;
@@ -214,6 +231,12 @@ pub fn routes(catalogue: &Catalogue, input: RouteSource<'_>) -> Vec<Route> {
         if bindings.factories.is_empty() {
             continue;
         }
+        // Fastify's built-in rules bind the instance through nested plugin
+        // scopes. A project rule with the same name keeps the standard binder.
+        let fastify = (adapter.origin == Origin::BuiltIn
+            && adapter.name == "fastify"
+            && matches!(lang, Lang::TypeScript | Lang::JavaScript))
+        .then(|| fastify::Context::new(root, source, &bindings));
         for rule in &adapter.rules {
             if rule.declaration != Declaration::HttpRoute {
                 continue;
@@ -230,6 +253,10 @@ pub fn routes(catalogue: &Catalogue, input: RouteSource<'_>) -> Vec<Route> {
                     let first = nodes.next()?;
                     nodes.next().is_none().then_some(first)
                 };
+                if let Some(context) = &fastify {
+                    out.extend(context.bind(capture));
+                    continue;
+                }
                 let text = |key| capture(key)?.utf8_text(source).ok();
                 if let Some(factory) = text("target")
                     && bindings.factories.contains(factory)

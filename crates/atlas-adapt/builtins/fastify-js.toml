@@ -1,0 +1,16 @@
+[adapter]
+name = "fastify"
+language = "javascript"
+detect = { import = "fastify" }
+
+[[entry_point]]
+kind = "http_route"
+query = "fastify.scm"
+
+[[entry_point]]
+kind = "http_route"
+query = "fastify-plugin.scm"
+
+[[entry_point]]
+kind = "http_route"
+query = "fastify-route.scm"
