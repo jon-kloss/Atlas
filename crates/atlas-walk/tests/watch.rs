@@ -274,6 +274,24 @@ fn poll_mode_sees_a_change() {
 }
 
 #[test]
+fn poll_mode_rescans_for_project_adapter_add_and_removal() {
+    let r = rig_with(
+        RepoConfig::default(),
+        &[],
+        WatchMode::Poll(Duration::from_millis(200)),
+        |root| fs::create_dir_all(root.join(".atlas/adapters")).unwrap(),
+    );
+    let query = r.root.join(".atlas/adapters/routes.scm");
+    let rescan = || {
+        r.collect(|got| got.iter().any(|(_, b)| b.rescan == [RepoPath::root()]));
+    };
+    fs::write(&query, "(identifier)").unwrap();
+    rescan();
+    fs::remove_file(query).unwrap();
+    rescan();
+}
+
+#[test]
 fn stop_ends_delivery() {
     let mut r = rig();
     r.w.take().unwrap().stop();

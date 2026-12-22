@@ -166,6 +166,8 @@ pub fn parse_config(text: &str) -> (RepoConfig, Vec<ConfigProblem>) {
         let span = sv.span();
         let line = Some(line_at(text, span.start));
         match (key.as_str(), sv.as_ref()) {
+            // atlas-adapt validates this section when loading the catalogue.
+            ("adapters", _) => {}
             ("id", Value::String(s)) => out.id = Some(s.clone()),
             ("id", _) => probs.push(problem(line, "`id` must be a string")),
             ("index", Value::Table(t)) => {

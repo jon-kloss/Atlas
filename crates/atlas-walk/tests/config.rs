@@ -33,6 +33,14 @@ fn tree(root: &Path) {
 }
 
 #[test]
+fn adapter_settings_do_not_hide_walk_settings_or_raise_unknown_section_notes() {
+    let text = "[adapters]\ndisabled = ['board']\n[index]\nignore = ['skip']";
+    let (config, problems) = parse_config(text);
+    assert!(problems.is_empty());
+    assert_eq!(config.index.ignore, ["skip"]);
+}
+
+#[test]
 fn ignore_patterns_remove_files_and_folders_at_any_depth() {
     for with_git in [false, true] {
         let d = tempfile::tempdir().unwrap();

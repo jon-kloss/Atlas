@@ -493,14 +493,19 @@ impl Window {
         }
         let mut paths: Vec<_> = self.touched.into_iter().collect();
         paths.sort_by(|a, b| a.0.cmp(&b.0));
-        // `.atlas/atlas.toml` sits in a pruned folder but decides what the
-        // walk lists everywhere: its change re-walks everything, under the
-        // new rules.
+        // These inputs live in a pruned folder but can change the index
+        // for unchanged source files. Include either end of a rename.
         let mut root_rescan = self.root_rescan;
-        if paths.iter().any(|(rel, _)| rel == Path::new(CONFIG_PATH)) {
+        if paths.iter().any(|(rel, touch)| {
+            rel == Path::new(CONFIG_PATH)
+                || (rel == Path::new(".atlas") && (touch.structural || touch.dir_hint))
+        }) {
             filter.rules = Arc::new(filter.rules.reloaded());
             root_rescan = true;
         }
+        root_rescan |= paths
+            .iter()
+            .any(|(rel, _)| rel.starts_with(".atlas/adapters"));
         for (rel, t) in paths {
             let Ok(rp) = RepoPath::from_rel_os(&rel) else {
                 continue;
@@ -966,6 +971,28 @@ mod tests {
         let b = run(evs, &p, &mut f).unwrap();
         assert_eq!(b.changed, rps(&["keep.rs"]));
         assert_eq!(b.removed, vec![]);
+    }
+
+    #[test]
+    fn adapter_events_rescan_the_root_even_under_pruned_directories() {
+        let mut filter = filter_with(&[], &[]);
+        let query = ".atlas/adapters/queries/register.scm";
+        for event in [
+            create(".atlas/adapters/board.toml"),
+            modify(query),
+            remove(query),
+            rename(query, ".atlas/old.scm"),
+            rename(".atlas/new.scm", query),
+            rename(".atlas/adapters", ".atlas/backup"),
+        ] {
+            let b = run(vec![event], &probe(&[]), &mut filter).unwrap();
+            assert_eq!(b.rescan, vec![RepoPath::root()]);
+            assert!(b.changed.is_empty() && b.removed.is_empty());
+        }
+        let events = vec![modify(".atlas/adapters-old/x.scm"), modify("main.ts")];
+        let b = run(events, &probe(&[("main.ts", Entry::File)]), &mut filter).unwrap();
+        assert!(b.rescan.is_empty());
+        assert_eq!(b.changed, rps(&["main.ts"]));
     }
 
     #[test]
