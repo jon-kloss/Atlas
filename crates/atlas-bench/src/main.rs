@@ -307,16 +307,19 @@ fn run_gate() -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `atlas-bench findability check [--dir D] [--repos R]`
+/// `atlas-bench findability check [--milestone m1|m3] [--dir D] [--repos R]`
 #[derive(Parser)]
 #[command(
     name = "atlas-bench findability",
-    about = "Check the M1 findability test kit: tasks, sheets and results"
+    about = "Check the findability test kit: tasks, sheets and results"
 )]
 struct FindabilityCli {
     /// Only `check` exists.
     action: String,
-    /// The kit folder. Default: docs/reports/m1/findability in the workspace.
+    /// M1 uses decision 0042's single slot. M3 reports five slots without scoring.
+    #[arg(long, default_value = "m1", value_parser = ["m1", "m3"])]
+    milestone: String,
+    /// The kit folder. Default: docs/reports/<milestone>/findability in the workspace.
     #[arg(long)]
     dir: Option<PathBuf>,
     /// Folder the test repositories were fetched to (`atlas-testrepos fetch`):
@@ -326,6 +329,8 @@ struct FindabilityCli {
 }
 
 fn run_findability() -> Result<()> {
+    use atlas_bench::findability;
+
     let cli = FindabilityCli::parse_from(std::env::args().skip(1));
     if cli.action != "check" {
         bail!(
@@ -336,13 +341,17 @@ fn run_findability() -> Result<()> {
     let dir = match cli.dir {
         Some(d) => d,
         None => {
-            atlas_bench::findability::default_dir(&std::env::current_dir()?).ok_or_else(|| {
+            findability::kit_dir(&std::env::current_dir()?, &cli.milestone).ok_or_else(|| {
                 anyhow::anyhow!("not inside the Atlas workspace; give the kit folder with --dir")
             })?
         }
     };
-    let summary = atlas_bench::findability::check(&dir, cli.repos.as_deref())?;
-    for line in summary.lines() {
+    let lines = if cli.milestone == "m3" {
+        findability::m3::check(&dir, cli.repos.as_deref())?.lines()
+    } else {
+        findability::check(&dir, cli.repos.as_deref())?.lines()
+    };
+    for line in lines {
         println!("{line}");
     }
     println!("findability kit OK");

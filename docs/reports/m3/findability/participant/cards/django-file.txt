@@ -1,0 +1,1 @@
+Find the file options.py in the admin folder, inside django, then contrib. It is one of the biggest Python files there.

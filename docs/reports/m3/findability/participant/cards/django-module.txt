@@ -1,0 +1,1 @@
+Find the folder mail. It is inside django, then core; not the mail folder among the tests.
