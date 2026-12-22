@@ -116,6 +116,7 @@ pub fn scip_edges(
                     EdgeKind::Imports,
                     o.line,
                     Confidence::Exact,
+                    None,
                 );
             }
             continue;
@@ -136,13 +137,26 @@ pub fn scip_edges(
             continue;
         };
         if src != dst {
-            col.push(src, dst, EdgeKind::Inherits, line, Confidence::Exact);
+            col.push(src, dst, EdgeKind::Inherits, line, Confidence::Exact, None);
         }
     }
-    ScipFile {
-        edges: col.finish(ResolveStats::default()),
-        not_stored,
+    let mut edges = col.finish(ResolveStats::default());
+    // SCIP columns are not verified UTF-8 offsets. On a symbol boundary
+    // the same line can belong to a sibling or to top-level code. Preserve
+    // the existing edge projection but never guess the caller for navigation.
+    let boundaries: std::collections::HashSet<_> = file
+        .symbols
+        .iter()
+        .flat_map(|s| [s.start_line, s.end_line])
+        .collect();
+    for call in &mut edges.calls {
+        if call.src != file.id && boundaries.contains(&call.line) {
+            call.projected_src = Some(call.src);
+            call.src = file.id;
+        }
     }
+    edges.calls.sort_unstable();
+    ScipFile { edges, not_stored }
 }
 
 fn reference(
@@ -177,7 +191,7 @@ fn reference(
                 None => file.id,
             };
             if src != dst {
-                col.push(src, dst, ek, o.line, Confidence::Exact);
+                col.push(src, dst, ek, o.line, Confidence::Exact, None);
             }
         }
     }
@@ -224,6 +238,7 @@ pub fn merge_file_edges(resolver: FileEdges, scip: FileEdges) -> FileEdges {
         file: resolver.file,
         edges,
         sites,
+        calls: scip.calls,
         stats: resolver.stats,
     }
 }

@@ -143,7 +143,13 @@ fn watch_link_tables(store: &Store) {
     let c = store.raw_connection();
     c.execute_batch("CREATE TEMP TABLE changed (n INTEGER); INSERT INTO changed VALUES (0);")
         .unwrap();
-    for t in ["edge", "edge_site", "ref_name"] {
+    for t in [
+        "edge",
+        "edge_site",
+        "call_site",
+        "call_revision",
+        "ref_name",
+    ] {
         for op in ["INSERT", "UPDATE", "DELETE"] {
             c.execute_batch(&format!(
                 "CREATE TEMP TRIGGER watch_{t}_{op} AFTER {op} ON main.{t} \
@@ -276,6 +282,16 @@ fn no_dangling_numbers(store: &Store) {
             "edge_site",
             "SELECT count(*) FROM edge_site WHERE src NOT IN (SELECT id FROM node) \
                        OR dst NOT IN (SELECT id FROM node) OR file NOT IN (SELECT id FROM node)",
+        ),
+        (
+            "call_site",
+            "SELECT count(*) FROM call_site WHERE src NOT IN (SELECT id FROM node) \
+                       OR dst NOT IN (SELECT id FROM node) OR file NOT IN (SELECT id FROM node) \
+                       OR projected_src NOT IN (SELECT id FROM node)",
+        ),
+        (
+            "call_revision",
+            "SELECT count(*) FROM call_revision WHERE file NOT IN (SELECT id FROM node)",
         ),
         (
             "ref_name",

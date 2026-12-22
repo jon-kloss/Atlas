@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use atlas_core::{EdgeKind, NodeId, NodeKind, RepoPath};
+use atlas_core::{Confidence, EdgeKind, NodeId, NodeKind, RepoPath};
 use atlas_graph::Store;
 use atlas_index::{
     IndexOptions, IndexSession, LinkOptions, SessionOptions, index_cold, index_links,
@@ -250,7 +250,31 @@ fn resolve_stage_gives_the_resolver_harness_edges_on_the_rust_fixture() {
     copy_tree(&fixture, &root);
     std::fs::remove_file(root.join("expected.edges.txt")).unwrap();
     let expected = std::fs::read_to_string(fixture.join("expected.edges.txt")).unwrap();
-    let (only_index, only_harness) = differences(&root, &tmp.path().join("index.db"), &expected);
+    let db = tmp.path().join("index.db");
+    let (only_index, only_harness) = differences(&root, &db, &expected);
+    // b.shape().area() has one interface method and four possible targets.
+    let store = Store::open(&db).unwrap();
+    let src = id_of("core-lib/src/chains.rs#chain_through_trait");
+    let all = store.calls_from(src, Confidence::Possible, 10).unwrap();
+    assert_eq!(all.ordered.len(), 2);
+    let targets = &all.ordered[1].candidates;
+    assert_eq!(targets.len(), 5);
+    let direct = store.calls_from(src, Confidence::Likely, 10).unwrap();
+    assert_eq!(direct.ordered[1].candidates.len(), 1);
+    assert_eq!(
+        direct.ordered[1].candidates[0].dst,
+        id_of("core-lib/src/shapes/mod.rs#Area::area")
+    );
+    for t in targets
+        .iter()
+        .filter(|t| t.confidence == Confidence::Possible)
+    {
+        let reverse = store.calls_to(t.dst, Confidence::Likely, 100).unwrap();
+        assert!(reverse.ordered.iter().all(|s| s.src != src));
+    }
+    let cut = store.calls_from(src, Confidence::Possible, 3).unwrap();
+    assert!(cut.truncated);
+    assert_eq!(cut.ordered, all.ordered[..1]);
     assert!(
         only_index.is_empty() && only_harness.is_empty(),
         "only through the index: {only_index:#?}\nonly in the harness: {only_harness:#?}"

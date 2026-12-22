@@ -50,6 +50,27 @@ numbered_enum! {
     }
 }
 
+/// One candidate at a Calls site in the owning file. Unknown positions
+/// (line zero or no byte column) carry no within-line order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CallRow {
+    pub src: crate::NodeId,
+    pub line: u32,
+    pub column: Option<u32>,
+    pub dst: crate::NodeId,
+    pub confidence: Confidence,
+    /// Only for ambiguous SCIP lines. Keeps the legacy edge's owner for
+    /// replacement, while the actual evidence names only the file.
+    pub projected_src: Option<crate::NodeId>,
+}
+
+impl CallRow {
+    /// Owner of the legacy line projection when replacing or removing links.
+    pub fn edge_source(&self) -> crate::NodeId {
+        self.projected_src.unwrap_or(self.src)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

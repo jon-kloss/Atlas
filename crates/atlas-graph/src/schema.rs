@@ -1,4 +1,4 @@
-//! Schema version 5: the statements of SDD 18.4 plus the parse cache table and
+//! Schema version 6: the statements of SDD 18.4 plus the parse cache table and
 //! the additions for links, history and search (stories #296, #315), with
 //! node numbers in place of 64-bit ids in every table (story #385).
 //!
@@ -21,9 +21,10 @@
 /// Version 5 numbered nodes 1..N, kept the 64-bit id in `node.hash`, made
 /// the `text_index` rowid the node number (so `text_row` went), dropped
 /// `node_parent`, limited `node_path` to non-symbols and stored a symbol's
-/// path only when it differs from its file's (story #385). An index written
-/// by another version is rebuilt, not migrated (SDD 18.4).
-pub const SCHEMA_VERSION: u32 = 5;
+/// path only when it differs from its file's (story #385).
+/// Version 6 adds call_site, call_dst and call_revision (#645, Q63).
+/// An index written by another version is rebuilt, not migrated (SDD 18.4).
+pub const SCHEMA_VERSION: u32 = 6;
 
 /// `meta` keys.
 pub mod meta_key {
@@ -89,6 +90,17 @@ CREATE TABLE edge_site (
   src INTEGER, dst INTEGER, kind INTEGER, file INTEGER, line INTEGER,
   PRIMARY KEY (file, line, src, dst, kind)
 ) WITHOUT ROWID;
+-- Calls only (#645). Keep edge_site and its distinct-line totals unchanged.
+-- line 0 and byte_col -1 mean unknown. Byte 0 is the first byte of a line.
+-- One hash per calling file guards the interval between parse and relink.
+CREATE TABLE call_revision (file INTEGER PRIMARY KEY, content_hash BLOB);
+CREATE TABLE call_site (
+  file INTEGER, src INTEGER, line INTEGER, byte_col INTEGER, dst INTEGER,
+  -- Only ambiguous SCIP calls have a different legacy edge source.
+  confidence INTEGER NOT NULL, projected_src INTEGER,
+  PRIMARY KEY (file, src, line, byte_col, dst)
+) WITHOUT ROWID;
+CREATE INDEX call_dst ON call_site(dst);
 -- Reverse index from a referenced name to the files that name it (SDD 18.2
 -- 'A reverse index from name to referrers'; not in 18.4, open question Q4).
 -- `name` is atlas_core::refs::name_key bit-cast to i64.
