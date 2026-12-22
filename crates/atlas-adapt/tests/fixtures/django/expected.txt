@@ -1,0 +1,9 @@
+Entry None /api/stores/<slug:store>/orders/<int:pk>/ at shop/orders/urls.py:6-6
+  via project/settings.py:1-1 -> project/urls.py:5-5 -> shop/urls.py:4-4
+  Function detail at shop/orders/views.py:4-5 -> Receives Likely -> Entry
+Entry None /api/stores/<slug:store>/receipts/<int:pk>/ at shop/orders/urls.py:7-11
+  via project/settings.py:1-1 -> project/urls.py:5-5 -> shop/urls.py:4-4
+  Class Receipt at shop/orders/views.py:8-10 -> Receives Likely -> Entry
+Entry None /audit/<uuid:key>/ at project/urls.py:6-6
+  via project/settings.py:1-1
+  Function detail at audit/views.py:1-2 -> Receives Likely -> Entry
