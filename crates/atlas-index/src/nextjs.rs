@@ -1,15 +1,13 @@
 //! Detect Next from the owning package, never from a repository-wide
 //! dependency, a package name or a generated routes manifest.
 
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use atlas_adapt::nextjs::{FileRoute, files as file_routes};
 use atlas_core::{EntryKind, NodeFlags, NodeKind, RepoPath, Result};
 use atlas_graph::Store;
-use atlas_walk::units::{MAX_MANIFEST_BYTES, disk_reader};
-use atlas_walk::{FileEntry, Tree, Unit, build_tree, discover_units};
+use atlas_walk::units::MAX_MANIFEST_BYTES;
+use atlas_walk::{FileEntry, Tree};
 use serde_json::Value;
 
 fn declares_next(bytes: &[u8]) -> bool {
@@ -36,36 +34,18 @@ pub(crate) fn eligible(flags: NodeFlags) -> bool {
         && !flags.contains(NodeFlags::MINIFIED)
 }
 
-/// Observe the existing bounded manifest read, only trusting bytes that
-/// match the walk. Never search parent folders or read Next config.
-pub(crate) fn discover(
-    root: &Path,
-    name: &str,
+pub(crate) fn verified_package(bytes: &[u8], hash: &[u8; 32]) -> bool {
+    bytes.len() <= MAX_MANIFEST_BYTES
+        && blake3::hash(bytes).as_bytes() == hash
+        && declares_next(bytes)
+}
+
+pub(crate) fn routes(
+    tree: &Tree,
     files: &[FileEntry],
     paths: &[RepoPath],
-) -> (Vec<Unit>, Tree, Routes) {
-    let manifests: HashMap<_, _> = paths
-        .iter()
-        .zip(files)
-        .filter(|(p, f)| p.file_name() == Some(b"package.json") && eligible(f.flags))
-        .filter_map(|(p, f)| Some((p, f.hash?)))
-        .collect();
-    let read = disk_reader(root);
-    let packages = RefCell::new(HashSet::new());
-    let units = discover_units(files, name, &|path| {
-        let bytes = read(path)?;
-        if let Some(hash) = manifests.get(path)
-            && bytes.len() <= MAX_MANIFEST_BYTES
-            && blake3::hash(&bytes).as_bytes() == hash
-            && declares_next(&bytes)
-            && let Some(folder) = path.parent()
-        {
-            packages.borrow_mut().insert(folder);
-        }
-        Some(bytes)
-    });
-    let tree = build_tree(files, &units);
-    let packages = packages.into_inner();
+    packages: &HashSet<RepoPath>,
+) -> Routes {
     let mut routes = Routes::new();
     if !packages.is_empty() {
         let mut groups = HashMap::<usize, HashMap<&str, &RepoPath>>::new();
@@ -77,9 +57,7 @@ pub(crate) fn discover(
             if !packages.contains(base) || !eligible(files[i].flags) {
                 continue;
             }
-            let bytes = path.as_bytes();
-            let skip = base.as_bytes().len() + usize::from(!base.is_root());
-            let rel = &bytes[skip..];
+            let rel = crate::entries::unit_path(path, Some(&tree.units[u]));
             let root = rel.strip_prefix(b"src/").unwrap_or(rel);
             if (root.starts_with(b"app/") || root.starts_with(b"pages/"))
                 && !path.components().any(|part| part == b".next")
@@ -95,7 +73,7 @@ pub(crate) fn discover(
             }
         }
     }
-    (units, tree, routes)
+    routes
 }
 
 /// Unchanged files can gain or lose their route after a sibling, unit or
@@ -140,6 +118,13 @@ pub(crate) fn changed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reject_package_bytes_that_changed_since_the_walk() {
+        let bytes = br#"{"dependencies":{"next":"16"}}"#;
+        assert!(verified_package(bytes, blake3::hash(bytes).as_bytes()));
+        assert!(!verified_package(bytes, blake3::hash(b"{}").as_bytes()));
+    }
 
     #[test]
     fn require_an_explicit_package_dependency() {

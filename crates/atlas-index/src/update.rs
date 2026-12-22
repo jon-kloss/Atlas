@@ -591,7 +591,7 @@ impl Updater {
         if restructure {
             stats.restructured = true;
             let (u, t, nextjs) =
-                crate::nextjs::discover(&self.root, &self.repo_name, &files, &paths);
+                crate::entries::discover(&self.root, &self.repo_name, &files, &paths);
             rebind = crate::nextjs::changed(store, &paths, self.nextjs.as_ref(), &nextjs)?;
             self.nextjs = Some(nextjs);
             tree_changed = !same_paths || u != self.units || t != self.tree;

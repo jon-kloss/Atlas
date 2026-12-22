@@ -99,31 +99,36 @@ fn stored_routes_follow_export_and_package_edits() {
     let mut session = open();
     compare(&session, &root, EXPECTED);
 
-    // A colliding page suppresses both routes. Removing it restores the
-    // untouched handler file even though its content hash is unchanged.
-    let sibling = "app/api/orders/[id]/page.tsx";
-    let conflict = RepoPath::from_bytes(sibling.as_bytes()).unwrap();
-    fs::write(root.join(sibling), "export default function Clash() {}").unwrap();
-    session
-        .apply_batch(ChangeBatch {
-            changed: vec![conflict.clone()],
-            ..ChangeBatch::default()
-        })
-        .unwrap();
-    let pages = EXPECTED
-        .lines()
-        .filter(|line| !line.starts_with("app/api/"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    compare(&session, &root, &pages);
-    fs::remove_file(root.join(sibling)).unwrap();
-    session
-        .apply_batch(ChangeBatch {
-            removed: vec![conflict],
-            ..ChangeBatch::default()
-        })
-        .unwrap();
-    compare(&session, &root, EXPECTED);
+    // A page can conflict with a route in the same directory or
+    // claim another router's URL through an optional catch-all.
+    for (sibling, suppressed) in [
+        ("app/api/orders/[id]/page.tsx", "app/api/"),
+        ("app/help/[[...all]]/page.tsx", "pages/help/"),
+    ] {
+        let conflict = RepoPath::from_bytes(sibling.as_bytes()).unwrap();
+        fs::create_dir_all(root.join(sibling).parent().unwrap()).unwrap();
+        fs::write(root.join(sibling), "export default function Clash() {}").unwrap();
+        session
+            .apply_batch(ChangeBatch {
+                changed: vec![conflict.clone()],
+                ..ChangeBatch::default()
+            })
+            .unwrap();
+        let remaining = EXPECTED
+            .lines()
+            .filter(|line| !line.starts_with(suppressed))
+            .collect::<Vec<_>>()
+            .join("\n");
+        compare(&session, &root, &remaining);
+        fs::remove_file(root.join(sibling)).unwrap();
+        session
+            .apply_batch(ChangeBatch {
+                removed: vec![conflict],
+                ..ChangeBatch::default()
+            })
+            .unwrap();
+        compare(&session, &root, EXPECTED);
+    }
 
     let manifest = fs::read_to_string(root.join("package.json")).unwrap();
     let source = fs::read_to_string(root.join(ROUTE)).unwrap();

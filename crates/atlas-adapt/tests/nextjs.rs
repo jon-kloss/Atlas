@@ -156,3 +156,34 @@ fn intact_method_survives_an_unrelated_syntax_error() {
         ["app/ping/route.ts:1-1 HEAD@1 -> HEAD /ping (method export)"]
     );
 }
+
+#[test]
+fn a_write_to_an_export_invalidates_the_original_handler() {
+    for write in [
+        "[GET] = [replacement];",
+        "({ GET } = replacement);",
+        "({ other: [GET = backup] } = replacement);",
+        "for (GET of others) {}",
+        "for ({ GET } in others) {}",
+        "(GET) = replacement;",
+        "GET++;",
+    ] {
+        let source = format!("export function GET() {{}}\n{write}\nexport function POST() {{}}");
+        assert_eq!(
+            evidence(&[("app/route.js", source.as_bytes())]),
+            ["app/route.js:3-3 POST@3 -> POST / (method export)"],
+            "{write}"
+        );
+    }
+}
+
+#[test]
+fn optional_catch_all_claims_parent_and_tail() {
+    for sibling in ["app/shop/page.tsx", "app/shop/[...rest]/route.ts"] {
+        let optional = "app/shop/[[...items]]/page.tsx";
+        assert!(nextjs::files(&[optional, sibling]).is_empty());
+        assert_eq!(nextjs::files(&[sibling]).len(), 1);
+        assert_eq!(nextjs::files(&[optional]).len(), 1);
+    }
+    assert!(nextjs::files(&["pages/index.tsx", "pages/[[...all]].tsx"]).is_empty());
+}

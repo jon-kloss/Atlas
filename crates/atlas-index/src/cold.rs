@@ -378,7 +378,7 @@ fn run(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "repository".into());
-    let (_, tree, nextjs) = crate::nextjs::discover(&root, &repo_name, &files, &paths);
+    let (_, tree, nextjs) = crate::entries::discover(&root, &repo_name, &files, &paths);
     let repo_id = atlas_git::repo_id(walked.config.id.as_deref(), info.as_ref(), &root);
 
     // Stage 1 written: identity, then one transaction.

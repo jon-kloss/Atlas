@@ -6,9 +6,9 @@ use std::collections::{HashMap, HashSet};
 
 use atlas_core::EntryKind;
 use atlas_parse::lang::language;
-use tree_sitter::{Parser, QueryCursor, StreamingIterator};
+use tree_sitter::{Node, Parser, QueryCursor, StreamingIterator};
 
-use super::{Bindings, Route, RouteSource};
+use super::{Route, RouteSource};
 use crate::{Catalogue, Declaration, Origin};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -23,7 +23,8 @@ pub struct FileRoute {
 pub fn files<'a>(paths: &[&'a str]) -> HashMap<&'a str, FileRoute> {
     let root_app = paths.iter().any(|p| p.starts_with("app/"));
     let root_pages = paths.iter().any(|p| p.starts_with("pages/"));
-    let mut unique = HashMap::new();
+    let mut owners = HashMap::new();
+    let mut candidates = Vec::new();
     for &file in paths {
         if (root_app && file.starts_with("src/app/"))
             || (root_pages && file.starts_with("src/pages/"))
@@ -35,20 +36,34 @@ pub fn files<'a>(paths: &[&'a str]) -> HashMap<&'a str, FileRoute> {
                 .path
                 .split('/')
                 .map(|s| match s {
-                    s if s.starts_with("[[...") => "[[...]]",
-                    s if s.starts_with("[...") => "[...]",
+                    s if s.starts_with("[[...") || s.starts_with("[...") => "[...]",
                     s if s.starts_with('[') => "[]",
                     s => s,
                 })
                 .collect::<Vec<_>>()
                 .join("/");
-            unique
-                .entry(key)
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some((file, route)));
+            // Both catch-all forms claim the tail. Only the optional
+            // form also claims the parent's exact URL (including "/").
+            let parent = route
+                .path
+                .rsplit('/')
+                .next()
+                .filter(|last| last.starts_with("[[..."))
+                .and_then(|_| key.strip_suffix("/[...]"))
+                .map(|base| if base.is_empty() { "/" } else { base }.to_owned());
+            for claim in std::iter::once(&key).chain(&parent) {
+                *owners.entry(claim.clone()).or_insert(0usize) += 1;
+            }
+            candidates.push((file, route, key, parent));
         }
     }
-    unique.into_values().flatten().collect()
+    candidates
+        .into_iter()
+        .filter(|(_, _, key, parent)| {
+            owners[key] == 1 && parent.as_ref().is_none_or(|p| owners[p] == 1)
+        })
+        .map(|(file, route, _, _)| (file, route))
+        .collect()
 }
 
 fn file_route(file: &str) -> Option<FileRoute> {
@@ -118,6 +133,60 @@ fn file_route(file: &str) -> Option<FileRoute> {
     })
 }
 
+// Follow the binding side of destructuring only. In `{ GET: local }`
+// the property key is not written. A member write does not rebind its
+// object. Conservatively reject same-spelled writes in nested scopes.
+fn write_target(mut node: Node<'_>) -> bool {
+    while let Some(parent) = node.parent() {
+        let field = match parent.kind() {
+            "assignment_expression" | "augmented_assignment_expression" | "for_in_statement" => {
+                return parent.child_by_field_name("left") == Some(node);
+            }
+            "update_expression" => return parent.child_by_field_name("argument") == Some(node),
+            "assignment_pattern" | "object_assignment_pattern" => Some("left"),
+            "pair_pattern" => Some("value"),
+            "array_pattern"
+            | "object_pattern"
+            | "rest_pattern"
+            | "parenthesized_expression"
+            | "non_null_expression"
+            | "as_expression"
+            | "type_assertion" => None,
+            _ => return false,
+        };
+        if let Some(field) = field
+            && parent.child_by_field_name(field) != Some(node)
+        {
+            return false;
+        }
+        node = parent;
+    }
+    false
+}
+
+fn writes<'a>(root: Node<'_>, bytes: &'a [u8]) -> HashSet<&'a str> {
+    let mut names = HashSet::new();
+    let mut cursor = root.walk();
+    loop {
+        let node = cursor.node();
+        if matches!(
+            node.kind(),
+            "identifier" | "shorthand_property_identifier_pattern"
+        ) && write_target(node)
+            && let Ok(name) = node.utf8_text(bytes)
+        {
+            names.insert(name);
+        }
+        if !cursor.goto_first_child() {
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return names;
+                }
+            }
+        }
+    }
+}
+
 impl FileRoute {
     /// Read direct exports from the active built-in pack. No import in
     /// the page itself is needed. The caller checked the owning package.
@@ -145,7 +214,7 @@ impl FileRoute {
             return Vec::new();
         };
         let root = tree.root_node();
-        let bindings = Bindings::read(root, source, &adapter.import);
+        let assigned = writes(root, source);
         let query = &rule.query;
         let mut cursor = QueryCursor::new();
         let mut matches = cursor.matches(query, root, source);
@@ -187,7 +256,7 @@ impl FileRoute {
             if !seen.insert(method) {
                 ambiguous.insert(method);
             }
-            if bindings.assigned.contains(handler) {
+            if assigned.contains(handler) {
                 continue;
             }
             let route = Route {
