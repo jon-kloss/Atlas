@@ -12,6 +12,21 @@ use tree_sitter::{Node, Parser, Query, QueryCursor, QueryMatch, StreamingIterato
 
 use crate::{Adapter, Declaration, Origin};
 
+// Bound amplification of repeated aliases in a file and repeated path
+// prefixes across a unit independently, before materializing each string.
+const EXPANSION_BYTES: usize = 8 << 20;
+
+struct Expansion(usize);
+
+impl Expansion {
+    fn join(&mut self, parts: &[&str]) -> Option<String> {
+        self.0 = parts
+            .iter()
+            .try_fold(self.0, |left, p| left.checked_sub(p.len()))?;
+        Some(parts.concat())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Site<'a> {
     pub file: &'a str,
@@ -112,10 +127,10 @@ fn import_base(file: &str, module: &str, level: u8) -> Option<String> {
 }
 
 // Missing or multiply bound names cannot identify a view or a factory.
-#[derive(Default)]
 struct Names {
     bindings: BTreeMap<String, Option<Binding>>,
     changed: BTreeSet<String>,
+    expansion: Expansion,
 }
 
 struct Binding {
@@ -141,13 +156,13 @@ impl Names {
             });
     }
 
-    fn unique(&self, local: &str) -> Option<&Binding> {
-        self.bindings.get(local)?.as_ref()
+    fn unique_definition(&self, local: &str) -> bool {
+        matches!(self.bindings.get(local), Some(Some(_))) && !self.changed.contains(local)
     }
 
-    fn resolve(&self, expr: &str, at: u32) -> Option<String> {
+    fn resolve(&mut self, expr: &str, at: u32) -> Option<String> {
         let base = expr.split('.').next()?;
-        let binding = self.unique(base)?;
+        let binding = self.bindings.get(base)?.as_ref()?;
         if binding.line >= at
             || self.changed.contains(base)
             || self.changed.contains(&binding.spelling)
@@ -157,14 +172,25 @@ impl Names {
         }
         // An import of audit.other is not evidence for audit.views.
         let suffix = expr.strip_prefix(&binding.spelling)?;
-        if suffix.is_empty() {
-            return (!binding.namespace).then(|| binding.qualified.clone());
+        if (suffix.is_empty() && binding.namespace)
+            || (!suffix.is_empty() && !identifier(suffix.strip_prefix('.')?))
+        {
+            return None;
         }
-        identifier(suffix.strip_prefix('.')?).then(|| format!("{}{suffix}", binding.qualified))
+        self.expansion.join(&[&binding.qualified, suffix])
     }
 
-    fn read(file: &str, parsed: &FileParse, top: &BTreeSet<u32>) -> Option<Self> {
-        let mut names = Self::default();
+    fn read(
+        file: &str,
+        parsed: &FileParse,
+        top: &BTreeSet<u32>,
+        expansion: Expansion,
+    ) -> Option<Self> {
+        let mut names = Self {
+            bindings: BTreeMap::new(),
+            changed: BTreeSet::new(),
+            expansion,
+        };
         for i in parsed.refs.imports.iter().filter(|i| i.scope.is_none()) {
             if i.form == ImportForm::Glob {
                 return None;
@@ -176,11 +202,11 @@ impl Names {
             }
             for item in &i.names {
                 let local = item.alias.as_deref().unwrap_or(&item.name);
-                let target = base.as_ref().map(|base| {
+                let target = base.as_ref().and_then(|base| {
                     if i.form == ImportForm::Namespace {
-                        base.clone()
+                        names.expansion.join(&[base])
                     } else {
-                        format!("{base}.{}", item.name)
+                        names.expansion.join(&[base, ".", &item.name])
                     }
                 });
                 names.add(local, target, i.line, i.form == ImportForm::Namespace);
@@ -192,12 +218,15 @@ impl Names {
                 names.add(&b.name, None, b.line, false);
             }
         }
+        let module = file.strip_suffix(".py")?;
+        let module = module
+            .strip_suffix("/__init__")
+            .unwrap_or(module)
+            .replace('/', ".");
         for s in parsed.symbols.iter().filter(|s| s.parent.is_none()) {
-            let module = file.strip_suffix(".py")?;
-            let module = module.strip_suffix("/__init__").unwrap_or(module);
             let target = top
-                .contains(&s.start_line)
-                .then(|| format!("{}.{}", module.replace('/', "."), s.name));
+                .get(&s.start_line)
+                .and_then(|_| names.expansion.join(&[&module, ".", &s.name]));
             names.add(&s.name, target, s.start_line, false);
         }
         Some(names)
@@ -281,6 +310,16 @@ fn written(mut node: Node<'_>) -> bool {
 
 impl Module {
     pub fn read(adapter: &Adapter, file: &str, src: &[u8], parsed: &FileParse) -> Option<Self> {
+        Self::read_with_budget(adapter, file, src, parsed, EXPANSION_BYTES)
+    }
+
+    pub(crate) fn read_with_budget(
+        adapter: &Adapter,
+        file: &str,
+        src: &[u8],
+        parsed: &FileParse,
+        bytes: usize,
+    ) -> Option<Self> {
         if adapter.origin != Origin::BuiltIn
             || adapter.name != "django"
             || !adapter.detects(Lang::Python, "django.urls")
@@ -311,13 +350,12 @@ impl Module {
             })
             .map(|n| lines(n).0)
             .collect();
-        let mut names = Names::read(file, parsed, &top)?;
+        let mut names = Names::read(file, parsed, &top, Expansion(bytes))?;
         let assigned = assignments(root, src, &mut names);
         let mut facts = Self::default();
         for s in parsed.symbols.iter().filter(|s| s.parent.is_none()) {
             if matches!(s.kind, SymbolKind::Class | SymbolKind::Function)
-                && names.unique(&s.name).is_some()
-                && !names.changed.contains(&s.name)
+                && names.unique_definition(&s.name)
             {
                 facts
                     .definitions
@@ -345,7 +383,7 @@ impl Module {
                 if rule.declaration == Declaration::HttpRoute {
                     facts
                         .patterns
-                        .extend(patterns(&rule.query, list, src, &names));
+                        .extend(patterns(&rule.query, list, src, &mut names));
                 }
             }
         }
@@ -353,7 +391,7 @@ impl Module {
     }
 }
 
-fn patterns(query: &Query, list: Node<'_>, src: &[u8], names: &Names) -> Vec<Pattern> {
+fn patterns(query: &Query, list: Node<'_>, src: &[u8], names: &mut Names) -> Vec<Pattern> {
     let mut out = Vec::new();
     let mut cursor = QueryCursor::new();
     cursor.set_max_start_depth(Some(1));
@@ -371,7 +409,7 @@ fn pattern<'t>(
     m: &QueryMatch<'_, 't>,
     list: Node<'t>,
     src: &[u8],
-    names: &Names,
+    names: &mut Names,
 ) -> Option<Pattern> {
     let capture = |key: &str| {
         let index = query.capture_index_for_name(key)?;
@@ -426,7 +464,7 @@ fn site(file: &str, (start_line, end_line): Lines) -> Site<'_> {
 /// Supply only current files from one unit, keyed by slash-separated
 /// unit-relative paths. Without one evidenced root there is no mount.
 pub fn mounts(files: &BTreeMap<String, Module>) -> Vec<MountedView<'_>> {
-    mounts_with_budget(files, 8 << 20)
+    mounts_with_budget(files, EXPANSION_BYTES)
 }
 
 pub(crate) fn mounts_with_budget(
@@ -448,7 +486,7 @@ pub(crate) fn mounts_with_budget(
         via: vec![root],
         views: Vec::new(),
         remaining: 65_536,
-        bytes,
+        expansion: Expansion(bytes),
     };
     walk.visit(name, "/");
     walk.views
@@ -459,7 +497,7 @@ struct Walk<'a> {
     via: Vec<Site<'a>>,
     views: Vec<MountedView<'a>>,
     remaining: usize,
-    bytes: usize,
+    expansion: Expansion,
 }
 
 impl<'a> Walk<'a> {
@@ -477,14 +515,9 @@ impl<'a> Walk<'a> {
                 return;
             }
             self.remaining -= 1;
-            // Charge every expanded path before allocating it, including
-            // repeated copies of an unusually long shared prefix.
-            let size = prefix.len().saturating_add(p.fragment.len());
-            if size > self.bytes {
+            let Some(path) = self.expansion.join(&[prefix, &p.fragment]) else {
                 continue;
-            }
-            self.bytes -= size;
-            let path = format!("{prefix}{}", p.fragment);
+            };
             let declaration = site(file, p.lines);
             match &p.target {
                 Target::Include(child) => {

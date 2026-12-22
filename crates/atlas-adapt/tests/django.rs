@@ -279,3 +279,22 @@ fn expansion_charges_the_entire_path_for_each_leaf() {
     assert_eq!(django::mounts_with_budget(&f.files, 19).len(), 1);
     assert_eq!(django::mounts_with_budget(&f.files, 20).len(), 2);
 }
+
+#[test]
+fn expansion_counts_named_imports_and_each_alias_use() {
+    let mut f = Fixture::new();
+    let src = b"from django.urls import path as p\n\
+                from audit.views import detail as d\n\
+                urlpatterns = [p('a', d), p('b', d)]";
+    let mut ctx = ThreadCtx::new(&f.queries);
+    ctx.refs = true;
+    let parsed = extract_file(&mut ctx, Lang::Python, src);
+    let file = "project/urls.py";
+    let pair = "django.urls.path".len() + "audit.views.detail".len();
+    // One pair for the imports, then one for each declaration.
+    for (bytes, count) in [(2 * pair - 1, 0), (2 * pair, 1), (3 * pair, 2)] {
+        let facts = Module::read_with_budget(&f.adapter, file, src, &parsed, bytes).unwrap();
+        f.files.insert(file.to_owned(), facts);
+        assert_eq!(mounts(&f.files).len(), count);
+    }
+}
