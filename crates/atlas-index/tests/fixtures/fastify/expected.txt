@@ -1,0 +1,6 @@
+misses.ts:3 handler --Receives Likely x1--> misses.ts:4-4 GET /control
+server.ts:4 status --Receives Likely x1--> server.ts:9-9 GET /status
+server.ts:4 status --Receives Likely x1--> server.ts:10-10 HEAD /ready
+server.ts:5 listOrders --Receives Likely x1--> server.ts:12-12 GET /shop/orders
+server.ts:6 addOrder --Receives Likely x1--> server.ts:14-14 POST /shop/v2/orders
+server.ts:7 cancelOrder --Receives Likely x1--> server.ts:15-19 DELETE /shop/v2/orders/:id
