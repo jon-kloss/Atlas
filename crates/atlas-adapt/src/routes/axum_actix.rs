@@ -19,10 +19,14 @@ enum Framework {
     Actix,
 }
 
+enum Visit<'t> {
+    Enter(Node<'t>, String),
+    Leave(usize),
+}
+
 #[derive(Default)]
 struct Mounts<'t> {
-    pending: Vec<(Node<'t>, String)>,
-    calls: HashSet<usize>,
+    pending: Vec<Visit<'t>>,
     attributes: HashSet<(usize, String)>,
     routes: Vec<Route>,
 }
@@ -111,11 +115,28 @@ pub(super) fn collect(adapter: &Adapter, root: Node<'_>, source: &[u8], out: &mu
     let called = module.called_functions(root);
     for function in root.named_children(&mut root.walk()) {
         if function.kind() == "function_item" && !called.contains(&function.id()) {
-            mounts.pending.push((function, String::new()));
+            mounts.pending.push(Visit::Enter(function, String::new()));
         }
     }
-    while let Some((function, prefix)) = mounts.pending.pop() {
-        let _ = module.mount(function, prefix, &mut mounts);
+    // The same factory can serve several prefixes. Stop cycles on the
+    // active branch only, and collapse repeated mounts at the same path.
+    let mut active = HashSet::new();
+    let mut visited = HashSet::new();
+    while let Some(visit) = mounts.pending.pop() {
+        match visit {
+            Visit::Enter(function, prefix) => {
+                let id = function.id();
+                if active.contains(&id) || !visited.insert((id, prefix.clone())) {
+                    continue;
+                }
+                active.insert(id);
+                mounts.pending.push(Visit::Leave(id));
+                let _ = module.mount(function, prefix, &mut mounts);
+            }
+            Visit::Leave(id) => {
+                active.remove(&id);
+            }
+        }
     }
     mounts.routes.sort_by_key(|route| route.start_line);
     out.extend(mounts.routes);
@@ -309,14 +330,12 @@ impl<'a, 't> Module<'a, 't> {
                     continue;
                 }
                 (Axum, name) if chain.args.named_child_count() == 0 && chain.calls.is_empty() => {
-                    // Bound the walk by call sites, even for recursive factories.
                     if let Some(def) = self.functions.get(name)
                         && def
                             .child_by_field_name("parameters")
                             .is_some_and(|args| args.named_child_count() == 0)
-                        && mounts.calls.insert(node.id())
                     {
-                        mounts.pending.push((*def, prefix));
+                        mounts.pending.push(Visit::Enter(*def, prefix));
                     }
                     continue;
                 }

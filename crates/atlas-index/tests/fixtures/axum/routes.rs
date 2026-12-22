@@ -41,3 +41,11 @@ async fn launch() {
         .route("/send", submit(create));
     axum::serve(listener, app).await.unwrap();
 }
+
+fn shared() -> Router {
+    Router::new().nest("/history", orders()).nest("/loop", shared())
+}
+
+fn versions() -> Router {
+    Router::new().nest("/v1", shared()).nest("/v2", shared())
+}
