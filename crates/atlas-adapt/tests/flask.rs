@@ -129,12 +129,55 @@ app.register_blueprint(other)
         affected
     );
     assert_eq!(
+        paths("class Config:\n    bp = other\n    del bp\n    bp.url_prefix = computed"),
+        affected
+    );
+    assert_eq!(
         paths("class Config:\n    bp = unrelated\n    bp.url_prefix = computed"),
         [
             "/old/posts",
             "/old/posts",
             "/public/posts",
             "/archive/posts"
+        ]
+    );
+}
+
+#[test]
+fn view_writes_only_affect_pending_mounts_that_read_the_attribute() {
+    let source = r#"from flask import Blueprint, Flask
+app = Flask(__name__)
+bp = Blueprint("blog", __name__)
+@bp.route("/default")
+@bp.get("/fixed")
+@bp.route("/both", methods=["OPTIONS", "POST"])
+@bp.route("/manual", methods=["OPTIONS"], provide_automatic_options=False)
+def items(): pass
+@bp.route("/other")
+def other(): pass
+app.register_blueprint(bp, url_prefix="/first")
+items.methods = ["POST"]
+items.provide_automatic_options = True
+app.register_blueprint(bp, name="again", url_prefix="/second")
+"#;
+    let mut routes: Vec<_> = inspect(source)
+        .iter()
+        .map(|entry| format!("{} {}", entry.method, entry.path))
+        .collect();
+    routes.sort();
+    assert_eq!(
+        routes,
+        [
+            "GET /first/default",
+            "GET /first/fixed",
+            "GET /first/other",
+            "GET /second/fixed",
+            "GET /second/other",
+            "OPTIONS /first/both",
+            "OPTIONS /first/manual",
+            "OPTIONS /second/manual",
+            "POST /first/both",
+            "POST /second/both",
         ]
     );
 }

@@ -21,13 +21,12 @@ fn literal<'s>(node: Node<'_>, source: &'s [u8]) -> Option<&'s str> {
         return None;
     }
     let raw = node.utf8_text(source).ok()?;
-    let quote = raw.chars().next()?;
-    // No interpolation, escapes, triple quotes or computed strings.
-    if !matches!(quote, '\'' | '"') || raw.starts_with("'''") || raw.starts_with("\"\"\"") {
+    // Python triple quotes are outside the shared single-quoted or
+    // double-quoted literal contract.
+    if raw.starts_with("'''") || raw.starts_with("\"\"\"") {
         return None;
     }
-    let value = raw.strip_prefix(quote)?.strip_suffix(quote)?;
-    (!value.contains('\\') && !value.chars().any(char::is_control)).then_some(value)
+    super::literal(raw)
 }
 
 fn arguments(call: Node<'_>) -> Option<Node<'_>> {
@@ -93,7 +92,13 @@ impl<'s> Prefix<'s> {
     }
 }
 
-fn methods(verb: &str, args: Node<'_>, source: &[u8]) -> Option<BTreeSet<String>> {
+struct Methods {
+    verbs: BTreeSet<String>,
+    reads_view_methods: bool,
+    reads_view_options: bool,
+}
+
+fn methods(verb: &str, args: Node<'_>, source: &[u8]) -> Option<Methods> {
     let options = keywords(args, source, 1)?;
     // Keep direct HTTP registrations only. Redirects and build-only rules
     // cannot dispatch the handler.
@@ -110,7 +115,11 @@ fn methods(verb: &str, args: Node<'_>, source: &[u8]) -> Option<BTreeSet<String>
     }
     let Some(values) = options.get("methods") else {
         let method = if verb == "route" { "GET" } else { verb };
-        return Some(BTreeSet::from([method.to_ascii_uppercase()]));
+        return Some(Methods {
+            verbs: BTreeSet::from([method.to_ascii_uppercase()]),
+            reads_view_methods: verb == "route",
+            reads_view_options: false,
+        });
     };
     if verb != "route" || !matches!(values.kind(), "list" | "tuple" | "set") {
         return None;
@@ -128,19 +137,22 @@ fn methods(verb: &str, args: Node<'_>, source: &[u8]) -> Option<BTreeSet<String>
     }
     // Flask handles automatic OPTIONS before invoking the view. When
     // explicitly listed, OPTIONS defaults to the view unless overridden.
-    if options
-        .get("provide_automatic_options")
-        .is_some_and(|n| !matches!(n.kind(), "false" | "none"))
-    {
+    let automatic = options.get("provide_automatic_options").map(|n| n.kind());
+    if !matches!(automatic, None | Some("false" | "none")) {
         result.remove("OPTIONS");
     }
-    Some(result)
+    Some(Methods {
+        verbs: result,
+        reads_view_methods: false,
+        reads_view_options: matches!(automatic, None | Some("none")),
+    })
 }
 
 enum Binding<'s> {
     Module,
     Factory(&'s str),
     Alias(&'s str),
+    View,
     App,
     Blueprint {
         prefix: Prefix<'s>,
@@ -186,7 +198,9 @@ impl<'s> Module<'s> {
         }
         match &self.names.get(name)?.1 {
             Binding::Alias(receiver) => Some(*receiver),
-            Binding::App | Binding::Blueprint { .. } | Binding::Module => Some(name),
+            Binding::App | Binding::Blueprint { .. } | Binding::Module | Binding::View => {
+                Some(name)
+            }
             _ => None,
         }
     }
@@ -277,11 +291,15 @@ impl<'s> Module<'s> {
         while let Some(node) = targets.pop() {
             match node.kind() {
                 "identifier" => {
-                    self.bind(
-                        node.utf8_text(source).ok()?,
-                        node.start_byte(),
-                        Binding::Other,
-                    );
+                    let name = node.utf8_text(source).ok()?;
+                    if target.kind() == "delete_statement"
+                        && let Some(class) = self.classes.last_mut()
+                    {
+                        // Unbound class names fall back to the module again.
+                        class.locals.remove(name);
+                    } else {
+                        self.bind(name, node.start_byte(), Binding::Other);
+                    }
                 }
                 "attribute" => {
                     let Some(object) = self.receiver(field(node, "object", source)?) else {
@@ -381,16 +399,20 @@ impl<'s> Module<'s> {
                 "assignment" | "augmented_assignment" | "for_statement" => {
                     scope.assignment(node, source, direct)?;
                 }
-                "function_definition" | "class_definition" => {
+                "function_definition" => {
+                    scope.bind(
+                        field(node, "name", source)?,
+                        node.start_byte(),
+                        Binding::View,
+                    );
+                    descend = false;
+                }
+                "class_definition" => {
                     scope.invalidate(node.child_by_field_name("name")?, source)?;
-                    if node.kind() == "class_definition" {
-                        scope.classes.push(Class {
-                            depth: cursor.depth(),
-                            locals: HashMap::new(),
-                        });
-                    } else {
-                        descend = false;
-                    }
+                    scope.classes.push(Class {
+                        depth: cursor.depth(),
+                        locals: HashMap::new(),
+                    });
                 }
                 "delete_statement" => scope.invalidate(node, source)?,
                 "as_pattern" => scope.invalidate(node.child_by_field_name("alias")?, source)?,
@@ -412,7 +434,7 @@ impl<'s> Module<'s> {
         }
     }
 
-    fn paths(&self, receiver: &str, at: usize, path: &str) -> Vec<String> {
+    fn paths(&self, receiver: &str, at: usize, path: &str) -> Vec<(usize, String)> {
         let Some((start, binding)) = self.names.get(receiver) else {
             return Vec::new();
         };
@@ -420,11 +442,11 @@ impl<'s> Module<'s> {
             return Vec::new();
         }
         match binding {
-            Binding::App if path.starts_with('/') => vec![path.to_owned()],
+            Binding::App if path.starts_with('/') => vec![(at, path.to_owned())],
             Binding::Blueprint { mounts, .. } => mounts
                 .iter()
                 .filter(|(registration, _)| *registration > at)
-                .filter_map(|(_, prefix)| prefix.join(path))
+                .filter_map(|&(registration, prefix)| Some((registration, prefix.join(path)?)))
                 .collect(),
             _ => Vec::new(),
         }
@@ -463,10 +485,27 @@ pub(super) fn collect(adapter: &Adapter, root: Node<'_>, source: &[u8], out: &mu
                     .replaced
                     .get(&(receiver, verb))
                     .is_none_or(|at| *at > decorator.start_byte())
-                && let Some(verbs) = methods(verb, args, source)
+                && let Some(methods) = methods(verb, args, source)
             {
-                for path in scope.paths(receiver, decorator.start_byte(), path) {
-                    for method in &verbs {
+                for (at, path) in scope.paths(receiver, decorator.start_byte(), path) {
+                    // Blueprint view attributes are read at mount time. A
+                    // direct write weakens only the affected inference.
+                    let changed = |key| {
+                        scope
+                            .replaced
+                            .get(&(handler, key))
+                            .is_some_and(|&pos| pos < at)
+                    };
+                    if methods.reads_view_methods && changed("methods") {
+                        continue;
+                    }
+                    for method in &methods.verbs {
+                        if method == "OPTIONS"
+                            && methods.reads_view_options
+                            && changed("provide_automatic_options")
+                        {
+                            continue;
+                        }
                         out.push(Route {
                             method: method.clone(),
                             path: path.clone(),
