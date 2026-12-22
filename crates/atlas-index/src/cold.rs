@@ -556,6 +556,7 @@ fn run(
         resource_state.replace(&mut removed, id, None, Vec::new(), &mut taken);
     }
     let mut unparsed = resources::Batch::default();
+    let mut resources_complete = sum.walk_errors == 0;
     for (i, file) in files.iter().enumerate() {
         if !parse_flags[i] {
             let source = resources::Source::new(&tree, &paths, &fa.ids, i);
@@ -564,12 +565,15 @@ fn run(
                 &mut unparsed,
                 fa.ids[i],
                 unit,
-                source.sql(&root, file),
+                source.read(&root, file, &mut resources_complete),
                 &mut taken,
             );
         }
     }
     store.write(|tx| {
+        // Later batches commit separately. An interrupted pass must not
+        // leave a previous run's completion marker in force.
+        tx.set_meta(resources::COMPLETE, "")?;
         removed.write(tx)?;
         stale_entries.clear(tx)?;
         text::begin(tx, text_mode, text_before, &[&fa.removed, &stale_symbols])?;
@@ -666,6 +670,10 @@ fn run(
         store.write(|tx| tx.set_meta(meta_key::LAST_INDEXED_COMMIT, &hex(&head)))?;
     }
     text::finish(store, text_mode)?;
+    check(cancel)?;
+    if resources_complete && sum.read_errors == 0 {
+        store.write(|tx| tx.set_meta(resources::COMPLETE, "1"))?;
+    }
     if opts.parse_cache {
         // Housekeeping: a failure here must not fail a finished index.
         let _ = prune(store, now_secs());

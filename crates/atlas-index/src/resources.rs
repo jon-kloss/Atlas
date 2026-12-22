@@ -13,6 +13,17 @@ use atlas_walk::{FileEntry, Tree};
 
 use crate::nodes::container_row;
 
+/// Only a completed pass (including one with zero matches) writes "1".
+/// Missing or empty means the next full walk must also visit unchanged files.
+pub(crate) const COMPLETE: &str = "resource_projection";
+
+fn script(f: &FileEntry) -> bool {
+    matches!(
+        f.lang,
+        atlas_core::Lang::TypeScript | atlas_core::Lang::Tsx | atlas_core::Lang::JavaScript
+    )
+}
+
 /// Identity and unit of a file in this walk, independent of route rules.
 pub(crate) struct Source<'a> {
     context: Option<&'a RepoPath>,
@@ -30,18 +41,34 @@ impl<'a> Source<'a> {
     }
 
     pub fn script(&self, f: &FileEntry, bytes: &[u8]) -> Vec<Site> {
-        if !matches!(
-            f.lang,
-            atlas_core::Lang::TypeScript | atlas_core::Lang::Tsx | atlas_core::Lang::JavaScript
-        ) || f.flags.contains(NodeFlags::VIA_LINK)
-        {
+        if !script(f) || f.flags.contains(NodeFlags::VIA_LINK) {
             return Vec::new();
         }
         self.extract(bytes)
     }
 
-    pub fn sql(&self, root: &Path, f: &FileEntry) -> Vec<Site> {
-        sql_bytes(root, f).map_or_else(Vec::new, |bytes| self.extract(&bytes))
+    /// SQL has no parse stage. Unchanged scripts also bypass that stage
+    /// when adopting an older index. Retry a failed or stale read next walk.
+    pub fn read(&self, root: &Path, f: &FileEntry, complete: &mut bool) -> Vec<Site> {
+        if !(script(f) || self.path.as_bytes().ends_with(b".sql"))
+            || !f.parse
+            || f.is_symlink
+            || matches!(f.kind, FileKind::Generated | FileKind::Vendored)
+            || !(f.flags
+                & (NodeFlags::GENERATED
+                    | NodeFlags::VENDORED
+                    | NodeFlags::MINIFIED
+                    | NodeFlags::VIA_LINK
+                    | NodeFlags::LFS_POINTER))
+                .is_empty()
+        {
+            return Vec::new();
+        }
+        let Some(bytes) = source_bytes(root, f) else {
+            *complete = false;
+            return Vec::new();
+        };
+        self.extract(&bytes)
     }
 
     fn extract(&self, bytes: &[u8]) -> Vec<Site> {
@@ -59,24 +86,9 @@ fn sites(context: &RepoPath, file: NodeId, path: &RepoPath, bytes: &[u8]) -> Vec
     std::str::from_utf8(bytes).map_or_else(|_| Vec::new(), |s| extract(context, file, path, s))
 }
 
-/// There is no SQL grammar in the parser. Only inspect a bounded regular
-/// file if its bytes still agree with the walk. Leave its parse status,
-/// metrics and parse cache unchanged.
-fn sql_bytes(root: &Path, f: &FileEntry) -> Option<Vec<u8>> {
-    if f.rel_path.extension()? != "sql"
-        || !f.parse
-        || f.is_symlink
-        || matches!(f.kind, FileKind::Generated | FileKind::Vendored)
-        || !(f.flags
-            & (NodeFlags::GENERATED
-                | NodeFlags::VENDORED
-                | NodeFlags::MINIFIED
-                | NodeFlags::VIA_LINK
-                | NodeFlags::LFS_POINTER))
-            .is_empty()
-    {
-        return None;
-    }
+/// SQL has no grammar in the parser and unchanged legacy files have no
+/// parse pass. Inspect only a bounded regular file matching the walk hash.
+fn source_bytes(root: &Path, f: &FileEntry) -> Option<Vec<u8>> {
     let hash = f.hash?;
     let path = root.join(&f.rel_path);
     if !std::fs::symlink_metadata(&path).ok()?.is_file() {

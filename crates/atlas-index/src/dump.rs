@@ -74,6 +74,7 @@ pub fn dump_graph(store: &Store, out: &mut dyn Write) -> Result<()> {
             || k == meta_key::ATLAS_VERSION
             || k == meta_key::TEXT_INDEX
             || k == meta_key::ORPHANS
+            || k == crate::resources::COMPLETE
             || k == crate::measure::LINKS_VERSION
             || k == crate::measure::MEASURED_FOR
             || k == crate::measure::MEASURE_RULES_KEY

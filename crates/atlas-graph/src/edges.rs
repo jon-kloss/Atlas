@@ -171,9 +171,8 @@ impl WriteTx<'_> {
     /// such as `Tests`, without the scans of
     /// [`WriteTx::delete_edges_of_kind`]. A key not stored, or naming a node
     /// not stored, is skipped. Each key is one primary-key delete in `edge`
-    /// and one range of `edge_site`: the sites of the file that owns `src`
-    /// (the file itself, or the file of a symbol), which is where an owned
-    /// edge's sites are.
+    /// and one range of `edge_site`. The file owns the sites even when
+    /// a resource is the source and the consumer file the destination.
     pub fn delete_edges(&mut self, keys: &[(NodeId, NodeId, EdgeKind)]) -> Result<()> {
         for &(src, dst, kind) in keys {
             let (Some(s), Some(d)) = (self.num_opt(src)?, self.num_opt(dst)?) else {
@@ -185,17 +184,20 @@ impl WriteTx<'_> {
                     .and_then(|mut st| st.execute(params![d, s]))
                     .map_err(db_err)?;
             }
-            for sql in [
-                "DELETE FROM edge WHERE src = ?1 AND dst = ?2 AND kind = ?3",
-                "DELETE FROM edge_site WHERE file = \
-                 (SELECT coalesce(file, id) FROM node WHERE id = ?1) \
-                 AND src = ?1 AND dst = ?2 AND kind = ?3",
-            ] {
-                self.tx
-                    .prepare_cached(sql)
-                    .and_then(|mut st| st.execute(params![s, d, kind.value()]))
-                    .map_err(db_err)?;
-            }
+            self.tx
+                .prepare_cached("DELETE FROM edge WHERE src = ?1 AND dst = ?2 AND kind = ?3")
+                .and_then(|mut st| st.execute(params![s, d, kind.value()]))
+                .map_err(db_err)?;
+            self.tx
+                .prepare_cached(
+                    "DELETE FROM edge_site WHERE file = \
+                     (SELECT CASE WHEN kind = ?4 THEN ?2 ELSE coalesce(file, id) END \
+                      FROM node WHERE id = ?1) AND src = ?1 AND dst = ?2 AND kind = ?3",
+                )
+                .and_then(|mut st| {
+                    st.execute(params![s, d, kind.value(), NodeKind::Resource.value()])
+                })
+                .map_err(db_err)?;
         }
         Ok(())
     }

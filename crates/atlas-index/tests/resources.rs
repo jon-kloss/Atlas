@@ -4,14 +4,17 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use atlas_core::{Confidence, EdgeKind, NodeId, NodeKind, RepoPath};
 use atlas_graph::{Graph, Load, Store};
 use atlas_index::{
-    IndexOptions, IndexSession, LinkOptions, SessionOptions, clear_links, index_cold, index_links,
+    IndexEvent, IndexOptions, IndexSession, LinkOptions, SessionOptions, clear_links, dump_string,
+    index_cold, index_links, is_cancelled,
 };
 use atlas_walk::ChangeBatch;
+
+const COMPLETE: &str = "resource_projection";
 
 const WORKER: &str = r#"import { Worker } from "bullmq";
 new Worker("orders", consume);
@@ -233,6 +236,153 @@ fn resource_sites_survive_the_resolver_and_its_removal() {
         &Graph::load(&store, Load::Structure).unwrap(),
         INITIAL,
     );
+}
+
+#[test]
+fn deleting_a_receive_key_removes_only_the_consumers_sites() {
+    let tmp = tempfile::tempdir().unwrap();
+    fixture(tmp.path());
+    let mut store = Store::in_memory().unwrap();
+    cold(tmp.path(), &mut store, true);
+    let queue = NodeId::derive(
+        &RepoPath::try_from("shop").unwrap(),
+        "queue:orders",
+        NodeKind::Resource,
+    );
+    let edges = store.edges_from(queue).unwrap();
+    assert_eq!(edges.len(), 1);
+    let consumer = edges[0].dst;
+    store
+        .write(|tx| tx.delete_edges(&[(queue, consumer, EdgeKind::Receives)]))
+        .unwrap();
+    assert!(
+        store
+            .sites_of(queue, consumer, EdgeKind::Receives)
+            .unwrap()
+            .is_empty()
+    );
+    let mut expected = INITIAL.to_vec();
+    expected.retain(|line| !line.contains(" Receives "));
+    verify(
+        &store,
+        &Graph::load(&store, Load::Structure).unwrap(),
+        &expected,
+    );
+    check_handler(&store);
+}
+
+#[test]
+fn an_existing_index_without_resource_rows_is_backfilled_on_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    let cache = tmp.path().join("cache");
+    fixture(&root);
+    let opts = SessionOptions {
+        threads: 1,
+        cache_root: Some(cache.clone()),
+        watch: false,
+        links: true,
+        ..SessionOptions::new(&root)
+    };
+    let first = IndexSession::open(&opts, Box::new(|_| {})).unwrap();
+    first.wait_for_links();
+    first.shutdown();
+    // Simulate the preceding release: keep file hashes, symbols, Express
+    // entries, ordered calls, resolver sites and parse-cache hits unchanged.
+    let dir = atlas_graph::location::repo_dir_for(&cache, &root).unwrap();
+    {
+        let mut store = Store::open(&atlas_graph::location::index_path(&dir)).unwrap();
+        let mut files = Vec::new();
+        let mut resources = Vec::new();
+        store
+            .for_each_node(&[NodeKind::File], |n| files.push(n.id))
+            .unwrap();
+        store
+            .for_each_node(&[NodeKind::Resource], |n| resources.push(n.id))
+            .unwrap();
+        assert!(!resources.is_empty());
+        store
+            .raw_connection()
+            .execute("DELETE FROM meta WHERE key = ?1", [COMPLETE])
+            .unwrap();
+        store
+            .write(|tx| {
+                for file in files {
+                    tx.replace_resource_edges(file, &[], &[])?;
+                }
+                tx.delete_nodes(&resources)
+            })
+            .unwrap();
+        check_handler(&store);
+    }
+    let session = IndexSession::open(&opts, Box::new(|_| {})).unwrap();
+    compare(&root, &session, true, INITIAL);
+    session.with_store(assert_complete).unwrap();
+    session.shutdown();
+    let warm = IndexSession::open(&opts, Box::new(|_| {})).unwrap();
+    compare(&root, &warm, true, INITIAL);
+    assert_eq!(warm.last_stats().files_parsed, 0);
+}
+
+fn assert_complete(store: &Store) {
+    assert_eq!(store.meta(COMPLETE).unwrap().as_deref(), Some("1"));
+    assert!(!dump_string(store).unwrap().contains(COMPLETE));
+}
+
+#[test]
+fn a_cancelled_refresh_is_retried_even_with_no_matches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    let cache = tmp.path().join("cache");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("app.ts"), "const message = process.env.PORT;").unwrap();
+    fs::write(root.join("empty.sql"), "-- INSERT INTO missing").unwrap();
+    let opts = SessionOptions {
+        threads: 1,
+        cache_root: Some(cache.clone()),
+        watch: false,
+        links: false,
+        ..SessionOptions::new(&root)
+    };
+    let first = IndexSession::open(&opts, Box::new(|_| {})).unwrap();
+    first.with_store(assert_complete).unwrap();
+    let graph = first.snapshot();
+    assert!(graph.nodes().any(|ix| graph.kind(ix) == NodeKind::Resource));
+    first.shutdown();
+    // The first batch commits the new hash, but cancellation leaves the
+    // stale site. Reopening must replace that site's owner with zero hits.
+    fs::write(root.join("app.ts"), "const message = 'process.env.PORT';").unwrap();
+    let dir = atlas_graph::location::repo_dir_for(&cache, &root).unwrap();
+    {
+        let mut store = Store::open(&atlas_graph::location::index_path(&dir)).unwrap();
+        let stop = AtomicBool::new(false);
+        let options = IndexOptions {
+            threads: 1,
+            ..IndexOptions::new(&root)
+        };
+        let result = index_cold(
+            &options,
+            &mut store,
+            &|event| {
+                if matches!(event, IndexEvent::FilesReady { .. }) {
+                    stop.store(true, Ordering::Relaxed);
+                }
+            },
+            &stop,
+        );
+        assert!(is_cancelled(&result.unwrap_err()));
+        assert_ne!(store.meta(COMPLETE).unwrap().as_deref(), Some("1"));
+    }
+    for attempt in 0..2 {
+        let session = IndexSession::open(&opts, Box::new(|_| {})).unwrap();
+        session.with_store(assert_complete).unwrap();
+        compare(&root, &session, false, &[]);
+        assert_eq!(session.last_stats().files_parsed, 0);
+        if attempt == 1 {
+            assert_eq!(session.last_stats().rows_changed, 0);
+        }
+        session.shutdown();
+    }
 }
 
 #[test]
