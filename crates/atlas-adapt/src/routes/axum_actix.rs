@@ -75,6 +75,9 @@ pub(super) fn collect(adapter: &Adapter, root: Node<'_>, source: &[u8], out: &mu
     let mut imports = Vec::new();
     let mut ambiguous = HashSet::new();
     for item in root.named_children(&mut root.walk()) {
+        if item.has_error() {
+            continue;
+        }
         match item.kind() {
             "use_declaration" => (rust.imports)(item, source, &mut imports),
             "function_item" => {
@@ -114,7 +117,10 @@ pub(super) fn collect(adapter: &Adapter, root: Node<'_>, source: &[u8], out: &mu
     let mut mounts = Mounts::default();
     let called = module.called_functions(root);
     for function in root.named_children(&mut root.walk()) {
-        if function.kind() == "function_item" && !called.contains(&function.id()) {
+        if function.kind() == "function_item"
+            && !function.has_error()
+            && !called.contains(&function.id())
+        {
             mounts.pending.push(Visit::Enter(function, String::new()));
         }
     }
@@ -163,6 +169,9 @@ fn candidates<'t>(adapter: &Adapter, root: Node<'t>, source: &[u8]) -> Captures<
             ) else {
                 continue;
             };
+            if target.has_error() {
+                continue;
+            }
             let attribute = target.kind() == "attribute_item";
             let key = if attribute {
                 handler.parent()
