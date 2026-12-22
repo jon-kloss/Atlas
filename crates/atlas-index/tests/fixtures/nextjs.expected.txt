@@ -1,4 +1,4 @@
-app/(shop)/orders/[id]/page.tsx:2-4 OrderPage@2 -> Receives Likely GET /orders/[id]
-app/api/orders/[id]/route.ts:3-5 GET@3 -> Receives Likely GET /api/orders/[id]
-app/api/orders/[id]/route.ts:7-7 PATCH@7 -> Receives Likely PATCH /api/orders/[id]
-pages/help/index.jsx:1-3 Help@1 -> Receives Likely GET /help
+app/(shop)/orders/[id]/page.tsx:2-4 OrderPage@2 -> Receives Likely GET /orders/[id] (HttpRouteInferredMethod)
+app/api/orders/[id]/route.ts:3-5 GET@3 -> Receives Likely GET /api/orders/[id] (HttpRouteExportedMethod)
+app/api/orders/[id]/route.ts:7-7 PATCH@7 -> Receives Likely PATCH /api/orders/[id] (HttpRouteExportedMethod)
+pages/help/index.jsx:1-3 Help@1 -> Receives Likely GET /help (HttpRouteInferredMethod)

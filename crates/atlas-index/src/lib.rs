@@ -38,6 +38,7 @@ mod links;
 mod links_kept;
 mod links_update;
 pub mod measure;
+mod nextjs;
 mod nodes;
 pub mod owners;
 mod scip_import;

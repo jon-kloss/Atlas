@@ -1,29 +1,17 @@
 //! Inert pack tests against the loader, the shipped grammars and Atlas's
 //! actual symbol captures. No JavaScript or project config is run.
 
-#[path = "../src/routes/nextjs.rs"]
-mod nextjs;
-
 use std::fs;
 use std::path::Path;
 use std::sync::LazyLock;
 
-use atlas_adapt::{Declaration, load};
-use atlas_core::{Lang, SymbolKind};
-use atlas_parse::lang::language;
+use atlas_adapt::{RouteSource, builtins, nextjs};
+use atlas_core::{EntryKind, Lang, SymbolKind};
 use atlas_parse::{Queries, ThreadCtx, extract_file};
-use nextjs::Method;
-use tree_sitter::Parser;
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/nextjs");
 
 fn evidence(files: &[(&str, &[u8])]) -> Vec<String> {
-    static PACKS: LazyLock<atlas_adapt::Catalogue> = LazyLock::new(|| {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("builtins");
-        let catalogue = load(Some(&dir), None);
-        assert_eq!(catalogue.diagnostics, []);
-        catalogue
-    });
     static QUERIES: LazyLock<Queries> = LazyLock::new(|| Queries::new().unwrap());
     let mut ctx = ThreadCtx::new(&QUERIES);
     let paths: Vec<_> = files.iter().map(|&(path, _)| path).collect();
@@ -34,21 +22,17 @@ fn evidence(files: &[(&str, &[u8])]) -> Vec<String> {
             continue;
         };
         let lang = Lang::from_path(Path::new(file));
-        let pack = PACKS
-            .adapters
-            .iter()
-            .find(|a| a.name == "nextjs" && a.detects(lang, "next"))
-            .unwrap();
-        let [rule] = &pack.rules[..] else {
-            panic!("one query per Next.js grammar");
-        };
-        assert_eq!(rule.declaration, Declaration::HttpRoute);
-        let mut parser = Parser::new();
-        parser.set_language(&language(lang).unwrap()).unwrap();
-        let tree = parser.parse(source, None).unwrap();
         let parsed = extract_file(&mut ctx, lang, source);
-        for export in route.exports(&rule.query, tree.root_node(), source) {
-            let name = export.handler;
+        let input = RouteSource {
+            lang,
+            bytes: source,
+            unit_path: file.as_bytes(),
+            unit_name: None,
+            manifest_kind: Some("package.json"),
+            imports: &parsed.refs.imports,
+        };
+        for (entry, kind) in route.bind(builtins(), &input) {
+            let name = entry.handler;
             let symbol = parsed
                 .symbols
                 .iter()
@@ -56,19 +40,19 @@ fn evidence(files: &[(&str, &[u8])]) -> Vec<String> {
                     s.kind == SymbolKind::Function
                         && s.name == name
                         && s.parent.is_none()
-                        && s.bytes.0 as usize == export.definition.start_byte()
-                        && s.bytes.1 as usize == export.definition.end_byte()
+                        && s.start_line == entry.handler_line
                 })
                 .expect("the handler must be an actual indexed function");
-            let start = export.statement.start_position().row + 1;
-            let end = export.statement.end_position().row + 1;
-            let (verb, reason) = match export.method {
-                Method::Export(m) => (m, "method export"),
-                Method::PageGet => ("GET", "page convention"),
+            let start = entry.start_line;
+            let end = entry.end_line;
+            let reason = match kind {
+                EntryKind::HttpRouteExportedMethod => "method export",
+                EntryKind::HttpRouteInferredMethod => "page convention",
+                EntryKind::HttpRoute => panic!("missing method provenance"),
             };
             result.push(format!(
-                "{file}:{start}-{end} {name}@{} -> {verb} {} ({reason})",
-                symbol.start_line, route.path
+                "{file}:{start}-{end} {name}@{} -> {} {} ({reason})",
+                symbol.start_line, entry.method, entry.path
             ));
         }
     }
@@ -130,9 +114,13 @@ fn default_is_never_a_named_method() {
         "export { GET } from './other'",
         "export const POST = buildHandler()",
         "namespace Nested { export function GET() {} }",
+        "export function GET() {} GET = other;",
         "export function GET(",
     ] {
-        assert!(evidence(&[(file, source.as_bytes())]).is_empty(), "{source}");
+        assert!(
+            evidence(&[(file, source.as_bytes())]).is_empty(),
+            "{source}"
+        );
     }
     assert_eq!(
         evidence(&[("src/pages/[[...slug]].tsx", b"export default () => null")]),
@@ -158,4 +146,13 @@ fn ambiguous_or_shadowed_paths_are_not_bound() {
     let routes = nextjs::files(&paths);
     assert_eq!(routes.len(), 1);
     assert_eq!(routes["pages/index.js"].path, "/");
+}
+
+#[test]
+fn intact_method_survives_an_unrelated_syntax_error() {
+    let src = b"export function HEAD() {}\nconst broken = ;";
+    assert_eq!(
+        evidence(&[("app/ping/route.ts", src)]),
+        ["app/ping/route.ts:1-1 HEAD@1 -> HEAD /ping (method export)"]
+    );
 }

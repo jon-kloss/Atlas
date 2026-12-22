@@ -32,8 +32,7 @@ use atlas_graph::schema::meta_key;
 use atlas_graph::{Graph, NodeRow, Store};
 use atlas_parse::{FileParse, Queries, ThreadCtx};
 use atlas_walk::{
-    ChangeBatch, FileEntry, Tree, Unit, WalkOptions, build_tree, discover_units,
-    units::disk_reader, units::is_manifest, walk, walk_paths,
+    ChangeBatch, FileEntry, Tree, Unit, WalkOptions, units::is_manifest, walk, walk_paths,
 };
 use rayon::prelude::*;
 
@@ -114,6 +113,7 @@ pub(crate) struct Updater {
     containers: HashMap<NodeId, NodeRow>,
     units: Vec<Unit>,
     tree: Tree,
+    nextjs: Option<crate::nextjs::Routes>,
     /// Every id in the store, symbols included (identity's "in use").
     taken: HashSet<NodeId>,
     /// Links and the paths they lead to: a batch touching either side is
@@ -281,6 +281,7 @@ impl Updater {
             containers,
             units: Vec::new(),
             tree: Tree::default(),
+            nextjs: None,
             taken,
             links: Vec::new(),
             first_times: HashMap::new(),
@@ -338,6 +339,7 @@ impl Updater {
             self.ids.clear();
             self.units.clear();
             self.tree = Tree::default();
+            self.nextjs = None;
             self.text = self.text_fill || text::complete(store)?;
             self.stale = false;
         }
@@ -568,7 +570,15 @@ impl Updater {
             Some(d) => d.iter().any(|&i| is_manifest(&paths[i])),
             None => true,
         };
-        let restructure = !same_paths || manifest_touched;
+        // A source becoming generated (or vice versa) can change which
+        // sibling owns a file route without adding or deleting a path.
+        let eligibility_changed = same_paths
+            && changed.iter().any(|&i| {
+                self.stored.get(&old_ids[i]).is_some_and(|row| {
+                    crate::nextjs::eligible(row.flags) != crate::nextjs::eligible(files[i].flags)
+                })
+            });
+        let restructure = !same_paths || manifest_touched || eligibility_changed;
         let mut tree_changed = false;
         let mut fa: Option<FileAssignment> = None;
         let mut container_rows: Vec<NodeRow> = Vec::new();
@@ -577,10 +587,13 @@ impl Updater {
         let mut container_removed: Vec<NodeId> = Vec::new();
         let mut units = None;
         let mut tree = None;
+        let mut rebind = HashSet::new();
         if restructure {
             stats.restructured = true;
-            let u = discover_units(&files, &self.repo_name, &disk_reader(&self.root));
-            let t = build_tree(&files, &u);
+            let (u, t, nextjs) =
+                crate::nextjs::discover(&self.root, &self.repo_name, &files, &paths);
+            rebind = crate::nextjs::changed(store, &paths, self.nextjs.as_ref(), &nextjs)?;
+            self.nextjs = Some(nextjs);
             tree_changed = !same_paths || u != self.units || t != self.tree;
             if tree_changed {
                 let known: Vec<Known> = self.known_files();
@@ -691,7 +704,7 @@ impl Updater {
         // Which files to look at again: those whose entry changed and, when
         // the tree changed, those with a new id, path or parent. Any other
         // file's walk row is the one already stored.
-        let dirty: Vec<usize> = if tree_changed {
+        let mut dirty: Vec<usize> = if tree_changed {
             let mut is_changed = vec![false; files.len()];
             for &i in &changed {
                 is_changed[i] = true;
@@ -708,6 +721,11 @@ impl Updater {
         } else {
             dirty_hint.clone().unwrap_or_default()
         };
+        if !rebind.is_empty() {
+            dirty.extend(rebind.iter().copied());
+            dirty.sort_unstable();
+            dirty.dedup();
+        }
         let parse_flags: Vec<bool> = dirty
             .iter()
             .map(|&i| should_parse(&files[i], &self.queries))
@@ -732,7 +750,7 @@ impl Updater {
                 let same = stored.is_some_and(|s| {
                     walk_fields_equal(&row, s) && !s.flags.contains(NodeFlags::NOT_PARSED)
                 });
-                if !same {
+                if !same || rebind.contains(&i) {
                     to_parse.push((i, row));
                 }
                 continue;
@@ -786,6 +804,7 @@ impl Updater {
                 (&self.root, self.max_parse, &self.queries, cache.as_ref());
             let files = &files;
             let text_on = self.text;
+            let nextjs = self.nextjs.as_ref();
             let refs = self.link_state.is_some();
             self.pool.install(|| {
                 to_parse
@@ -805,7 +824,12 @@ impl Updater {
                                 cache,
                                 ctx,
                                 &files[*i],
-                                crate::entries::Location::new(tree_ref, &paths, *i),
+                                crate::entries::Location::new(
+                                    tree_ref,
+                                    &paths,
+                                    *i,
+                                    nextjs.and_then(|routes| routes.get(&paths[*i])),
+                                ),
                             )
                         },
                     )

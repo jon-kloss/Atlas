@@ -4,29 +4,23 @@
 
 use std::collections::{HashMap, HashSet};
 
-use tree_sitter::{Node, Query, QueryCursor, StreamingIterator};
+use atlas_core::EntryKind;
+use atlas_parse::lang::language;
+use tree_sitter::{Parser, QueryCursor, StreamingIterator};
 
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub(super) enum Method<'a> {
-    Export(&'a str),
-    PageGet,
-}
+use super::{Bindings, Route, RouteSource};
+use crate::{Catalogue, Declaration, Origin};
 
-pub(super) struct Export<'tree, 'src> {
-    pub method: Method<'src>,
-    pub handler: &'src str,
-    pub definition: Node<'tree>,
-    pub statement: Node<'tree>,
-}
-
-pub(super) struct FileRoute {
+#[derive(Debug, PartialEq, Eq)]
+pub struct FileRoute {
+    file: String,
     pub path: String,
     page: bool,
 }
 
 /// Resolve collisions before binding handlers. Route groups are invisible
 /// in URLs and parameter names do not distinguish two dynamic routes.
-pub(super) fn files<'a>(paths: &[&'a str]) -> HashMap<&'a str, FileRoute> {
+pub fn files<'a>(paths: &[&'a str]) -> HashMap<&'a str, FileRoute> {
     let root_app = paths.iter().any(|p| p.starts_with("app/"));
     let root_pages = paths.iter().any(|p| p.starts_with("pages/"));
     let mut unique = HashMap::new();
@@ -58,8 +52,7 @@ pub(super) fn files<'a>(paths: &[&'a str]) -> HashMap<&'a str, FileRoute> {
 }
 
 fn file_route(file: &str) -> Option<FileRoute> {
-    let file = file.strip_prefix("src/").unwrap_or(file);
-    let (router, rest) = file.split_once('/')?;
+    let (router, rest) = file.strip_prefix("src/").unwrap_or(file).split_once('/')?;
     let (stem, ext) = rest.rsplit_once('.')?;
     if !matches!(ext, "js" | "jsx" | "ts" | "tsx") || rest.ends_with(".d.ts") {
         return None;
@@ -119,24 +112,44 @@ fn file_route(file: &str) -> Option<FileRoute> {
         }
     }
     Some(FileRoute {
+        file: file.to_owned(),
         path: format!("/{}", parts.join("/")),
         page,
     })
 }
 
 impl FileRoute {
-    pub(super) fn exports<'tree, 'src>(
-        &self,
-        query: &Query,
-        root: Node<'tree>,
-        source: &'src [u8],
-    ) -> Vec<Export<'tree, 'src>> {
-        if root.has_error() {
+    /// Read direct exports from the active built-in pack. No import in
+    /// the page itself is needed. The caller checked the owning package.
+    pub fn bind(&self, catalogue: &Catalogue, input: &RouteSource<'_>) -> Vec<(Route, EntryKind)> {
+        if input.manifest_kind != Some("package.json") || input.unit_path != self.file.as_bytes() {
             return Vec::new();
         }
+        let Some(adapter) = catalogue.adapters.iter().find(|a| {
+            a.origin == Origin::BuiltIn && a.name == "nextjs" && a.detects(input.lang, "next")
+        }) else {
+            return Vec::new();
+        };
+        let [rule] = &adapter.rules[..] else {
+            return Vec::new();
+        };
+        let Some(grammar) = language(input.lang) else {
+            return Vec::new();
+        };
+        let mut parser = Parser::new();
+        if rule.declaration != Declaration::HttpRoute || parser.set_language(&grammar).is_err() {
+            return Vec::new();
+        }
+        let source = input.bytes;
+        let Some(tree) = parser.parse(source, None) else {
+            return Vec::new();
+        };
+        let root = tree.root_node();
+        let bindings = Bindings::read(root, source, &adapter.import);
+        let query = &rule.query;
         let mut cursor = QueryCursor::new();
         let mut matches = cursor.matches(query, root, source);
-        let mut exports = Vec::new();
+        let mut routes = Vec::new();
         let mut seen = HashSet::new();
         let mut ambiguous = HashSet::new();
         while let Some(m) = matches.next() {
@@ -152,32 +165,42 @@ impl FileRoute {
             ) else {
                 continue;
             };
+            if statement.has_error() {
+                continue;
+            }
             let default = statement
                 .children(&mut statement.walk())
                 .any(|n| n.kind() == "default");
             if default != self.page || default != (token.kind() == "default") {
                 continue;
             }
-            let (Ok(method), Ok(handler)) = (token.utf8_text(source), handler.utf8_text(source))
-            else {
+            let Ok(handler) = handler.utf8_text(source) else {
                 continue;
             };
-            let method = if default {
-                Method::PageGet
+            let (method, kind) = if default {
+                ("GET", EntryKind::HttpRouteInferredMethod)
             } else {
-                Method::Export(method)
+                // The query requires a verb from the allow-list and
+                // captures the same identifier as the handler.
+                (handler, EntryKind::HttpRouteExportedMethod)
             };
             if !seen.insert(method) {
                 ambiguous.insert(method);
             }
-            exports.push(Export {
-                method,
-                handler,
-                definition,
-                statement,
-            });
+            if bindings.assigned.contains(handler) {
+                continue;
+            }
+            let route = Route {
+                method: method.to_owned(),
+                path: self.path.clone(),
+                handler: handler.to_owned(),
+                handler_line: definition.start_position().row as u32 + 1,
+                start_line: statement.start_position().row as u32 + 1,
+                end_line: statement.end_position().row as u32 + 1,
+            };
+            routes.push((route, kind));
         }
-        exports.retain(|e| !ambiguous.contains(&e.method));
-        exports
+        routes.retain(|(r, _)| !ambiguous.contains(r.method.as_str()));
+        routes
     }
 }

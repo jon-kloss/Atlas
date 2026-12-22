@@ -3,6 +3,8 @@
 //! captured factory against a value import and the handler against a
 //! module-level definition. Unproven bindings do not create entries.
 
+pub mod nextjs;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
@@ -29,7 +31,12 @@ pub fn builtins() -> &'static Catalogue {
         };
     }
     static PACKS: LazyLock<Catalogue> = LazyLock::new(|| Catalogue {
-        adapters: vec![pack!("express.toml", "express.scm")],
+        adapters: vec![
+            pack!("express.toml", "express.scm"),
+            pack!("nextjs.toml", "nextjs.scm"),
+            pack!("nextjs-tsx.toml", "nextjs.scm"),
+            pack!("nextjs-js.toml", "nextjs.scm"),
+        ],
         diagnostics: Vec::new(),
     });
     &PACKS
@@ -192,6 +199,11 @@ pub fn routes(catalogue: &Catalogue, input: RouteSource<'_>) -> Vec<Route> {
     let source = input.bytes;
     let mut out = Vec::new();
     for adapter in catalogue.adapters.iter().filter(|a| a.language == lang) {
+        // File routes require package and sibling-path evidence. Only the
+        // unit-aware caller may dispatch them via nextjs::FileRoute.
+        if adapter.origin == Origin::BuiltIn && adapter.name == "nextjs" {
+            continue;
+        }
         if adapter.import.is_empty()
             || !source
                 .windows(adapter.import.len())

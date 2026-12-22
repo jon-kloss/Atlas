@@ -6,18 +6,29 @@
 use std::collections::{HashMap, HashSet};
 
 use atlas_adapt::Route;
-use atlas_core::{Confidence, EdgeKind, NodeFlags, NodeId, NodeKind, Result, Subkind, SymbolKind};
+use atlas_core::{
+    Confidence, EdgeKind, EntryKind, NodeFlags, NodeId, NodeKind, Result, Subkind, SymbolKind,
+};
 use atlas_graph::{EdgeRow, NodeRow, Store, WriteTx};
 use atlas_walk::{ManifestKind, Tree};
 
+pub(crate) type Registrations = Vec<(Route, EntryKind)>;
+
 pub(crate) struct Location<'a> {
+    next: Option<&'a atlas_adapt::nextjs::FileRoute>,
     path: &'a atlas_core::RepoPath,
     unit: Option<&'a atlas_walk::Unit>,
 }
 
 impl<'a> Location<'a> {
-    pub fn new(tree: &'a Tree, paths: &'a [atlas_core::RepoPath], i: usize) -> Self {
+    pub fn new(
+        tree: &'a Tree,
+        paths: &'a [atlas_core::RepoPath],
+        i: usize,
+        next: Option<&'a atlas_adapt::nextjs::FileRoute>,
+    ) -> Self {
         Self {
+            next,
             path: &paths[i],
             unit: tree.file_unit[i].map(|u| &tree.units[u]),
         }
@@ -28,7 +39,7 @@ impl<'a> Location<'a> {
         lang: atlas_core::Lang,
         bytes: &[u8],
         fp: &atlas_parse::FileParse,
-    ) -> Vec<Route> {
+    ) -> Registrations {
         let skip = self.unit.map_or(0, |u| {
             u.root.as_bytes().len() + usize::from(!u.root.is_root())
         });
@@ -47,17 +58,25 @@ impl<'a> Location<'a> {
             ManifestKind::UnrealProject => "uproject",
             ManifestKind::Submodule => "submodule",
         });
-        atlas_adapt::routes(
-            atlas_adapt::builtins(),
-            atlas_adapt::RouteSource {
-                lang,
-                bytes,
-                unit_path: &self.path.as_bytes()[skip..],
-                unit_name: self.unit.map(|u| u.name.as_str()),
-                manifest_kind,
-                imports: &fp.refs.imports,
-            },
-        )
+        let catalogue = atlas_adapt::builtins();
+        let input = atlas_adapt::RouteSource {
+            lang,
+            bytes,
+            unit_path: &self.path.as_bytes()[skip..],
+            unit_name: self.unit.map(|u| u.name.as_str()),
+            manifest_kind,
+            imports: &fp.refs.imports,
+        };
+        let mut registrations = self
+            .next
+            .map(|route| route.bind(catalogue, &input))
+            .unwrap_or_default();
+        registrations.extend(
+            atlas_adapt::routes(catalogue, input)
+                .into_iter()
+                .map(|route| (route, EntryKind::HttpRoute)),
+        );
+        registrations
     }
 }
 
@@ -99,7 +118,7 @@ impl Entries {
         &mut self,
         file: &mut NodeRow,
         symbols: &mut [NodeRow],
-        routes: Vec<Route>,
+        routes: Registrations,
         taken: &mut HashSet<NodeId>,
     ) {
         if routes.is_empty() {
@@ -107,7 +126,7 @@ impl Entries {
         }
         let before = self.nodes.len();
         let mut ordinals = HashMap::new();
-        for route in routes {
+        for (route, kind) in routes {
             let mut candidates = symbols.iter_mut().filter(|s| {
                 s.name == route.handler
                     && s.parent == Some(file.id)
@@ -143,7 +162,7 @@ impl Entries {
                 id,
                 parent: Some(file.id),
                 kind: NodeKind::Entry,
-                subkind: Subkind::default(),
+                subkind: kind.into(),
                 name,
                 path: file.path.clone(),
                 file: Some(file.id),

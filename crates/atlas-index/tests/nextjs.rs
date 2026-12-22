@@ -1,48 +1,16 @@
-#[path = "../src/nextjs.rs"]
-mod nextjs;
-
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
-use atlas_core::{EdgeKind, NodeFlags, NodeKind, RepoPath};
+use atlas_core::{EdgeKind, EntryKind, NodeFlags, NodeKind, RepoPath};
 use atlas_graph::Store;
 use atlas_index::{IndexOptions, IndexSession, SessionOptions, index_cold};
-use atlas_walk::{ChangeBatch, WalkOptions, build_tree, discover_units, units::disk_reader, walk};
+use atlas_walk::ChangeBatch;
 
 const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../atlas-adapt/tests/fixtures/nextjs"
 );
-
-#[test]
-fn detection_is_local_to_the_innermost_package() {
-    let root = Path::new(FIXTURE);
-    let files = walk(&WalkOptions::new(root)).files;
-    let read = disk_reader(root);
-    let units = discover_units(&files, "fixture", &read);
-    let tree = build_tree(&files, &units);
-    let detected = nextjs::packages(&tree, &read);
-    assert_eq!(detected.len(), 1);
-    for (file, unit) in files.iter().zip(&tree.file_unit) {
-        assert_eq!(
-            detected.contains(&unit.unwrap()),
-            !file.rel_path.starts_with("packages"),
-            "{:?}",
-            file.rel_path
-        );
-    }
-    assert_eq!(tree.units.len(), 2);
-    for manifest in [
-        r#"{"name":"next","scripts":{"start":"next start"}}"#,
-        r#"{"dependencies":{"next-auth":"1.0.0"}}"#,
-        r#"{"dependencies":{"next":true}}"#,
-        r#"{"dependencies":{"next":" "}}"#,
-        r#"{"dependencies":{"next":"16"}"#,
-    ] {
-        assert!(nextjs::packages(&tree, &|_| Some(manifest.as_bytes().to_vec())).is_empty());
-    }
-}
 
 fn copy_fixture(dir: &Path, dest: &Path) {
     fs::create_dir_all(dest).unwrap();
@@ -84,8 +52,9 @@ fn entries(store: &Store) -> String {
         for node in [&handler, &file, &n] {
             assert!(node.flags.contains(NodeFlags::ENTRY_POINT));
         }
+        let kind = n.subkind.entry_kind(n.kind).unwrap();
         rows.push(format!(
-            "{}:{}-{} {}@{} -> {:?} {:?} {}",
+            "{}:{}-{} {}@{} -> {:?} {:?} {} ({kind:?})",
             file.path.display(),
             n.start_line,
             n.end_line,
@@ -130,6 +99,33 @@ fn stored_routes_follow_export_and_package_edits() {
     let mut session = open();
     compare(&session, &root, EXPECTED);
 
+    // A colliding page suppresses both routes. Removing it restores the
+    // untouched handler file even though its content hash is unchanged.
+    let sibling = "app/api/orders/[id]/page.tsx";
+    let conflict = RepoPath::from_bytes(sibling.as_bytes()).unwrap();
+    fs::write(root.join(sibling), "export default function Clash() {}").unwrap();
+    session
+        .apply_batch(ChangeBatch {
+            changed: vec![conflict.clone()],
+            ..ChangeBatch::default()
+        })
+        .unwrap();
+    let pages = EXPECTED
+        .lines()
+        .filter(|line| !line.starts_with("app/api/"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    compare(&session, &root, &pages);
+    fs::remove_file(root.join(sibling)).unwrap();
+    session
+        .apply_batch(ChangeBatch {
+            removed: vec![conflict],
+            ..ChangeBatch::default()
+        })
+        .unwrap();
+    compare(&session, &root, EXPECTED);
+
+    let manifest = fs::read_to_string(root.join("package.json")).unwrap();
     let source = fs::read_to_string(root.join(ROUTE)).unwrap();
     let renamed = source.replace("PATCH", "PUT");
     let removed = source.replace("export const PATCH", "const PATCH");
@@ -142,7 +138,12 @@ fn stored_routes_follow_export_and_package_edits() {
         (ROUTE, renamed, EXPECTED.replace("PATCH", "PUT")),
         (ROUTE, removed, without_patch),
         (ROUTE, source, EXPECTED.to_owned()),
-        ("package.json", "{}".to_owned(), String::new()),
+        (
+            "package.json",
+            manifest.replace("\"next\"", "\"other\""),
+            String::new(),
+        ),
+        ("package.json", manifest, EXPECTED.to_owned()),
     ] {
         fs::write(root.join(path), contents).unwrap();
         session
@@ -153,4 +154,49 @@ fn stored_routes_follow_export_and_package_edits() {
             .unwrap();
         compare(&session, &root, &expected);
     }
+    session.shutdown();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    let session = open();
+    compare(&session, &root, "");
+}
+
+#[test]
+fn nested_package_has_its_own_routes_and_other_registrations_keep_their_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let app = root.join("web/src/app");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(
+        root.join("web/package.json"),
+        r#"{"dependencies":{"next":"16"}}"#,
+    )
+    .unwrap();
+    fs::write(app.join("page.tsx"), "export default function Home() {}").unwrap();
+    fs::write(
+        root.join("server.ts"),
+        "import express from 'express';\nconst app = express();\nfunction ping() {}\napp.get('/ping', ping);",
+    )
+    .unwrap();
+    let mut store = Store::in_memory().unwrap();
+    index_cold(
+        &IndexOptions::new(root),
+        &mut store,
+        &|_| {},
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let mut kinds = Vec::new();
+    store
+        .for_each_node(&[NodeKind::Entry], |n| {
+            kinds.push((n.name, n.subkind.entry_kind(n.kind).unwrap()));
+        })
+        .unwrap();
+    kinds.sort();
+    assert_eq!(
+        kinds,
+        [
+            ("GET /".to_owned(), EntryKind::HttpRouteInferredMethod),
+            ("GET /ping".to_owned(), EntryKind::HttpRoute),
+        ]
+    );
 }

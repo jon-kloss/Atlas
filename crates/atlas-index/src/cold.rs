@@ -33,7 +33,7 @@ use atlas_graph::{NodeRow, Store};
 use atlas_parse::{
     CacheKey, FileParse, ParseCache, ParseProblem, Queries, ThreadCtx, extract_file,
 };
-use atlas_walk::{FileEntry, WalkOptions, build_tree, discover_units, units::disk_reader, walk};
+use atlas_walk::{FileEntry, WalkOptions, walk};
 use rayon::prelude::*;
 
 use crate::cache::{StoreCache, flush, now_secs, prune};
@@ -261,8 +261,16 @@ pub fn index_cold(
     }
 }
 
-pub(crate) type ParseResult =
-    std::result::Result<(FileParse, [u8; 32], u64, bool, Vec<atlas_adapt::Route>), ParseProblem>;
+pub(crate) type ParseResult = std::result::Result<
+    (
+        FileParse,
+        [u8; 32],
+        u64,
+        bool,
+        crate::entries::Registrations,
+    ),
+    ParseProblem,
+>;
 
 /// Result of reading one file for the parse stage.
 struct Parsed {
@@ -276,6 +284,7 @@ struct Parsed {
 /// Everything the writer knows about the files.
 struct Listing {
     tree: atlas_walk::Tree,
+    nextjs: crate::nextjs::Routes,
     files: Vec<FileEntry>,
     paths: Vec<RepoPath>,
     ids: Vec<NodeId>,
@@ -369,8 +378,7 @@ fn run(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "repository".into());
-    let units = discover_units(&files, &repo_name, &disk_reader(&root));
-    let tree = build_tree(&files, &units);
+    let (_, tree, nextjs) = crate::nextjs::discover(&root, &repo_name, &files, &paths);
     let repo_id = atlas_git::repo_id(walked.config.id.as_deref(), info.as_ref(), &root);
 
     // Stage 1 written: identity, then one transaction.
@@ -582,6 +590,7 @@ fn run(
     by_path.sort_by(|&a, &b| paths[a].cmp(&paths[b]));
     let listing = Listing {
         tree,
+        nextjs,
         files,
         paths,
         ids: fa.ids,
@@ -820,7 +829,7 @@ impl Stages<'_> {
             self.cache,
             ctx,
             &l.files[i],
-            crate::entries::Location::new(&l.tree, &l.paths, i),
+            crate::entries::Location::new(&l.tree, &l.paths, i, l.nextjs.get(&l.paths[i])),
         )
     }
 
