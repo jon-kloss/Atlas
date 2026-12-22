@@ -320,6 +320,83 @@ Promise.reject(d).catch(undefined).catch(known);"#;
 }
 
 #[test]
+fn member_callbacks_require_an_unconditional_path() {
+    let src = r#"Promise.reject(a).catch(handlers?.recover).catch(last);
+Promise.reject(b).catch(handlers.group?.recover);
+Promise.reject(c).then(ok, handlers?.group.recover).catch(next);
+Promise.reject(d).then(ok, handlers?.recover);
+Promise.reject(e).catch(handlers.recover);
+Promise.reject(f).then(ok, handlers.group.recover);"#;
+    let at = |needle| Some(src.find(needle).unwrap() as u32);
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    for lang in LANGS {
+        let fp = extract_file(&mut ctx, lang, src.as_bytes());
+        assert_eq!(fp.problem, None, "{lang:?}");
+        let sites: Vec<_> = fp
+            .error_facts
+            .iter()
+            .map(|f| (f.line, f.kind, f.handler))
+            .collect();
+        assert_eq!(
+            sites,
+            [
+                (1, Reject, None),
+                (1, Recovery, None),
+                (2, Reject, None),
+                (3, Reject, None),
+                (3, Recovery, None),
+                (4, Reject, None),
+                (5, Reject, at("catch(handlers.recover")),
+                (5, Recovery, None),
+                (6, Reject, at("then(ok, handlers.group.recover")),
+                (6, Recovery, None),
+            ],
+            "{lang:?}"
+        );
+    }
+}
+
+#[test]
+fn loop_assignments_and_lexical_shadows_have_different_lifetimes() {
+    let src = r#"try { run(); } catch (e) {
+  for (const e of items) { if (stop) throw e; }
+  if (retry) throw e;
+  for (e of items) { if (stop) throw e; }
+  throw e;
+}
+try { run(); } catch (e) {
+  for (let e in items) { if (stop) throw e; }
+  if (retry) throw e;
+  for (e in items) { if (stop) throw e; }
+  throw e;
+}"#;
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    for lang in LANGS {
+        let fp = extract_file(&mut ctx, lang, src.as_bytes());
+        assert_eq!(fp.problem, None, "{lang:?}");
+        let sites: Vec<_> = fp.error_facts.iter().map(|f| (f.line, f.kind)).collect();
+        assert_eq!(
+            sites,
+            [
+                (1, Catch),
+                (2, Throw),
+                (3, Rethrow),
+                (4, Throw),
+                (5, Throw),
+                (7, Catch),
+                (8, Throw),
+                (9, Rethrow),
+                (10, Throw),
+                (11, Throw),
+            ],
+            "{lang:?}"
+        );
+    }
+}
+
+#[test]
 fn recovery_does_not_invent_sinks() {
     let q = Queries::new().unwrap();
     let mut ctx = ThreadCtx::new(&q);

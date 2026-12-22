@@ -125,6 +125,30 @@ fn inline_callback(node: &Node<'_>) -> bool {
     matches!(node.kind(), "function_expression" | "arrow_function")
 }
 
+/// Accept inline callbacks and simple names or member paths as written.
+/// Any optional hop can produce undefined, including one before the final
+/// member. A computed or dynamically produced receiver is also uncertain.
+fn recovery_callback(mut node: Node<'_>, src: &[u8]) -> bool {
+    if inline_callback(&node) {
+        return true;
+    }
+    let member = node.kind() == "member_expression";
+    while node.kind() == "member_expression" {
+        if node.child_by_field_name("optional_chain").is_some() {
+            return false;
+        }
+        let Some(object) = node.child_by_field_name("object") else {
+            return false;
+        };
+        node = unwrap_expr(object);
+    }
+    match node.kind() {
+        "identifier" => &src[node.byte_range()] != b"undefined",
+        "this" | "super" => member,
+        _ => false,
+    }
+}
+
 fn non_callable(node: Node<'_>) -> bool {
     matches!(
         node.kind(),
@@ -205,11 +229,7 @@ impl Targets {
             b"catch" => first,
             _ => None,
         };
-        if let Some(callback) = rejection.filter(|n| {
-            inline_callback(n)
-                || n.kind() == "member_expression"
-                || (n.kind() == "identifier" && &src[n.byte_range()] != b"undefined")
-        }) {
+        if let Some(callback) = rejection.filter(|n| recovery_callback(*n, src)) {
             self.route(unwrap_expr(receiver), start(name));
             if inline_callback(&callback) {
                 self.callbacks.insert(
@@ -296,7 +316,20 @@ impl Targets {
             }
             "assignment_expression" | "augmented_assignment_expression" => ("left", Reassigned),
             "update_expression" => ("argument", Reassigned),
-            "for_in_statement" => ("left", ShadowedUntil(node.end_byte())),
+            // Both for-in and for-of use this node. A lexical declaration
+            // shadows the catch binding only in the loop. An assignment
+            // (including var) can overwrite it beyond the loop.
+            "for_in_statement" => {
+                let lexical = node
+                    .child_by_field_name("kind")
+                    .is_some_and(|kind| matches!(kind.kind(), "let" | "const" | "using" | "await"));
+                let state = if lexical {
+                    ShadowedUntil(node.end_byte())
+                } else {
+                    Reassigned
+                };
+                ("left", state)
+            }
             "catch_clause" => ("parameter", ShadowedUntil(node.end_byte())),
             _ => return,
         };
