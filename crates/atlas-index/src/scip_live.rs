@@ -155,6 +155,8 @@ impl ScipLive {
             for fe in self.by_file.values_mut() {
                 fe.edges
                     .retain(|e| !gone.contains(&e.src) && !gone.contains(&e.dst));
+                fe.calls
+                    .retain(|c| !gone.contains(&c.edge_source()) && !gone.contains(&c.dst));
                 fe.sites
                     .retain(|s| !gone.contains(&s.src) && !gone.contains(&s.dst));
             }
@@ -200,6 +202,7 @@ impl ScipLive {
             .values()
             .map(|fe| {
                 (fe.edges.capacity() * std::mem::size_of::<atlas_resolve::core::EdgeOut>()
+                    + fe.calls.capacity() * std::mem::size_of::<atlas_core::edge::CallRow>()
                     + fe.sites.capacity() * std::mem::size_of::<atlas_resolve::core::SiteOut>()
                     + 64) as u64
             })

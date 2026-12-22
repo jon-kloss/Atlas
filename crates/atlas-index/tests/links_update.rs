@@ -137,6 +137,32 @@ fn full_dump(st: &Store) -> String {
         let (n, f) = r.unwrap();
         d.push_str(&format!("ref_name {n:x} {f:x}\n"));
     }
+    // Compare the companion evidence too, including stale or orphan rows.
+    let mut q = st
+        .raw_connection()
+        .prepare(
+            "SELECT f.hash, a.hash, b.hash, c.line, c.byte_col, c.confidence, hex(v.content_hash) \
+         FROM call_site c LEFT JOIN node f ON f.id = c.file \
+         LEFT JOIN node a ON a.id = c.src LEFT JOIN node b ON b.id = c.dst \
+         LEFT JOIN call_revision v ON v.file = c.file ORDER BY 1,2,3,4,5",
+        )
+        .unwrap();
+    let rows = q
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, u32>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, u8>(5)?,
+                r.get::<_, String>(6)?,
+            ))
+        })
+        .unwrap();
+    for row in rows {
+        d.push_str(&format!("call {:?}\n", row.unwrap()));
+    }
     d
 }
 
