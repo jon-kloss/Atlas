@@ -27,7 +27,7 @@ pub use edge::{Confidence, EdgeKind};
 pub use error::{AtlasError, Result};
 pub use flags::NodeFlags;
 pub use id::NodeId;
-pub use kind::{FileKind, NodeKind, Subkind, SymbolKind};
+pub use kind::{EntryKind, FileKind, NodeKind, Subkind, SymbolKind};
 pub use lang::Lang;
 pub use metric::MetricKey;
 pub use path::RepoPath;

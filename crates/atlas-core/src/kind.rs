@@ -60,8 +60,21 @@ numbered_enum! {
     }
 }
 
+numbered_enum! {
+    /// Entry evidence (SDD 7.2, 18.4). All three are HTTP routes.
+    #[serde(rename_all = "snake_case")]
+    pub enum EntryKind: u8 {
+        /// Existing HTTP registrations with a method in the declaration.
+        HttpRoute = 0,
+        /// The page convention implies GET.
+        HttpRouteInferredMethod = 1,
+        /// The exported handler name supplies the method.
+        HttpRouteExportedMethod = 2,
+    }
+}
+
 /// The raw `node.subkind` column. Its meaning depends on the node's
-/// [`NodeKind`]: a [`FileKind`] for files, a [`SymbolKind`] for symbols.
+/// [`NodeKind`]: [`FileKind`], [`SymbolKind`] or [`EntryKind`].
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
 )]
@@ -84,6 +97,19 @@ impl Subkind {
         }
         u8::try_from(self.0).ok().and_then(SymbolKind::from_value)
     }
+
+    pub fn entry_kind(self, kind: NodeKind) -> Option<EntryKind> {
+        if kind != NodeKind::Entry {
+            return None;
+        }
+        u8::try_from(self.0).ok().and_then(EntryKind::from_value)
+    }
+}
+
+impl From<EntryKind> for Subkind {
+    fn from(k: EntryKind) -> Self {
+        Subkind(u16::from(k.value()))
+    }
 }
 
 impl From<FileKind> for Subkind {
@@ -101,6 +127,24 @@ impl From<SymbolKind> for Subkind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entry_kind_values_are_pinned() {
+        let pinned = [
+            (EntryKind::HttpRoute, 0),
+            (EntryKind::HttpRouteInferredMethod, 1),
+            (EntryKind::HttpRouteExportedMethod, 2),
+        ];
+        assert_eq!(EntryKind::ALL, pinned.map(|(k, _)| k));
+        for (kind, value) in pinned {
+            let sub = Subkind::from(kind);
+            assert_eq!(sub.0, value);
+            assert_eq!(sub.entry_kind(NodeKind::Entry), Some(kind));
+            assert_eq!(sub.entry_kind(NodeKind::Symbol), None);
+        }
+        assert_eq!(Subkind(3).entry_kind(NodeKind::Entry), None);
+        assert_eq!(Subkind(256).entry_kind(NodeKind::Entry), None);
+    }
 
     #[test]
     fn node_kind_values_are_pinned() {

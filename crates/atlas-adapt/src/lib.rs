@@ -7,7 +7,7 @@ mod files;
 mod manifest;
 mod routes;
 
-pub use routes::{Route, RouteSource, builtins, routes};
+pub use routes::{Route, RouteSource, builtins, nextjs, routes};
 
 use std::collections::BTreeMap;
 use std::path::Path;
