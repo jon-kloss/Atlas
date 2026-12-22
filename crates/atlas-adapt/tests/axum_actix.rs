@@ -63,16 +63,40 @@ fn evidence_requires_intact_imports_and_definitions() {
         let inspect_source = |s: &str| inspect(builtins(), s);
         assert_eq!(inspect_source(source), expected);
         assert_eq!(
-            inspect_source(&format!("{source}\nfn broken() {{ let x = ; }}")),
+            inspect_source(&format!("{source}\nfn broken() {{ app(); let x = ; }}")),
             expected
         );
         for damaged in [
             source.replace("show() {}", "show() { let x = ; }"),
             source.replace("show() {}", "show() {} fn show() {}"),
             source.replace("use ", "use fake::"),
+            format!("use crate::fake as axum; use crate::fake as actix_web; {source}"),
             source.replace("\"/show\"", "path()"),
         ] {
             assert!(inspect_source(&damaged).is_empty(), "{damaged}");
         }
     }
+}
+
+#[test]
+fn qualified_local_factory_never_loses_its_mount() {
+    let source =
+        format!("{AXUM}\nfn outer() -> Router {{ Router::new().nest(\"/v1\", self::app()) }}");
+    let found = inspect(builtins(), &source);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].path, "/v1/show");
+    assert!(inspect(builtins(), &source.replace("\"/v1\"", "prefix()")).is_empty());
+}
+
+#[test]
+fn empty_factory_diamonds_do_not_expand_unrelated_paths() {
+    let mut source =
+        format!("{AXUM}\nfn f0() -> Router {{ Router::new().route(\"/x\", get(generated)) }}");
+    for i in 1..=12 {
+        let child = i - 1;
+        source.push_str(&format!(
+            "\nfn f{i}() -> Router {{ Router::new().nest(\"/a\", f{child}()).nest(\"/b\", f{child}()) }}"
+        ));
+    }
+    assert_eq!(inspect(builtins(), &source), inspect(builtins(), AXUM));
 }

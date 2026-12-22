@@ -19,14 +19,14 @@ enum Framework {
     Actix,
 }
 
-enum Visit<'t> {
-    Enter(Node<'t>, String),
+enum Visit {
+    Enter(usize, String),
     Leave(usize),
 }
 
 #[derive(Default)]
-struct Mounts<'t> {
-    pending: Vec<Visit<'t>>,
+struct Mounts {
+    nested: Vec<(usize, String)>,
     attributes: HashSet<(usize, String)>,
     routes: Vec<Route>,
 }
@@ -104,8 +104,16 @@ pub(super) fn collect(adapter: &Adapter, root: Node<'_>, source: &[u8], out: &mu
     for raw in imports {
         let import = raw.import;
         for name in import.names {
-            let path = format!("{}::{}", import.module, name.name);
+            let path = if import.module.is_empty() {
+                name.name.clone()
+            } else {
+                format!("{}::{}", import.module, name.name)
+            };
             let local = name.alias.unwrap_or(name.name);
+            if local == adapter.import && path != adapter.import {
+                // A local alias redirects even subsequent grouped imports.
+                return;
+            }
             module.functions.remove(local.as_str());
             module
                 .imports
@@ -114,38 +122,88 @@ pub(super) fn collect(adapter: &Adapter, root: Node<'_>, source: &[u8], out: &mu
                 .or_insert(path);
         }
     }
+    let start = out.len();
     let mut mounts = Mounts::default();
+    let mut factories = HashMap::new();
+    let mut roots = Vec::new();
     let called = module.called_functions(root);
     for function in root.named_children(&mut root.walk()) {
-        if function.kind() == "function_item"
-            && !function.has_error()
-            && !called.contains(&function.id())
-        {
-            mounts.pending.push(Visit::Enter(function, String::new()));
+        if function.kind() != "function_item" || function.has_error() {
+            continue;
+        }
+        let _ = module.mount(function, &mut mounts);
+        if framework == Actix {
+            out.append(&mut mounts.routes);
+        } else {
+            let id = function.id();
+            if !called.contains(&id) {
+                roots.push(Visit::Enter(id, String::new()));
+            }
+            factories.insert(id, std::mem::take(&mut mounts));
         }
     }
-    // The same factory can serve several prefixes. Stop cycles on the
-    // active branch only, and collapse repeated mounts at the same path.
+    expand(&factories, roots, out);
+    out[start..].sort_by_key(|route| route.start_line);
+}
+
+// Bind each factory just once. Mark ancestors of actual routes before
+// expanding paths, so chains with many mounts but no readable handler
+// never generate combinations of prefixes.
+fn expand(factories: &HashMap<usize, Mounts>, mut pending: Vec<Visit>, out: &mut Vec<Route>) {
+    let mut parents = HashMap::<usize, Vec<usize>>::new();
+    let mut live = HashSet::new();
+    let mut todo = Vec::new();
+    for (&id, factory) in factories {
+        if !factory.routes.is_empty() {
+            todo.push(id);
+        }
+        for (child, _) in &factory.nested {
+            parents.entry(*child).or_default().push(id);
+        }
+    }
+    while let Some(id) = todo.pop() {
+        if live.insert(id)
+            && let Some(ids) = parents.get(&id)
+        {
+            todo.extend(ids);
+        }
+    }
+    // A factory can serve several prefixes. Stop cycles on the active
+    // branch only and collapse repeated mounts at the same path.
     let mut active = HashSet::new();
     let mut visited = HashSet::new();
-    while let Some(visit) = mounts.pending.pop() {
+    while let Some(visit) = pending.pop() {
         match visit {
-            Visit::Enter(function, prefix) => {
-                let id = function.id();
-                if active.contains(&id) || !visited.insert((id, prefix.clone())) {
+            Visit::Enter(id, prefix) => {
+                if !live.contains(&id)
+                    || active.contains(&id)
+                    || !visited.insert((id, prefix.clone()))
+                {
                     continue;
                 }
                 active.insert(id);
-                mounts.pending.push(Visit::Leave(id));
-                let _ = module.mount(function, prefix, &mut mounts);
+                pending.push(Visit::Leave(id));
+                let factory = &factories[&id];
+                for route in &factory.routes {
+                    out.push(Route {
+                        path: join(&prefix, &route.path),
+                        ..route.clone()
+                    });
+                }
+                for (child, path) in &factory.nested {
+                    let next = if path.is_empty() {
+                        prefix.clone()
+                    } else {
+                        join(&prefix, path)
+                    };
+                    pending.push(Visit::Enter(*child, next));
+                }
             }
             Visit::Leave(id) => {
                 active.remove(&id);
             }
         }
     }
-    mounts.routes.sort_by_key(|route| route.start_line);
-    out.extend(mounts.routes);
 }
 
 fn candidates<'t>(adapter: &Adapter, root: Node<'t>, source: &[u8]) -> Captures<'t> {
@@ -218,6 +276,12 @@ impl<'a, 't> Module<'a, 't> {
         }
     }
 
+    fn factory(&self, path: &str) -> Option<Node<'t>> {
+        self.functions
+            .get(path.strip_prefix("self::").unwrap_or(path))
+            .copied()
+    }
+
     // An invoked factory is not an independent router. Only visit it
     // through a proven mount, never at "/" if the mount was dynamic.
     fn called_functions(&self, root: Node<'_>) -> HashSet<usize> {
@@ -228,14 +292,16 @@ impl<'a, 't> Module<'a, 't> {
         let mut cursor = root.walk();
         loop {
             let node = cursor.node();
-            if node.kind() == "call_expression"
+            let damaged = node.has_error() && node.kind() != "source_file";
+            if !damaged
+                && node.kind() == "call_expression"
                 && let Some(name) = node.child_by_field_name("function")
-                && name.kind() == "identifier"
-                && let Some(def) = self.functions.get(self.text(name))
+                && matches!(name.kind(), "identifier" | "scoped_identifier")
+                && let Some(def) = self.factory(self.text(name))
             {
                 called.insert(def.id());
             }
-            if !cursor.goto_first_child() {
+            if damaged || !cursor.goto_first_child() {
                 while !cursor.goto_next_sibling() {
                     if !cursor.goto_parent() {
                         return called;
@@ -245,7 +311,7 @@ impl<'a, 't> Module<'a, 't> {
         }
     }
 
-    fn mount(&self, function: Node<'t>, prefix: String, mounts: &mut Mounts<'t>) -> Option<()> {
+    fn mount(&self, function: Node<'t>, mounts: &mut Mounts) -> Option<()> {
         let mut locals = HashMap::new();
         let params = function.child_by_field_name("parameters")?;
         for param in params.named_children(&mut params.walk()) {
@@ -289,18 +355,12 @@ impl<'a, 't> Module<'a, 't> {
                 _ => return None,
             };
         }
-        self.follow(last?, prefix, &locals, mounts);
+        self.follow(last?, &locals, mounts);
         Some(())
     }
 
-    fn follow(
-        &self,
-        start: Node<'t>,
-        prefix: String,
-        locals: &Locals<'a, 't>,
-        mounts: &mut Mounts<'t>,
-    ) {
-        let mut pending = vec![(start, prefix, false)];
+    fn follow(&self, start: Node<'t>, locals: &Locals<'a, 't>, mounts: &mut Mounts) {
+        let mut pending = vec![(start, String::new(), false)];
         let mut seen = HashSet::new();
         while let Some((mut node, prefix, mounted)) = pending.pop() {
             if node.kind() == "identifier" {
@@ -339,12 +399,12 @@ impl<'a, 't> Module<'a, 't> {
                     continue;
                 }
                 (Axum, name) if chain.args.named_child_count() == 0 && chain.calls.is_empty() => {
-                    if let Some(def) = self.functions.get(name)
+                    if let Some(def) = self.factory(name)
                         && def
                             .child_by_field_name("parameters")
                             .is_some_and(|args| args.named_child_count() == 0)
                     {
-                        mounts.pending.push(Visit::Enter(*def, prefix));
+                        mounts.nested.push((def.id(), prefix));
                     }
                     continue;
                 }
