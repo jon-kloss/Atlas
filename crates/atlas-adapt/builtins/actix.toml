@@ -1,0 +1,8 @@
+[adapter]
+name = "actix"
+language = "rust"
+detect = { import = "actix_web" }
+
+[[entry_point]]
+kind = "http_route"
+query = "actix.scm"

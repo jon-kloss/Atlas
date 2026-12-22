@@ -1,0 +1,8 @@
+[adapter]
+name = "axum"
+language = "rust"
+detect = { import = "axum" }
+
+[[entry_point]]
+kind = "http_route"
+query = "axum.scm"
