@@ -1,0 +1,6 @@
+aliases.py:7-9 PATCH /admin/local/settings <- Receives Likely aliases.py:7 change_settings
+aliases.py:7-9 PATCH /direct/settings <- Receives Likely aliases.py:7 change_settings
+aliases.py:10-10 PUT /settings <- Receives Likely aliases.py:7 change_settings
+service.py:7-7 GET /v1/staff/items/{item_id} <- Receives Likely service.py:7 staff_item
+service.py:11-11 GET /public/items/{item_id} <- Receives Likely service.py:11 guest_item
+service.py:18-18 POST /refresh <- Receives Likely service.py:18 refresh

@@ -1,0 +1,8 @@
+[adapter]
+name = "fastapi"
+language = "python"
+detect = { import = "fastapi" }
+
+[[entry_point]]
+kind = "http_route"
+query = "fastapi.scm"
