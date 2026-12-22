@@ -44,7 +44,7 @@ use crate::nodes::{
     apply_parse, base_name, container_row, file_row, known_keys, parent_id, parse_metrics,
     parsed_keys, problem_metrics, should_parse, skipped_problem, symbol_rows, walk_metrics,
 };
-use crate::text;
+use crate::{resources, text};
 
 /// A batch naming more paths than this is handled by a full walk diffed
 /// against the listing (story #82: a branch switch at scale).
@@ -91,6 +91,7 @@ pub(crate) struct Outcome {
     pub links: Option<crate::links_update::LinkOutcome>,
     /// Registrations also have a file projection in sessions without a resolver.
     pub entry_files: Vec<NodeId>,
+    pub resource_sources: Vec<NodeId>,
 }
 
 /// The incremental state of one repository: the listing as last written,
@@ -116,6 +117,7 @@ pub(crate) struct Updater {
     tree: Tree,
     /// Every id in the store, symbols included (identity's "in use").
     taken: HashSet<NodeId>,
+    resources: resources::Resources,
     /// Links and the paths they lead to: a batch touching either side is
     /// handled by a full walk.
     links: Vec<(RepoPath, RepoPath)>,
@@ -282,6 +284,7 @@ impl Updater {
             units: Vec::new(),
             tree: Tree::default(),
             taken,
+            resources: resources::Resources::load(store)?,
             links: Vec::new(),
             first_times: HashMap::new(),
             history_for: None,
@@ -333,6 +336,7 @@ impl Updater {
             self.stored = stored;
             self.containers = containers;
             self.taken = taken;
+            self.resources = resources::Resources::load(store)?;
             self.files.clear();
             self.paths.clear();
             self.ids.clear();
@@ -722,6 +726,7 @@ impl Updater {
         // Parses with references, for re-resolution (story #306).
         let mut parses: HashMap<NodeId, FileParse> = HashMap::new();
         let mut entries = crate::entries::Entries::default();
+        let mut observations = Vec::new();
         for (k, &i) in dirty.iter().enumerate() {
             let f = &files[i];
             let id = ids[i];
@@ -751,6 +756,8 @@ impl Updater {
                     continue;
                 }
             }
+            let source = resources::Source::new(tree_ref, &paths, &ids, i);
+            observations.push((i, source.sql(&self.root, f)));
             let problem = skipped_problem(f, &self.queries, self.max_parse);
             if stored.is_some_and(|s| s.flags.contains(NodeFlags::ENTRY_POINT)) {
                 entries.forget(store, id)?;
@@ -805,7 +812,10 @@ impl Updater {
                                 cache,
                                 ctx,
                                 &files[*i],
-                                crate::entries::Location::new(tree_ref, &paths, *i),
+                                (
+                                    crate::entries::Location::new(tree_ref, &paths, *i),
+                                    resources::Source::new(tree_ref, &paths, &ids, *i),
+                                ),
                             )
                         },
                     )
@@ -828,6 +838,7 @@ impl Updater {
             }
             match result {
                 Err(problem) => {
+                    observations.push((i, Vec::new()));
                     // As the cold index: the walk row, not parsed, the old
                     // metrics of a known file kept but for the problem.
                     row.flags.insert(NodeFlags::NOT_PARSED);
@@ -854,7 +865,8 @@ impl Updater {
                         },
                     ));
                 }
-                Ok((fp, hash, len, cached, routes)) => {
+                Ok((fp, hash, len, cached, routes, sites)) => {
+                    observations.push((i, sites));
                     stats.files_parsed += 1;
                     if cached {
                         stats.cache_hits += 1;
@@ -973,8 +985,17 @@ impl Updater {
             }
         }
 
+        let mut resource_batch = resources::Batch::default();
+        for (i, sites) in observations {
+            let unit = tree_ref.file_unit[i]
+                .map(|u| self.container_id(tree_ref, &container_rows, true, u));
+            self.resources
+                .replace(&mut resource_batch, ids[i], unit, sites, &mut self.taken);
+        }
         // Symbols of removed files leave the taken set too.
         for id in &removed_files {
+            self.resources
+                .replace(&mut resource_batch, *id, None, Vec::new(), &mut self.taken);
             if self
                 .stored
                 .get(id)
@@ -1002,6 +1023,7 @@ impl Updater {
         // when no link row changes: the measures must read as stale. So
         // does a Rust file that gained or lost inline tests (issue #479).
         entries.finish();
+        self.resources.finish(&mut resource_batch);
         // A registration alone can change unused results and the catalogue
         // without changing any resolver reference.
         let measure_change = if self.link_state.is_some() {
@@ -1087,6 +1109,7 @@ impl Updater {
                 }
             }
             entries.insert(tx)?;
+            resource_batch.write(tx)?;
             if self.text {
                 text::insert(tx, &words)?;
             }
@@ -1122,9 +1145,11 @@ impl Updater {
         // The change for the in-memory graph and for listeners.
         let mut change = GraphChange::default();
         let mut gc = atlas_graph::GraphChange::default();
-        for id in &entries.removed {
+        for id in entries.removed.iter().chain(&resource_batch.removed) {
             self.taken.remove(id);
         }
+        gc.removed.extend(resource_batch.removed);
+        gc.upserted.extend(resource_batch.nodes);
         gc.removed.extend(entries.removed);
         gc.upserted.extend(entries.nodes);
         gc.removed.extend(removed_files.iter().copied());
@@ -1239,6 +1264,7 @@ impl Updater {
             head_moved: false,
             links,
             entry_files: entries.files,
+            resource_sources: resource_batch.sources.into_iter().collect(),
         })
     }
 

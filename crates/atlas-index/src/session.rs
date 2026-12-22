@@ -700,13 +700,19 @@ impl Shared {
                 inner.link_worker = true;
             }
             let applied = (|| {
-                let delta = match &links {
-                    Some(l) => Some(edge_delta(store, &l.written)?),
-                    None if !outcome.entry_files.is_empty() => {
-                        Some(edge_delta(store, &outcome.entry_files)?)
-                    }
-                    None => None,
+                let mut sources = std::mem::take(&mut outcome.resource_sources);
+                let files = links.as_ref().map_or(&outcome.entry_files, |l| &l.written);
+                let changed = if sources.is_empty() {
+                    files
+                } else {
+                    sources.extend_from_slice(files);
+                    sources.sort_unstable();
+                    sources.dedup();
+                    &sources
                 };
+                let delta = (!changed.is_empty())
+                    .then(|| edge_delta(store, changed))
+                    .transpose()?;
                 apply_or_reload(
                     &this.graph,
                     store,
@@ -1305,15 +1311,17 @@ impl Shared {
     }
 }
 
-/// The new outgoing file-grain edges of each file in `files` the store
-/// still holds (story #306).
+/// Outgoing rows of surviving files and resources. A queue can lose a
+/// consumer without any change to the files that send to it.
 fn edge_delta(store: &Store, files: &[atlas_core::NodeId]) -> Result<atlas_graph::EdgeDelta> {
     let mut delta = atlas_graph::EdgeDelta::default();
     for &f in files {
-        if store
-            .node(f)?
-            .is_some_and(|n| n.kind == atlas_core::NodeKind::File)
-        {
+        if store.node(f)?.is_some_and(|n| {
+            matches!(
+                n.kind,
+                atlas_core::NodeKind::File | atlas_core::NodeKind::Resource
+            )
+        }) {
             delta.files.push((f, store.file_edges_from(f)?));
         }
     }

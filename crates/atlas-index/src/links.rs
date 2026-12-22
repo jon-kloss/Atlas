@@ -571,7 +571,7 @@ pub(crate) fn drop_rows_of(store: &mut Store, files: &[NodeId]) -> Result<()> {
 }
 
 /// Delete every row the resolve stage wrote (edges with sites, sites, the
-/// name index), in one transaction; edges with no sites (`ChangesWith`) stay.
+/// name index), in one transaction. Adapter sites and unsited edges stay.
 /// For a run that indexes without links, so nothing of an older run's links
 /// outlives the files it described. Returns the number of files that owned
 /// rows.
@@ -591,10 +591,19 @@ pub fn clear_links(store: &mut Store) -> Result<u64> {
 /// `ref_name`). Rows of deleted files are found by
 /// [`atlas_graph::WriteTx::delete_orphans`].
 pub(crate) fn owners(store: &Store, table: &str) -> Result<Vec<NodeId>> {
+    let filter = if table == "edge_site" {
+        format!(
+            "WHERE NOT EXISTS (SELECT 1 FROM node r WHERE r.id = \
+            CASE WHEN t.src = t.file THEN t.dst ELSE t.src END AND r.kind = {})",
+            NodeKind::Resource.value()
+        )
+    } else {
+        String::new()
+    };
     let mut st = store
         .raw_connection()
         .prepare(&format!(
-            "SELECT DISTINCT n.hash FROM {table} t JOIN node n ON n.id = t.file ORDER BY n.hash"
+            "SELECT DISTINCT n.hash FROM {table} t JOIN node n ON n.id = t.file {filter} ORDER BY n.hash"
         ))
         .map_err(db)?;
     let rows = st.query_map([], |r| r.get::<_, i64>(0)).map_err(db)?;
@@ -630,11 +639,11 @@ pub(crate) fn stored_rows(store: &Store, file: NodeId) -> Result<StoredRows> {
         .prepare_cached(
             "SELECT a.hash, b.hash, s.kind, s.line FROM edge_site s \
              JOIN node a ON a.id = s.src JOIN node b ON b.id = s.dst \
-             WHERE s.file = (SELECT id FROM node WHERE hash = ?1)",
+             WHERE s.file = (SELECT id FROM node WHERE hash = ?1) AND a.kind != ?2 AND b.kind != ?2",
         )
         .map_err(db)?;
     let mut sites = st
-        .query_map([f], |r| {
+        .query_map([f, i64::from(NodeKind::Resource.value())], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, i64>(1)?,
@@ -664,12 +673,12 @@ pub(crate) fn stored_rows(store: &Store, file: NodeId) -> Result<StoredRows> {
         .prepare_cached(
             "SELECT a.hash, b.hash, e.kind, e.confidence, e.count FROM edge e \
              JOIN node a ON a.id = e.src JOIN node b ON b.id = e.dst \
-             WHERE (e.src, e.dst, e.kind) IN (SELECT src, dst, kind FROM edge_site \
+             WHERE a.kind != ?2 AND b.kind != ?2 AND (e.src, e.dst, e.kind) IN (SELECT src, dst, kind FROM edge_site \
              WHERE file = (SELECT id FROM node WHERE hash = ?1))",
         )
         .map_err(db)?;
     let mut edges = st
-        .query_map([f], |r| {
+        .query_map([f, i64::from(NodeKind::Resource.value())], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, i64>(1)?,

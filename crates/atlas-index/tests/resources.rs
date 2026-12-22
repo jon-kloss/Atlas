@@ -17,7 +17,10 @@ const WORKER: &str = r#"import { Worker } from "bullmq";
 new Worker("orders", consume);
 const url = process.env.DB_URL ?? "placeholder";
 function consume() { save(); }
-function save() {}"#;
+function save() {}
+import express from "express";
+const app = express();
+app.post("/work", consume);"#;
 const PRODUCER: &str = r#"import { Queue } from "bullmq";
 import { Pool } from "pg";
 const queue = new Queue("orders");
@@ -162,6 +165,34 @@ fn verify(store: &Store, graph: &Graph, expected: &[&str]) {
     );
 }
 
+fn check_handler(store: &Store) {
+    let path = RepoPath::try_from("shop/worker.ts").unwrap();
+    let file = store.node_by_path(&path, NodeKind::File).unwrap().unwrap();
+    let symbols = store.symbols_of(file.id).unwrap();
+    let handler = symbols.iter().find(|s| s.name == "consume").unwrap();
+    let calls = store
+        .calls_from(handler.id, Confidence::Likely, 10)
+        .unwrap();
+    assert_eq!(calls.ordered.len(), 1);
+    assert_eq!(
+        calls.ordered[0]
+            .position_for(&file.content_hash.unwrap())
+            .unwrap()
+            .0,
+        4
+    );
+
+    let entries = store.entries_of(file.id).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "POST /work");
+    let traffic = store.edges_to(entries[0].id).unwrap();
+    assert_eq!(traffic.len(), 1);
+    assert_eq!(
+        (traffic[0].src, traffic[0].kind),
+        (handler.id, EdgeKind::Receives)
+    );
+}
+
 fn compare(root: &Path, session: &IndexSession, links: bool, expected: &[&str]) {
     session.wait_for_links();
     let mut fresh = Store::in_memory().unwrap();
@@ -173,7 +204,12 @@ fn compare(root: &Path, session: &IndexSession, links: bool, expected: &[&str]) 
     );
     let graph = session.snapshot();
     session
-        .with_store(|store| verify(store, &graph, expected))
+        .with_store(|store| {
+            verify(store, &graph, expected);
+            if links && expected.iter().any(|s| s.starts_with("shop/worker.ts:")) {
+                check_handler(store);
+            }
+        })
         .unwrap();
 }
 
@@ -189,21 +225,7 @@ fn resource_sites_survive_the_resolver_and_its_removal() {
             &Graph::load(&store, Load::Structure).unwrap(),
             INITIAL,
         );
-        let path = RepoPath::try_from("shop/worker.ts").unwrap();
-        let file = store.node_by_path(&path, NodeKind::File).unwrap().unwrap();
-        let symbols = store.symbols_of(file.id).unwrap();
-        let handler = symbols.iter().find(|s| s.name == "consume").unwrap();
-        let calls = store
-            .calls_from(handler.id, Confidence::Likely, 10)
-            .unwrap();
-        assert_eq!(calls.ordered.len(), 1);
-        assert_eq!(
-            calls.ordered[0]
-                .position_for(&file.content_hash.unwrap())
-                .unwrap()
-                .0,
-            4
-        );
+        check_handler(&store);
     }
     clear_links(&mut store).unwrap();
     verify(

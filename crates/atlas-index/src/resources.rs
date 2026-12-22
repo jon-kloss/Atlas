@@ -8,20 +8,61 @@ use std::path::Path;
 
 use atlas_adapt::resource::{Site, extract};
 use atlas_core::{EdgeKind, FileKind, NodeFlags, NodeId, NodeKind, RepoPath, Result};
-use atlas_graph::{EdgeRow, NodeRow, SiteRow, Store};
-use atlas_walk::FileEntry;
+use atlas_graph::{EdgeRow, NodeRow, SiteRow, Store, WriteTx};
+use atlas_walk::{FileEntry, Tree};
 
 use crate::nodes::container_row;
 
+/// Identity and unit of a file in this walk, independent of route rules.
+pub(crate) struct Source<'a> {
+    context: Option<&'a RepoPath>,
+    file: NodeId,
+    path: &'a RepoPath,
+}
+
+impl<'a> Source<'a> {
+    pub fn new(tree: &'a Tree, paths: &'a [RepoPath], ids: &[NodeId], i: usize) -> Self {
+        Self {
+            context: tree.file_unit[i].map(|u| &tree.units[u].root),
+            file: ids[i],
+            path: &paths[i],
+        }
+    }
+
+    pub fn script(&self, f: &FileEntry, bytes: &[u8]) -> Vec<Site> {
+        if !matches!(
+            f.lang,
+            atlas_core::Lang::TypeScript | atlas_core::Lang::Tsx | atlas_core::Lang::JavaScript
+        ) || f.flags.contains(NodeFlags::VIA_LINK)
+        {
+            return Vec::new();
+        }
+        self.extract(bytes)
+    }
+
+    pub fn sql(&self, root: &Path, f: &FileEntry) -> Vec<Site> {
+        sql_bytes(root, f).map_or_else(Vec::new, |bytes| self.extract(&bytes))
+    }
+
+    fn extract(&self, bytes: &[u8]) -> Vec<Site> {
+        sites(
+            self.context.unwrap_or(&RepoPath::root()),
+            self.file,
+            self.path,
+            bytes,
+        )
+    }
+}
+
 /// The script path uses the parse stage's bytes on cache hits and misses.
-pub(crate) fn sites(context: &RepoPath, file: NodeId, path: &RepoPath, bytes: &[u8]) -> Vec<Site> {
+fn sites(context: &RepoPath, file: NodeId, path: &RepoPath, bytes: &[u8]) -> Vec<Site> {
     std::str::from_utf8(bytes).map_or_else(|_| Vec::new(), |s| extract(context, file, path, s))
 }
 
 /// There is no SQL grammar in the parser. Only inspect a bounded regular
 /// file if its bytes still agree with the walk. Leave its parse status,
 /// metrics and parse cache unchanged.
-pub(crate) fn sql_bytes(root: &Path, f: &FileEntry) -> Option<Vec<u8>> {
+fn sql_bytes(root: &Path, f: &FileEntry) -> Option<Vec<u8>> {
     if f.rel_path.extension()? != "sql"
         || !f.parse
         || f.is_symlink
@@ -63,6 +104,7 @@ struct Record {
 #[derive(Default)]
 pub(crate) struct Resources {
     records: BTreeMap<Key, Record>,
+    touched: BTreeSet<Key>,
     by_file: HashMap<NodeId, BTreeSet<Key>>,
 }
 
@@ -73,14 +115,27 @@ pub(crate) struct Batch {
     /// Outgoing rows to refresh in the live graph, including the source
     /// resource of a Receives edge whose consumer changed or disappeared.
     pub sources: BTreeSet<NodeId>,
-    pub files: BTreeMap<NodeId, Rows>,
-    touched: BTreeSet<Key>,
+    files: BTreeMap<NodeId, Rows>,
 }
 
 #[derive(Default)]
-pub(crate) struct Rows {
+struct Rows {
     pub edges: Vec<EdgeRow>,
     pub sites: Vec<SiteRow>,
+}
+
+impl Batch {
+    /// Call after upserting new files and before deleting old ones. A
+    /// deleted file must still have a store number to clear its sites.
+    pub fn write(&self, tx: &mut WriteTx<'_>) -> Result<()> {
+        if !self.nodes.is_empty() {
+            tx.upsert_nodes(&self.nodes)?;
+        }
+        for (&file, rows) in &self.files {
+            tx.replace_resource_edges(file, &rows.edges, &rows.sites)?;
+        }
+        tx.delete_nodes(&self.removed)
+    }
 }
 
 impl Resources {
@@ -114,6 +169,9 @@ impl Resources {
                     owners += 1;
                 }
             }
+            if owners == 0 {
+                state.touched.insert(key.clone());
+            }
             state.records.insert(
                 key,
                 Record {
@@ -142,7 +200,7 @@ impl Resources {
                 let record = self.records.get_mut(&key).expect("known resource");
                 record.owners -= 1;
                 batch.sources.insert(record.id);
-                batch.touched.insert(key);
+                self.touched.insert(key);
             }
         } else if sites.is_empty() {
             return;
@@ -222,7 +280,7 @@ impl Resources {
     }
 
     pub fn finish(&mut self, batch: &mut Batch) {
-        for key in std::mem::take(&mut batch.touched) {
+        for key in std::mem::take(&mut self.touched) {
             if self.records[&key].owners == 0 {
                 let record = self.records.remove(&key).expect("known resource");
                 batch.sources.remove(&record.id);
@@ -260,8 +318,7 @@ mod tests {
                     &path,
                     "app.ts".into(),
                 )])?;
-                tx.upsert_nodes(&first.nodes)?;
-                tx.upsert_edges(&first.files[&file].edges)
+                first.write(tx)
             })
             .unwrap();
         let mut state = Resources::load(&store).unwrap();
