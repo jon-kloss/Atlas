@@ -5,6 +5,7 @@
 
 mod files;
 mod manifest;
+pub mod resource;
 
 use std::collections::BTreeMap;
 use std::path::Path;
