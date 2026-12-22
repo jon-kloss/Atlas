@@ -307,6 +307,7 @@
 }
 .bw-dock,
 .bw-view,
+.bw-map-filter,
 .bw-error {
   position: absolute;
   display: flex;
@@ -320,6 +321,44 @@
 }
 .bw-dock {
   left: 14px;
+}
+.bw-map-filter {
+  top: 66px;
+  left: 14px;
+  max-width: min(420px, calc(100% - 28px));
+  padding: 3px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.bw-map-filter button {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  white-space: nowrap;
+  color: var(--mint);
+}
+.bw-map-filter :is(strong, svg, button:last-child) {
+  flex: none;
+}
+.bw-map-filter strong {
+  font-weight: 600;
+}
+.bw-map-filter span {
+  color: var(--soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The pane floats over the dock in small windows. Keep the filter
+   recovery control on the exposed side, including for zero matches. */
+@media (width < 1200px) {
+  .bw-pane:not(.bw-ask-pane) + .bw-map .bw-map-filter {
+    left: auto;
+    right: 14px;
+    max-width: min(420px, calc(100% - 408px));
+  }
+}
+@container stage (width < 610px) {
+  .bw-map-filter { top: 118px; }
 }
 .bw-dock button,
 .bw-dock .rail-tool {

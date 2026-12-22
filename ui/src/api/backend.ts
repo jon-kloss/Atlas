@@ -164,8 +164,8 @@ export interface ApiBackend extends LinksApi, BriefingApi, IntrosApi {
    * path; `meta.total` counts all of its files (#139).
    */
   listRankedFiles(container: NodeId | null, lens: LensId, blockMap?: boolean): Promise<NodeListFrame>;
-  /** Calibrated lens height and sRGB label for each requested block. */
-  getBlockMetrics(ids: NodeId[], lens: LensId, theme: Theme): Promise<NodeListFrame>;
+  /** Block styles by default. Facts mode returns raw heights and classes. */
+  getBlockMetrics(ids: NodeId[], lens: LensId, theme: Theme, facts?: boolean): Promise<NodeListFrame>;
   /**
    * Search (#424). Names answer on every keystroke; text and topics after a
    * 150 ms pause. A newer request of a kind makes the older one resolve with

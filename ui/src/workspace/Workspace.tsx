@@ -10,7 +10,7 @@ import {
   useActiveTheme,
   useOpenTool,
 } from "../state/selectors";
-import { closeTool, setSearchOpen } from "../state/store";
+import { closeTool, setSearchOpen, toggleTool } from "../state/store";
 import { Inspector } from "../inspector/Inspector";
 import { SearchBox, SearchKey, useSearchReselect } from "../search/SearchBox";
 import { SearchRegion } from "../regions/Regions";
@@ -18,6 +18,7 @@ import { RailButtons, OpenToolPanel } from "../regions/rail/ToolRail";
 import { useCity } from "./useCity";
 import { useBlockFocus } from "./useBlockFocus";
 import { useBlockHistory } from "./useBlockHistory";
+import { LensFilterPanel, useLensFilters } from "./lensFilters";
 import { BlockLegend } from "./BlockLegend";
 import { BlockOutline } from "./BlockOutline";
 import { createScene, type LabelMode, type MapView } from "./scene";
@@ -29,6 +30,8 @@ import { AskAtlas, HeaderAsk, askShortcut } from "./AskAtlas";
 import { usePanelFocus } from "./usePanelFocus";
 import "./workspace.css";
 import "./ask.css";
+
+const pendingMatches = new Set<string>();
 
 const icons = {
   Outline: "M5 3v18M5 6h5m-5 6h5m-5 6h5M11 4h9v4h-9zm0 6h9v4h-9zm0 6h9v4h-9z",
@@ -67,7 +70,12 @@ export default function Workspace({
   const map = useRef<HTMLDivElement>(null),
     scene = useRef<ReturnType<typeof createScene> | null>(null);
   const expected = useRef("");
-  const { active, preview, find, highlighted, files, failed } = useBlockFocus(city);
+  const { active, preview: hovered, find, highlighted, files, failed } = useBlockFocus(city);
+  const filters = useLensFilters({ repo, city, total: result?.total, lens, theme, selectedId: active });
+  // A metrics refresh must not briefly reveal excluded files or allow picks.
+  const matched = filters.loading ? pendingMatches : filters.matched;
+  const hiddenSelection = !!(active && matched && !matched.has(active));
+  const preview = hovered && matched && !matched.has(hovered) ? undefined : hovered;
   const current = active ? city?.byId.get(active) : undefined;
   const [quickAsk, setQuickAsk] = useState(false);
   const askOpener = useRef<HTMLElement | null>(null);
@@ -157,11 +165,11 @@ export default function Workspace({
       investigation.missing();
     });
     const b = city?.byId.get(id);
-    if (b) scene.current?.center(b);
+    if (b && (!matched || matched.has(b.id))) scene.current?.center(b);
   }
   const navigate = useBlockHistory(city, active, select);
   const onSearchCommit = useSearchReselect(selection?.id, () => {
-    if (current) scene.current?.center(current);
+    if (current && !hiddenSelection) scene.current?.center(current);
     show("Inspect");
   });
   const restoreFocus = useRef<string | undefined>(undefined);
@@ -204,7 +212,7 @@ export default function Workspace({
     const instance = scene.current;
     if (!stage || !instance) return;
     const controls = Array.from(stage.querySelectorAll<HTMLElement>(
-      ":scope > :is(.bw-legend, .bw-dock, .bw-view)",
+      ":scope > :is(.bw-legend, .bw-dock, .bw-view, .bw-map-filter)",
     ));
     function measure() {
       instance?.reserve(controls.map((el) =>
@@ -215,26 +223,37 @@ export default function Workspace({
     observer.observe(stage);
     for (const el of controls) observer.observe(el);
     return () => observer.disconnect();
-  }, [city, failure, error]);
+  }, [city, failure, error, filters.editing, page, tool]);
   const route = useMemo(() => (page === "Flows" && !tool ? path.map((b) => b.id) : []), [path, page, tool]);
   const routeConfidence = useMemo(() => path.map((stop) => stop.confidence), [path]);
   const filtered = useMemo(() => {
     if (!city || (page !== "Files" && page !== "Outline")) return [];
-    const all = page === "Files" ? city.blocks.filter((b) => seen.has(b.id)) : city.blocks;
-    return matches(all, filter);
-  }, [city, seen, filter, page]);
+    const eligible = matched || page === "Files"
+      ? city.blocks.filter((b) => (!matched || matched.has(b.id)) && (page !== "Files" || seen.has(b.id)))
+      : city.blocks;
+    return matches(eligible, filter);
+  }, [city, seen, filter, page, matched]);
   const lit = useMemo(() => {
     if (route.length) return new Set<string>();
     if (!tool && page && ["Ask", "Learn", "History"].includes(page))
-      return new Set(hits.map(find).filter((id): id is string => !!id));
+      return new Set(hits.map(find).filter((id): id is string => !!id && (!matched || matched.has(id))));
     if (!tool && filter && (page === "Outline" || page === "Files"))
       return new Set(filtered.map((b) => b.id));
-    return highlighted;
-  }, [route, hits, find, page, tool, filtered, filter, highlighted]);
-  const focus = route.length || lit.size || preview ? undefined : files;
+    return matched ? new Set([...highlighted].filter((id) => matched.has(id))) : highlighted;
+  }, [route, hits, find, page, tool, filtered, filter, highlighted, matched]);
+  const connections = useMemo(() => {
+    if (hiddenSelection) return undefined;
+    if (!matched || !files) return files;
+    return {
+      ...files,
+      incoming: new Set([...files.incoming].filter((id) => matched.has(id))),
+      outgoing: new Set([...files.outgoing].filter((id) => matched.has(id))),
+    };
+  }, [files, matched, hiddenSelection]);
+  const focus = route.length || lit.size || preview ? undefined : connections;
   useEffect(() => {
-    scene.current?.paint({ selection: active, flat: mode === "2d", labels, metrics, route, routeConfidence, lit, preview, ...focus });
-  }, [city, active, mode, labels, metrics, route, routeConfidence, lit, preview, focus]);
+    scene.current?.paint({ selection: active, flat: mode === "2d", labels, metrics, matched, route, routeConfidence, lit, preview, ...focus });
+  }, [city, active, mode, labels, metrics, matched, route, routeConfidence, lit, preview, focus]);
   useEffect(() => {
     scene.current?.preview(preview);
   }, [city, preview]);
@@ -243,7 +262,7 @@ export default function Workspace({
     if (expected.current !== selection.id) show("Inspect");
     expected.current = "";
     const b = active && city?.byId.get(active);
-    if (b) scene.current?.center(b);
+    if (b && !hiddenSelection) scene.current?.center(b);
   }, [selection?.id]);
   useEffect(() => {
     if (code) show("Inspect");
@@ -352,7 +371,7 @@ export default function Workspace({
             </div>
             {tool ? (
               <div className="region-tool-panel">
-                <OpenToolPanel />
+                {tool === "lenses" ? <LensFilterPanel filters={filters} /> : <OpenToolPanel />}
               </div>
             ) : page === "Ask" ? (
               <AskAtlas state={investigation} context={current?.path} pick={inspectResult}
@@ -376,7 +395,7 @@ export default function Workspace({
                     <p>{t.files(filtered.length)}</p>
                     {page === "Outline" ? (
                       <BlockOutline files={filtered} metrics={metrics} heightMeans={info?.heightMeans}
-                        incoming={files?.incoming} outgoing={files?.outgoing} pick={select} />
+                        incoming={connections?.incoming} outgoing={connections?.outgoing} pick={select} />
                     ) : <FileList items={filtered} pick={select} />}
                   </>
                 ) : page === "Flows" ? (
@@ -418,8 +437,34 @@ export default function Workspace({
               <button aria-label={t.zoomOut} onClick={() => scene.current?.zoom(1 / 1.5)}>−</button>
               <button aria-label={t.zoomIn} onClick={() => scene.current?.zoom(1.5)}>+</button>
             </div>
+            {filters.editing && (
+              <div className="bw-map-filter">
+                <button
+                  title={filters.summary}
+                  aria-label={tool === "lenses" ? t.closeFilter : t.editFilter}
+                  aria-expanded={tool === "lenses"}
+                  aria-describedby="bw-filter-count bw-filter-status"
+                  onClick={() => toggleTool("lenses")}
+                >
+                  <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6"
+                    strokeLinejoin="round" aria-hidden="true">
+                    <path d="M2 3h16l-6 7v5l-4 2v-7z" />
+                  </svg>
+                  <strong id="bw-filter-count" role="status">{filters.matched ? t.matchCount(filters.matched.size, filters.mapped)
+                    : filters.active ? t.filterPending : t.finishFilter}</strong>
+                  <span id="bw-filter-status">{hiddenSelection && !filters.loading ? t.selectionHidden
+                    : filters.unknown ? t.missingMeasures(filters.unknown) : filters.summary}</span>
+                </button>
+                <button aria-label={t.clearMapFilter} onClick={() => {
+                  const target = pane.current?.querySelector("button") ??
+                    map.current?.parentElement?.querySelector<HTMLButtonElement>('[data-tool="lenses"]');
+                  target?.focus();
+                  filters.clear();
+                }}>{t.clear}</button>
+              </div>
+            )}
             {city && !failure && !error && (
-              <BlockLegend info={info} files={focus} failed={failed} busy={!metrics} />
+              <BlockLegend info={info} files={focus} failed={failed} busy={!metrics} filtered={!!matched} />
             )}
             {(failure || error || !city?.blocks.length) && (
               <div className="bw-error" role="status">

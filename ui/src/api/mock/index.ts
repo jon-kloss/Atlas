@@ -309,10 +309,11 @@ export function createMockBackend(
       }
       return structuredClone(mockRepoOverview(scenario.nodes, repo.name, scenario.units ?? 3));
     },
-    async getBlockMetrics(ids, lens, theme) {
+    async getBlockMetrics(ids, lens, theme, facts) {
       const state = current();
       if (state.repo == null) throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
-      return mockBlockMetrics(scenario.nodes, ids, lens, theme, state.timeWindow, connectedPhase(state.links.phase), links, scenario.manyImports);
+      return mockBlockMetrics(scenario.nodes, ids, lens, theme, state.timeWindow,
+        connectedPhase(state.links.phase), links, scenario.manyImports, facts ? state : undefined);
     },
     async listRankedFiles(container, lens, blockMap) {
       if (current().repo == null) {

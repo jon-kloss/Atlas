@@ -1598,7 +1598,7 @@ fn block_flags(m: &Main, id: NodeId) -> u8 {
     let paths = nodes::SharedPaths::default();
     paths.set(m.lookup.clone().unwrap());
     let rows = paths
-        .block_metrics(&[id], LensId::Size, atlas_api::Theme::Blueprint)
+        .block_metrics(&[id], LensId::Size, atlas_api::Theme::Blueprint, false)
         .unwrap();
     let meta = NodeListMeta {
         total: 1,
@@ -1608,6 +1608,33 @@ fn block_flags(m: &Main, id: NodeId) -> u8 {
     let (_, decoded) = decode_node_list(&bytes).unwrap();
     assert_eq!(decoded[0].id, id.0);
     decoded[0].flags
+}
+
+fn filter_fact(m: &Main, id: NodeId, lens: LensId) -> atlas_api::frame::NodeRow {
+    use crate::api::NodePaths;
+
+    let paths = nodes::SharedPaths::default();
+    paths.set(m.lookup.clone().unwrap());
+    let ids = [row("gone.rs").id, id];
+    let mut rows = paths
+        .block_metrics(&ids, lens, atlas_api::Theme::Night, true)
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, id.0);
+    rows.pop().unwrap()
+}
+
+#[test]
+fn filter_facts_return_raw_values_and_skip_missing_ids() {
+    let (_tmp, _root, _cache, m, _ctl) = open_with_live(11);
+    let id = row(&fake_path(4)).id;
+    let size = filter_fact(&m, id, LensId::Size);
+    assert_eq!(size.flags, 1);
+    assert_eq!(size.value, 14.0);
+    assert_eq!(filter_fact(&m, id, LensId::Language).name, "Rust");
+    for lens in [LensId::Custom, LensId::Complexity, LensId::Churn] {
+        assert_eq!(filter_fact(&m, id, lens).flags, 0);
+    }
 }
 
 /// #444: when a measure run lands, the shown lens is sent to the scene
@@ -1620,6 +1647,9 @@ fn new_measures_reach_the_lenses() {
     let id = row(&fake_path(4)).id;
     assert!(m.spots.is_empty());
     assert_eq!(block_flags(&m, id), 0);
+    let before_measure = filter_fact(&m, id, LensId::Cycles);
+    assert_eq!(before_measure.flags, 0);
+    assert!(before_measure.name.is_empty());
     assert!(!label(&m, LabelKind::District, 0).1.is_empty());
     let mut modules: Vec<_> = (0..3).map(|i| label(&m, LabelKind::Module, i).1).collect();
     modules.sort();
@@ -1650,6 +1680,11 @@ fn new_measures_reach_the_lenses() {
     let spot = m.spots[0];
     assert_eq!(spot.flags, 0x30);
     assert_eq!(block_flags(&m, id), 0x30);
+    let after_measure = filter_fact(&m, id, LensId::Cycles);
+    assert_eq!(after_measure.flags, 1);
+    assert_eq!(after_measure.value, 0.0);
+    assert_eq!(after_measure.name, "Not in a cycle");
+    assert_eq!(filter_fact(&m, id, LensId::Structure).value, 6.0);
     let file = label(&m, LabelKind::File, spot.file);
     assert_eq!(file, (id, "f4.rs".to_owned()));
 

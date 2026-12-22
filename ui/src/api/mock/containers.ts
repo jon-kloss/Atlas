@@ -5,7 +5,7 @@
 import { sampleColours } from "./fixturePalette.ts";
 import { mockEdges } from "./links.ts";
 import type { LinksApi } from "../links.ts";
-import type { LensId, NodeRef, Overview, Theme, TimeWindow } from "../bindings.ts";
+import type { LensId, NodeRef, Overview, Snapshot, Theme, TimeWindow } from "../bindings.ts";
 import type { NodeListFrame } from "../frame.ts";
 
 export const SMALL_REGION: NodeRef = { id: "0000000000000008", kind: "region", name: "", path: null };
@@ -166,14 +166,19 @@ export async function mockBlockMetrics(
   connected: boolean,
   links: LinksApi,
   manyImports = false,
+  facts?: Snapshot,
 ): Promise<NodeListFrame> {
   const files = filesOf(all, SMALL_REGION, true);
   const n = files.length;
   const incoming = new Uint32Array(n);
   const outgoing = new Uint32Array(n);
   if (connected && lens === "dependencies") {
+    const pairs = new Set<number>();
     for (const e of mockEdges(n, manyImports)) {
       if (e.confidence === "possible" || !["imports", "calls", "usesType", "inherits"].includes(e.kind)) continue;
+      const key = e.src * n + e.dst;
+      if (pairs.has(key)) continue;
+      pairs.add(key);
       incoming[e.dst]++;
       outgoing[e.src]++;
     }
@@ -211,47 +216,62 @@ export async function mockBlockMetrics(
     const folder = f.path.split("/")[0];
     if (!units.has(folder)) units.set(folder, units.size % palette.length);
   }
-  function style(i: number): [number, string] {
+  // Keep raw and rendered values on the same scale and evidence.
+  function measure(i: number): [raw: number, max: number, color: string, category?: string] {
     const { id, lines, path, lang } = files[i];
     switch (lens) {
       case "structure":
         // In mockEdges the first n-1 files form one ring, the last is isolated.
-        return [connected && n > 2 && i < n - 1 ? 1 : 0, palette[units.get(path.split("/")[0]) ?? 0]];
+        return [connected && n > 2 && i < n - 1 ? n - 2 : 0, n - 2, palette[units.get(path.split("/")[0]) ?? 0]];
       case "size":
-        return [scale(lines, 420), ramp(lines, 420)];
+        return [lines, 420, ramp(lines, 420)];
       case "dependencies":
-        return [scale(incoming[i], fanIn), ramp(outgoing[i], fanOut, true)];
+        return [incoming[i], fanIn, ramp(outgoing[i], fanOut, true)];
       case "cycles":
-        return [scale(cycles.get(id) ?? 0, n), cycles.has(id) ? sampleColours.vermilion : quiet];
+        return [cycles.get(id) ?? 0, n, cycles.has(id) ? sampleColours.vermilion : quiet,
+          cycles.has(id) ? "In a cycle" : "Not in a cycle"];
       case "unused": {
         const row = unused.get(id);
-        return [scale(row?.count ?? 0, 120), !row ? quiet : row.level === "unused" ? sampleColours.vermilion : sampleColours.peach];
+        return [row?.count ?? 0, 120, !row ? quiet : row.level === "unused" ? sampleColours.vermilion : sampleColours.peach,
+          !row ? "In use" : row.level === "unused" ? "Unused" : "Possibly unused"];
       }
-      case "language":
-        return [scale(lines, 420), lang === "Rust" ? sampleColours.orange : lang === "Python" ? sampleColours.blue : /[.]tsx?$/.test(path) ? sampleColours.sky : quiet];
+      case "language": {
+        const category = /[.]tsx?$/.test(path) ? "TypeScript" : /[.]jsx?$/.test(path) ? "JavaScript" : lang;
+        const color = lang === "Rust" ? sampleColours.orange : lang === "Python" ? sampleColours.blue :
+          category === "TypeScript" ? sampleColours.sky : quiet;
+        return [lines, 420, color, category];
+      }
       case "churn": {
         const commits = (i + 1) % { days30: 4, days90: 8, days365: 16, all: 24 }[window];
-        return [scale(commits * (i % 27 + 1), 621), ramp(commits, 23)];
+        return [commits * (i % 27 + 1), 621, ramp(commits, 23)];
       }
       case "age":
-        return [scale(i % 1460 + 10, 1470), ramp(i % 1460, 1460)];
+        return [i % 1460 + 10, 1470, ramp(i % 1460, 1460)];
       case "owners":
-        return [scale(i % 4 + 1, 4), palette[i % 3]];
+        return [i % 4 + 1, 4, palette[i % 3]];
       case "knowledgeRisk":
-        return [scale(lines / (i % 4 + 1), 420), ramp(100 / (i % 4 + 1), 100, true)];
+        return [Math.round(lines / (i % 4 + 1)), 420, ramp(100 / (i % 4 + 1), 100, true)];
       case "complexity":
-        return [scale(i % 8 + 1, 8), ramp(i % 48 + 1, 48, true)];
+        return [i % 8 + 1, 8, ramp(i % 48 + 1, 48, true)];
       case "publicApi":
-        return [scale(i % 3, 2), i % 3 ? sampleColours.blue : quiet];
+        return [i % 3, 2, i % 3 ? sampleColours.blue : quiet, i % 3 ? "Exports symbols" : "Internal"];
       case "custom":
-        return [0, quiet];
+        return [0, 1, quiet];
     }
   }
+  const available = !facts || (
+    ["structure", "dependencies", "cycles", "unused"].includes(lens) ? connected && facts.links.measuresCurrent :
+    ["churn", "age", "owners"].includes(lens) ? ["ready", "blaming"].includes(facts.history.phase) :
+    lens === "knowledgeRisk" ? facts.history.phase === "ready" :
+    lens !== "custom"
+  );
   const rows = ids.flatMap((id) => {
     const i = byId.get(id);
     if (i == null) return [];
-    const [value, name] = style(i);
-    return [{ id, value, name, kind: "file" as const, flags: 0 }];
+    const [raw, max, color, category = ""] = measure(i);
+    const value = facts ? (available ? raw : 0) : scale(raw, max);
+    const name = facts ? (available ? category : "") : color;
+    return [{ id, value, name, kind: "file" as const, flags: facts && available ? 1 : 0 }];
   });
-  return { meta: { total: rows.length, valueUnit: "normalised height" }, rows };
+  return { meta: { total: rows.length, valueUnit: facts ? HEIGHT_UNIT[lens] : "normalised height" }, rows };
 }

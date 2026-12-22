@@ -193,12 +193,13 @@ pub trait NodePaths: Send + Sync {
     ) -> Result<(Vec<crate::repo::overview::containers::Ranked>, u32), ApiError> {
         Err(ApiError::new(ErrorCode::NotFound, "the index is not ready"))
     }
-    /// Display values for the requested file ids, in request order.
+    /// Display values or raw filter facts for file ids in request order.
     fn block_metrics(
         &self,
         _ids: &[atlas_core::NodeId],
         _lens: atlas_api::LensId,
         _theme: atlas_api::Theme,
+        _facts: bool,
     ) -> Result<Vec<NodeRow>, ApiError> {
         Err(ApiError::new(ErrorCode::NotFound, "the map is not ready"))
     }
@@ -475,6 +476,8 @@ pub async fn list_ranked_files<R: Runtime>(
 /// x-atlas-view header is a JSON pair [lens, theme]. Each nodeList row
 /// carries the sRGB colour label (#RRGGBB) and normalised block height.
 /// Flags match BuildingFlags: bit 4 is a hub and bit 5 is a landmark.
+/// With x-atlas-facts: 1, return the raw lens height in its original units
+/// (bit 0 set when known) and the class name, empty for no known class.
 #[tauri::command]
 pub async fn get_block_metrics<R: Runtime>(
     app: tauri::AppHandle<R>,
@@ -487,6 +490,10 @@ pub async fn get_block_metrics<R: Runtime>(
             serde_json::from_slice::<(atlas_api::LensId, atlas_api::Theme)>(header.as_bytes()).ok()
         })
         .ok_or_else(|| ApiError::new(ErrorCode::Refused, "expected a lens and theme"))?;
+    let facts = request
+        .headers()
+        .get("x-atlas-facts")
+        .is_some_and(|v| v.as_bytes() == b"1");
     let body = request_bytes(request.body())?;
     let (chunks, rest) = body.as_chunks::<8>();
     if !rest.is_empty() || chunks.len() > atlas_api::overview::BLOCK_MAP_MAX {
@@ -501,10 +508,14 @@ pub async fn get_block_metrics<R: Runtime>(
         .collect();
     let paths = node_paths(&app)?;
     let bytes = tauri::async_runtime::spawn_blocking(move || {
-        let rows = paths.block_metrics(&ids, lens, theme)?;
+        let rows = paths.block_metrics(&ids, lens, theme, facts)?;
         let meta = NodeListMeta {
             total: u32::try_from(rows.len()).unwrap_or(u32::MAX),
-            value_unit: "normalised height".into(),
+            value_unit: if facts {
+                crate::repo::scene_lens(lens).def().height_unit.into()
+            } else {
+                "normalised height".into()
+            },
         };
         encode_node_list(&meta, &rows).map_err(internal)
     })

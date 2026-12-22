@@ -21,7 +21,8 @@ export function usePanelFocus(
     const overlay = window.matchMedia("(width < 1200px)");
     function focusPanel() {
       const fromAsk = name === "Inspect" && document.activeElement === askTrigger.current;
-      if (!panel || (!overlay.matches && !input && !fromAsk) || panel.contains(document.activeElement)) return;
+      const fromLenses = name === "lenses" && document.activeElement?.matches(":focus-visible");
+      if (!panel || (!overlay.matches && !input && !fromAsk && !fromLenses) || panel.contains(document.activeElement)) return;
       if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body)
         previous.current = document.activeElement;
       (input ?? panel.querySelector("button"))?.focus();

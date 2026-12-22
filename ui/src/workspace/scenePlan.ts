@@ -13,6 +13,8 @@ type View = Point & { zoom: number; yaw: number; pitch: number };
 export type MapView = View & { anchor?: string; origin?: Point };
 export type LabelMode = "Auto" | "Files" | "Folders" | "Off";
 export type Display = {
+  /** No set means no filter. An empty set intentionally hides every block. */
+  matched?: ReadonlySet<string>;
   selection?: string;
   flat: boolean;
   labels: LabelMode;
@@ -107,6 +109,11 @@ export function tileTree(city: City): Tile | undefined {
 export function styleTree(t: Tile, display: Display, route: Set<string>) {
   if (!t.children) {
     const id = t.sample.id;
+    t.count = !display.matched || display.matched.has(id) ? 1 : 0;
+    if (!t.count) {
+      t.hasLandmark = t.hasHub = false;
+      return;
+    }
     const metric = display.metrics?.get(id);
     t.hasLandmark = !!metric?.landmark;
     // A landmark that is also a hub carries both on one button.
@@ -117,20 +124,27 @@ export function styleTree(t: Tile, display: Display, route: Set<string>) {
       display.incoming?.has(id) ? PRIORITY.incoming : display.outgoing?.has(id) ? PRIORITY.outgoing : PRIORITY.normal;
     return;
   }
-  let best = t.children[0];
+  // Keep the original plot coordinates and tree. Only matching children
+  // contribute to aggregate labels, colour, priority and silhouette.
+  let best: Tile | undefined;
+  t.count = 0;
   t.height = 0;
   t.hasLandmark = t.hasHub = false;
   for (const child of t.children) {
     styleTree(child, display, route);
+    if (!child.count) continue;
+    t.count += child.count;
     t.hasLandmark ||= !!child.hasLandmark;
     t.hasHub ||= !!child.hasHub;
     t.height = Math.max(t.height, child.height);
-    if (child.priority > best.priority || (child.priority === best.priority &&
+    if (!best || child.priority > best.priority || (child.priority === best.priority &&
         metricHeight(child.sample, display) > metricHeight(best.sample, display)))
       best = child;
   }
-  t.sample = best.sample;
-  t.priority = best.priority;
+  if (best) {
+    t.sample = best.sample;
+    t.priority = best.priority;
+  }
 }
 
 // Orthographic projection of each box onto the two viewport axes. Include
@@ -201,12 +215,13 @@ export function offerLabels(
 // Refine breadth first. Keep a parent in place when splitting it would
 // exceed the budget, so no branch is silently truncated at the limit.
 export function frameTiles(root: Tile, visible: Visible, unit: number) {
-  const queue = visible(root) ? [root] : [];
+  const inView = (t: Tile) => t.count > 0 && visible(t);
+  const queue = inView(root) ? [root] : [];
   const drawn: Tile[] = [];
   for (let i = 0; i < queue.length; i++) {
     const t = queue[i];
-    if (t.children && Math.max(t.width, t.depth) * unit > 12) {
-      const parts = t.children.filter(visible);
+    if (t.children && (t.count === 1 || Math.max(t.width, t.depth) * unit > 12)) {
+      const parts = t.children.filter(inView);
       if (drawn.length + queue.length - i - 1 + parts.length <= MAX_BUILDINGS) {
         queue.push(...parts);
         continue;
@@ -220,7 +235,7 @@ export function frameTiles(root: Tile, visible: Visible, unit: number) {
 export function visibleIds(root: Tile, visible: Visible) {
   const ids = new Set<string>();
   function visit(t: Tile) {
-    if (!visible(t)) return;
+    if (!t.count || !visible(t)) return;
     if (t.children) t.children.forEach(visit);
     else ids.add(t.sample.id);
   }
@@ -268,14 +283,16 @@ function bundle(lines: Ribbon[], budget: number, byFolder: boolean) {
 
 export function ribbons(city: City, options: Display) {
   const path: Ribbon[] = [];
+  const shown = (id: string) => !options.matched || options.matched.has(id) ? city.byId.get(id) : undefined;
   const start = routeStart(options, MAX_RIBBONS + 1);
   const end = Math.min(options.route.length, start + MAX_RIBBONS + 1);
   for (let i = start + 1; i < end; i++) {
-    const from = city.byId.get(options.route[i - 1]), to = city.byId.get(options.route[i]);
+    // Never splice a new link across an excluded intermediate stop.
+    const from = shown(options.route[i - 1]), to = shown(options.route[i]);
     if (from && to && from !== to)
       path.push({ from, to, kind: "route", confidence: options.routeConfidence?.[i] ?? undefined });
   }
-  const selected = options.selection && city.byId.get(options.selection);
+  const selected = options.selection && shown(options.selection);
   const budget = MAX_RIBBONS - path.length;
   if (!selected || !budget) return path;
   let lines: Ribbon[] = [];
@@ -284,7 +301,7 @@ export function ribbons(city: City, options: Display) {
   for (;;) {
     const source = incoming?.next().value, target = outgoing?.next().value;
     if (!source && !target) break;
-    const from = source && city.byId.get(source), to = target && city.byId.get(target);
+    const from = source && shown(source), to = target && shown(target);
     if (from && from !== selected)
       lines.push({ from, to: selected, kind: "incoming", confidence: options.incomingConfidence?.get(from.id) });
     if (to && to !== selected)

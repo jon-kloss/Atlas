@@ -11,6 +11,53 @@ import {
 const row = (i: number, folder = "lib") => ({ path: folder + "/file" + i, id: String(i), value: i });
 const defaults: Display = { flat: false, labels: "Auto", route: [], lit: new Set() };
 
+test("filtering preserves the city and removes hidden files from aggregates, labels and picks", () => {
+  const city = layoutCity([row(1), row(2), row(3), row(4)]);
+  const tree = tileTree(city)!;
+  const saved = saveLayout(city);
+  const all = () => true;
+  const metrics = new Map([["1", { height: 42, color: "#555", landmark: true, hub: true }]]);
+  for (const flat of [false, true]) {
+    const matched = new Set(["2", "4"]);
+    styleTree(tree, { ...defaults, flat, metrics, matched, selection: "1" }, new Set(["3"]));
+    assert.equal(tree.count, 2);
+    assert.equal(tree.priority, 0);
+    assert.ok(matched.has(tree.sample.id));
+    assert.equal(tree.hasLandmark, false);
+    assert.ok(tree.height < 42);
+    assert.deepEqual(visibleIds(tree, all), matched);
+    const tiles = frameTiles(tree, all, 50);
+    assert.deepEqual(new Set(tiles.map(t => t.sample.id)), matched);
+    const labels: string[] = [];
+    offerLabels(tiles, all, "Files", 50, t => labels.push(t.sample.id), () => false);
+    assert.deepEqual(new Set(labels), matched);
+    styleTree(tree, { ...defaults, flat, matched: new Set(["3"]) }, new Set());
+    const distant = frameTiles(tree, all, 0.1);
+    assert.equal(distant.length, 1);
+    assert.equal(distant[0].children, undefined);
+    assert.equal(distant[0].sample.id, "3");
+    styleTree(tree, { ...defaults, flat, matched: new Set() }, new Set());
+    assert.deepEqual(frameTiles(tree, all, 50), []);
+    assert.equal(visibleIds(tree, all).size, 0);
+    styleTree(tree, { ...defaults, flat, metrics }, new Set());
+    assert.equal(tree.count, 4);
+    assert.equal(tree.hasLandmark, true);
+    assert.equal(saveLayout(city), saved);
+  }
+});
+
+test("a filter hides connection endpoints and never jumps a missing route stop", () => {
+  const city = layoutCity([row(1), row(2), row(3), row(4)]);
+  const options = {
+    ...defaults, matched: new Set(["1", "3", "4"]), selection: "1",
+    route: ["1", "2", "3", "4"], incoming: new Set(["2", "3"]), outgoing: new Set(["2", "4"]),
+  };
+  assert.deepEqual(ribbons(city, options).map(l => [l.kind, l.from.id, l.to.id]), [
+    ["route", "3", "4"], ["incoming", "3", "1"], ["outgoing", "1", "4"],
+  ]);
+  assert.deepEqual(ribbons(city, { ...options, selection: "2", route: [] }), []);
+});
+
 test("overview marks follow measured file ids even inside a group and clear on refresh", () => {
   const city = layoutCity([row(1), row(2), row(3)]);
   const metric = { height: 1, color: "#000", landmark: false, hub: false };
