@@ -3,6 +3,8 @@
 //! captured factory against a value import and the handler against a
 //! module-level definition. Unproven bindings do not create entries.
 
+mod flask;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
@@ -29,7 +31,10 @@ pub fn builtins() -> &'static Catalogue {
         };
     }
     static PACKS: LazyLock<Catalogue> = LazyLock::new(|| Catalogue {
-        adapters: vec![pack!("express.toml", "express.scm")],
+        adapters: vec![
+            pack!("express.toml", "express.scm"),
+            pack!("flask.toml", "flask.scm"),
+        ],
         diagnostics: Vec::new(),
     });
     &PACKS
@@ -210,6 +215,12 @@ pub fn routes(catalogue: &Catalogue, input: RouteSource<'_>) -> Vec<Route> {
             continue;
         };
         let root = tree.root_node();
+        // Flask captures the decorator as @target and resolves verbs and
+        // blueprint mounts there. Project rules keep the standard contract.
+        if adapter.origin == Origin::BuiltIn && lang == Lang::Python && adapter.name == "flask" {
+            flask::collect(adapter, root, source, &mut out);
+            continue;
+        }
         let bindings = Bindings::read(root, source, &adapter.import);
         if bindings.factories.is_empty() {
             continue;

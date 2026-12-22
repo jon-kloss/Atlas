@@ -1,16 +1,49 @@
-use atlas_adapt::{Route, RouteSource, builtins, routes};
+use atlas_adapt::{Catalogue, Route, RouteSource, builtins, load, routes};
 use atlas_core::Lang;
 
-fn inspect(source: &str) -> Vec<Route> {
-    let input = RouteSource {
+const HOME: &str =
+    "from flask import Flask\napp = Flask(__name__)\n@app.get('/')\ndef home(): pass\n";
+
+fn input(source: &str) -> RouteSource<'_> {
+    RouteSource {
         lang: Lang::Python,
         bytes: source.as_bytes(),
         unit_path: b"service.py",
         unit_name: None,
         manifest_kind: None,
         imports: &[],
-    };
-    routes(builtins(), input)
+    }
+}
+
+fn inspect(source: &str) -> Vec<Route> {
+    routes(builtins(), input(source))
+}
+
+#[test]
+fn flask_binding_requires_an_enabled_builtin() {
+    assert_eq!(inspect(HOME).len(), 1);
+    assert!(routes(&Catalogue::default(), input(HOME)).is_empty());
+
+    let repo = tempfile::tempdir().unwrap();
+    let dir = repo.path().join(".atlas/adapters");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("flask.toml"),
+        include_str!("../builtins/flask.toml"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("flask.scm"), include_str!("../builtins/flask.scm")).unwrap();
+    let project = load(None, Some(repo.path()));
+    assert_eq!(project.adapters.len(), 1);
+    assert!(routes(&project, input(HOME)).is_empty());
+}
+
+#[test]
+fn unrelated_syntax_damage_preserves_intact_registrations() {
+    let entries = inspect(HOME);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(inspect(&format!("{HOME}broken =\n")), entries);
+    assert!(inspect(&HOME.replace("pass", "broken =")).is_empty());
 }
 
 #[test]
@@ -33,8 +66,9 @@ app.register_blueprint(bp, name="admin", url_prefix="/admin/")
         end_line: 5,
         handler_line: 5,
     });
-    assert_eq!(inspect(source), expected);
-    assert_eq!(inspect(source), expected);
+    let entries = inspect(source);
+    assert_eq!(entries, expected);
+    assert_eq!(inspect(source), entries);
 }
 
 #[test]

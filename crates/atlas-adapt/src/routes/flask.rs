@@ -234,6 +234,8 @@ impl<'s> Module<'s> {
                     .is_some_and(|p| p.kind() == "expression_statement");
             let mut descend = true;
             match node.kind() {
+                // Discard damaged evidence without losing intact siblings.
+                _ if cursor.depth() == 1 && node.has_error() => descend = false,
                 "import_statement" | "import_from_statement" => {
                     if node
                         .named_children(&mut node.walk())
@@ -340,6 +342,7 @@ pub(super) fn collect(adapter: &Adapter, root: Node<'_>, source: &[u8], out: &mu
                 && let Some(path) = capture("path").and_then(|n| literal(n, source))
                 && let Some(handler) = text("handler")
                 && let Some(definition) = capture("resource")
+                && !definition.has_error()
                 && let Some(verbs) = text("method").and_then(|v| methods(v, args, source))
             {
                 for path in scope.paths(receiver, decorator.start_byte(), path) {
