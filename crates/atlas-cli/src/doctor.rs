@@ -509,6 +509,7 @@ fn framework_adapters(path: &Path) -> Section {
         return Section::unavailable("cannot resolve repository root");
     };
     let catalogue = atlas_adapt::builtin_catalogue().with_project(&root);
+    let warnings = catalogue.project_http_warnings();
     let mut lines = Vec::new();
     let mut enabled = Vec::new();
     let mut diagnostics = Vec::new();
@@ -525,7 +526,7 @@ fn framework_adapters(path: &Path) -> Section {
     if enabled.is_empty() {
         lines.push("no enabled adapters".into());
     }
-    for issue in catalogue.diagnostics {
+    for issue in catalogue.diagnostics.into_iter().chain(warnings) {
         let source = origin(issue.origin);
         lines.push(format!("{source} {}: {}", issue.file, issue.message));
         diagnostics.push(json!({

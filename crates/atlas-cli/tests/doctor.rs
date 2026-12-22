@@ -421,3 +421,56 @@ fn framework_validation_follows_the_selected_root_only() {
         "broken.toml"
     );
 }
+
+#[test]
+fn doctor_identifies_missing_http_bindings_without_disabling_siblings() {
+    let e = env();
+    let dir = e.repo.join(".atlas/adapters");
+    fs::create_dir_all(&dir).unwrap();
+    let manifest = r#"
+        [adapter]
+        name = "board"
+        language = "typescript"
+        detect = { import = "board" }
+        [[entry_point]]
+        kind = "http_route"
+        query = "valid.scm"
+        [[entry_point]]
+        kind = "http_route"
+        query = "partial.scm"
+    "#;
+    fs::write(dir.join("board.toml"), manifest).unwrap();
+    let query = include_str!("../../../docs/project-adapters.md")
+        .split_once("```scheme\n")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0;
+    fs::write(dir.join("valid.scm"), query).unwrap();
+    let partial = format!(
+        "{}\n{}",
+        query.replace("@name", ""),
+        query.replace("@target", "")
+    );
+    fs::write(dir.join("partial.scm"), partial).unwrap();
+    let report = doctor_json(&e);
+    let section = &report["framework_adapters"];
+    assert!(
+        section["enabled"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["file"] == "board.toml")
+    );
+    let issues = section["diagnostics"].as_array().unwrap();
+    assert_eq!(issues.len(), 2);
+    let text = String::from_utf8(doctor(&e, &[]).stdout).unwrap();
+    for (i, capture) in ["@name", "@target"].into_iter().enumerate() {
+        let message = issues[i]["message"].as_str().unwrap();
+        assert_eq!(issues[i]["file"], "board.toml");
+        assert!(message.starts_with(&format!("entry_point[1] partial.scm pattern {i} ")));
+        assert!(message.ends_with(capture));
+        assert!(text.contains(&format!("project board.toml: {message}")));
+    }
+}

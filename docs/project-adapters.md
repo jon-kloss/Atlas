@@ -72,6 +72,8 @@ starting with `/`. A dynamic path or an unresolved handler gives no entry.
 
 Every `http_route` pattern must capture method, path and handler.
 For the HTTP binder above, also capture target and name, once each.
+Doctor warns when either is missing from a project HTTP pattern. Other
+patterns in the same manifest can still create entries.
 Use `#eq?` or `#any-of?` to narrow matches. Unknown captures, custom
 predicates and directives reject the manifest.
 

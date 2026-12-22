@@ -1,10 +1,10 @@
 //! Resolve exactly one component per openat, relative to a held directory.
 //! A directory rename cannot redirect a later open through a new symlink.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
-use std::os::unix::ffi::OsStringExt;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use rustix::fs::{Dir, Mode, OFlags, open, openat};
@@ -36,9 +36,9 @@ impl Directory {
         let mut names = Vec::new();
         for entry in Dir::read_from(&self.0)? {
             let entry = entry?;
-            let bytes = entry.file_name().to_bytes();
-            if bytes.ends_with(b".toml") {
-                names.push(OsString::from_vec(bytes.to_vec()));
+            let name = OsStr::from_bytes(entry.file_name().to_bytes());
+            if super::is_manifest(name) {
+                names.push(name.to_owned());
             }
         }
         Ok(names)

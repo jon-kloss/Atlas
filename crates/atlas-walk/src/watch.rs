@@ -35,6 +35,27 @@ use crate::rules::WalkRules;
 /// The repository's Atlas settings, relative to the root.
 const CONFIG_PATH: &str = ".atlas/atlas.toml";
 
+// Native event spelling can differ from lookup spelling. Only broaden
+// the rescan signal on platforms with case-insensitive volumes. Keep
+// every actual path (including manifest and query names) untouched.
+fn project_path(rel: &Path, fixed: &str, descendants: bool) -> bool {
+    let mut components = rel.iter();
+    for expected in Path::new(fixed).iter() {
+        let Some(actual) = components.next() else {
+            return false;
+        };
+        let matches = if cfg!(any(windows, target_os = "macos")) {
+            actual.eq_ignore_ascii_case(expected)
+        } else {
+            actual == expected
+        };
+        if !matches {
+            return false;
+        }
+    }
+    descendants || components.next().is_none()
+}
+
 /// Changes are collected for this long after the first one (SDD 18.2).
 pub const BATCH_WINDOW: Duration = Duration::from_millis(50);
 
@@ -450,7 +471,8 @@ impl Window {
                     // Windows can report a moved-out directory as an
                     // untyped removal, with no child events.
                     let structural = structural
-                        || (rel == Path::new(".atlas") && matches!(ev.kind, EventKind::Remove(_)));
+                        || (matches!(ev.kind, EventKind::Remove(_))
+                            && project_path(&rel, ".atlas", false));
                     if rename(RenameMode::From) {
                         self.rename_from = Some(rel.clone());
                     }
@@ -491,8 +513,8 @@ impl Window {
         // Resolve a project change through the guarded reader. Probing
         // individual paths could follow a newly substituted parent link.
         let reload = self.touched.iter().any(|(rel, touch)| {
-            rel == Path::new(CONFIG_PATH)
-                || (rel == Path::new(".atlas") && (touch.structural || touch.dir_hint))
+            project_path(rel, CONFIG_PATH, false)
+                || ((touch.structural || touch.dir_hint) && project_path(rel, ".atlas", false))
         });
         if reload {
             filter.rules = Arc::new(filter.rules.reloaded());
@@ -502,7 +524,7 @@ impl Window {
             || self
                 .touched
                 .keys()
-                .any(|rel| rel.starts_with(".atlas/adapters"))
+                .any(|rel| project_path(rel, ".atlas/adapters", true))
         {
             b.rescan = vec![RepoPath::root()];
             return Some(b);
@@ -1031,6 +1053,29 @@ mod tests {
         let b = run(evs, &p, &mut f).unwrap();
         assert_eq!(b.changed, rps(&["keep.rs"]));
         assert_eq!(b.removed, vec![]);
+    }
+
+    #[test]
+    fn mixed_case_configuration_events_only_broaden_the_rescan_signal() {
+        let mut filter = filter_with(&[], &[]);
+        for path in [
+            ".atlas/ATLAS.TOML",
+            ".atlas/Adapters/board.scm",
+            ".ATLAS/adapters/board.toml",
+        ] {
+            let batch = run(
+                vec![modify(path)],
+                &probe(&[(path, Entry::File)]),
+                &mut filter,
+            );
+            let rescanned = batch.is_some_and(|b| b.rescan == [RepoPath::root()]);
+            assert_eq!(rescanned, cfg!(any(windows, target_os = "macos")), "{path}");
+        }
+        assert!(!project_path(
+            Path::new(".atlas/Adapters-other/q.scm"),
+            ".atlas/adapters",
+            true
+        ));
     }
 
     #[test]

@@ -44,11 +44,14 @@ fn open_error(e: io::Error) -> String {
     format!("cannot open ({}), links are not allowed", e.kind())
 }
 
+fn is_manifest(name: &OsStr) -> bool {
+    Path::new(name).extension() == Some(OsStr::new("toml"))
+}
+
 pub fn manifests(dir: &Directory) -> Result<Vec<OsString>, String> {
     let mut names = dir
         .names()
         .map_err(|e| format!("cannot list ({})", e.kind()))?;
-    names.retain(|name| Path::new(name).extension() == Some(OsStr::new("toml")));
     names.sort();
     Ok(names)
 }
@@ -212,20 +215,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn polling_includes_query_paths_from_positional_rules() {
+    fn polling_includes_named_and_positional_queries_from_both_kinds() {
         let repo = tempdir().unwrap();
         let dir = repo.path().join(".atlas/adapters");
         fs::create_dir_all(&dir).unwrap();
-        fs::write(
-            dir.join("routes.toml"),
-            "entry_point = [['http_route', 'board.scm']]",
-        )
-        .unwrap();
         let query = dir.join("board.scm");
-        fs::write(&query, "(identifier)").unwrap();
-        let before = poll_hash(repo.path());
-        fs::write(&query, "(expression)").unwrap();
-        assert_ne!(before, poll_hash(repo.path()));
+        for rule in [
+            "entry_point = [['http_route', 'board.scm']]",
+            "edge = [['sends', 'board.scm', 'http_route']]",
+            "[[entry_point]]\nkind = 'http_route'\nquery = 'board.scm'",
+            "[[edge]]\nkind = 'sends'\nquery = 'board.scm'\nmatch = 'http_route'",
+        ] {
+            fs::write(dir.join("routes.toml"), rule).unwrap();
+            fs::write(&query, "(identifier)").unwrap();
+            let before = poll_hash(repo.path());
+            fs::write(&query, "(expression)").unwrap();
+            assert_ne!(before, poll_hash(repo.path()), "{rule}");
+        }
     }
 
     #[cfg(unix)]

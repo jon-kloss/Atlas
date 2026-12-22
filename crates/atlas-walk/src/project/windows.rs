@@ -61,10 +61,7 @@ impl Directory {
         let mut names = Vec::new();
         for entry in fs::read_dir(&self.0.path)? {
             let name = entry?.file_name();
-            if Path::new(&name)
-                .extension()
-                .is_some_and(|ext| ext == "toml")
-            {
+            if super::is_manifest(&name) {
                 names.push(name);
             }
         }
