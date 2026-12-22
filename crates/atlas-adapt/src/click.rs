@@ -7,14 +7,27 @@ use tree_sitter::{Node, Query, QueryCursor, StreamingIterator};
 
 enum Binding {
     Module,
-    Factory {
-        group: bool,
-    },
-    Command {
-        group: bool,
-        path: String,
-        line: u32,
-    },
+    Factory { group: bool },
+    Command(usize),
+}
+
+// Store each segment once, even for a long chain of nested groups.
+struct Command {
+    parent: Option<usize>,
+    group: bool,
+    name: String,
+    line: u32,
+}
+
+fn label(commands: &[Command], mut parent: Option<usize>, name: &str) -> String {
+    let mut segments = vec![name];
+    while let Some(index) = parent {
+        let cmd = &commands[index];
+        segments.push(cmd.name.as_str());
+        parent = cmd.parent;
+    }
+    segments.reverse();
+    segments.join(" ")
 }
 
 type Scope<'a> = HashMap<&'a str, Binding>;
@@ -102,16 +115,18 @@ fn command_name(call: Node<'_>, src: &[u8], handler: &str) -> Option<String> {
 
 fn decorator(
     scope: &Scope<'_>,
+    commands: &[Command],
     expr: Node<'_>,
     src: &[u8],
     handler: &str,
-) -> Option<(String, bool)> {
+    line: u32,
+) -> Option<Command> {
     let factory = expr.child_by_field_name("function").unwrap_or(expr);
     let (parent, group) = if factory.kind() == "identifier" {
         let Binding::Factory { group } = scope.get(factory.utf8_text(src).ok()?)? else {
             return None;
         };
-        ("", *group)
+        (None, *group)
     } else {
         let receiver = factory.child_by_field_name("object")?.utf8_text(src).ok()?;
         let method = factory
@@ -119,10 +134,8 @@ fn decorator(
             .utf8_text(src)
             .ok()?;
         let parent = match scope.get(receiver)? {
-            Binding::Module => "",
-            Binding::Command {
-                group: true, path, ..
-            } => path.as_str(),
+            Binding::Module => None,
+            Binding::Command(index) if commands[*index].group => Some(*index),
             _ => return None,
         };
         match method {
@@ -132,28 +145,38 @@ fn decorator(
         }
     };
     let name = command_name(expr, src, handler)?;
-    let path = if parent.is_empty() {
-        name
-    } else {
-        format!("{parent} {name}")
-    };
-    Some((path, group))
+    Some(Command {
+        parent,
+        group,
+        name,
+        line,
+    })
 }
 
-fn alias(scope: &Scope<'_>, call: Node<'_>, src: &[u8], handler: &str) -> Option<(String, u32)> {
+fn registration(
+    scope: &Scope<'_>,
+    commands: &[Command],
+    call: Node<'_>,
+    src: &[u8],
+    handler: &str,
+) -> Option<(usize, String, u32)> {
     let receiver = call
         .child_by_field_name("function")?
         .child_by_field_name("object")?;
-    let Binding::Command {
-        group: true, path, ..
-    } = scope.get(receiver.utf8_text(src).ok()?)?
-    else {
+    let Binding::Command(parent) = scope.get(receiver.utf8_text(src).ok()?)? else {
         return None;
     };
-    let Binding::Command { line, .. } = scope.get(handler)? else {
+    let Binding::Command(index) = scope.get(handler)? else {
         return None;
     };
+    if !commands[*parent].group || parent == index {
+        return None;
+    }
+    let cmd = &commands[*index];
     let args = call.child_by_field_name("arguments")?;
+    if args.named_child_count() == 1 {
+        return Some((*parent, cmd.name.clone(), cmd.line));
+    }
     if args.named_child_count() != 2 {
         return None;
     }
@@ -164,7 +187,7 @@ fn alias(scope: &Scope<'_>, call: Node<'_>, src: &[u8], handler: &str) -> Option
         }
         name = name.child_by_field_name("value")?;
     }
-    Some((format!("{path} {}", literal(name, src)?), *line))
+    Some((*parent, literal(name, src)?, cmd.line))
 }
 
 /// Emit the full command label, declaration span, callback and symbol line.
@@ -180,8 +203,9 @@ pub(crate) fn bind(
     let mut matches = cursor.matches(query, root, src);
     while let Some(m) = matches.next() {
         let capture = |name| {
-            m.nodes_for_capture_index(query.capture_index_for_name(name)?)
-                .next()
+            let mut values = m.nodes_for_capture_index(query.capture_index_for_name(name)?);
+            let node = values.next()?;
+            values.next().is_none().then_some(node)
         };
         if let Some(target) = capture("target")
             && let Some(name) = capture("name")
@@ -191,6 +215,7 @@ pub(crate) fn bind(
         }
     }
     let mut scope = Scope::new();
+    let mut commands = Vec::new();
     let mut registered = HashSet::new();
     for stmt in root.named_children(&mut root.walk()) {
         let site = sites.get(&stmt.start_byte());
@@ -204,33 +229,43 @@ pub(crate) fn bind(
                 else {
                     continue;
                 };
+                let line = stmt.start_position().row as u32 + 1;
                 let binding = site.and_then(|&(expr, handler)| {
-                    decorator(&scope, expr, src, handler).map(|result| (expr, result))
+                    decorator(&scope, &commands, expr, src, handler, line).map(|cmd| (expr, cmd))
                 });
                 scope.remove(local);
-                if let Some((decl, (path, group))) = binding {
-                    let line = stmt.start_position().row as u32 + 1;
-                    registered.insert((path.clone(), line));
-                    emit(path.clone(), decl, local, line);
-                    scope.insert(local, Binding::Command { group, path, line });
+                if let Some((decl, cmd)) = binding {
+                    if let Some(parent) = cmd.parent {
+                        registered.insert((parent, cmd.name.clone(), line));
+                    }
+                    emit(label(&commands, cmd.parent, &cmd.name), decl, local, line);
+                    scope.insert(local, Binding::Command(commands.len()));
+                    commands.push(cmd);
                 }
             }
             "expression_statement" => {
                 if let Some(&(_, handler)) = site
                     && let Some(call) = stmt.named_child(0)
-                    && let Some((path, line)) = alias(&scope, call, src, handler)
-                    && registered.insert((path.clone(), line))
+                    && let Some((parent, name, line)) =
+                        registration(&scope, &commands, call, src, handler)
+                    && registered.insert((parent, name.clone(), line))
                 {
-                    emit(path, call, handler, line);
-                } else if let Some(expr) = stmt.named_child(0)
-                    && let Some(left) = expr.child_by_field_name("left")
-                {
-                    if left.kind() == "identifier"
-                        && let Ok(name) = left.utf8_text(src)
-                    {
-                        scope.remove(name);
-                    } else {
-                        scope.clear();
+                    emit(label(&commands, Some(parent), &name), call, handler, line);
+                } else if let Some(mut expr) = stmt.named_child(0) {
+                    while matches!(expr.kind(), "assignment" | "augmented_assignment") {
+                        if let Some(left) = expr.child_by_field_name("left")
+                            && left.kind() == "identifier"
+                            && let Ok(name) = left.utf8_text(src)
+                        {
+                            scope.remove(name);
+                        } else {
+                            scope.clear();
+                            break;
+                        }
+                        let Some(right) = expr.child_by_field_name("right") else {
+                            break;
+                        };
+                        expr = right;
                     }
                 }
             }

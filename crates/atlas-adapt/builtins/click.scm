@@ -12,6 +12,5 @@
     (call
       function: (attribute object: (identifier) @resource
                            attribute: (identifier) @method)
-      arguments: (argument_list . (identifier) @handler
-        . [(string) (keyword_argument value: (string))] @name)) @target)
+      arguments: (argument_list . (identifier) @handler) @name) @target)
   (#eq? @method "add_command"))

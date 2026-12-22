@@ -18,9 +18,42 @@ fn literal<'s>(node: Node<'_>, src: &'s [u8]) -> Option<&'s str> {
         .then_some(name)
 }
 
+// A file-local module or import can hide the external crate even above the
+// declaration. Do not infer crate identity from the qualified name alone.
+fn shadows_clap(stmt: Node<'_>, src: &[u8]) -> bool {
+    if stmt.kind() == "mod_item" {
+        return stmt.child_by_field_name("name").and_then(|n| text(n, src)) == Some("clap");
+    }
+    if !matches!(stmt.kind(), "use_declaration" | "extern_crate_declaration") {
+        return false;
+    }
+    let mut pending = vec![stmt];
+    while let Some(node) = pending.pop() {
+        if let Some(alias) = node.child_by_field_name("alias") {
+            if text(alias, src) == Some("clap") {
+                return true;
+            }
+        } else if let Some(arg) = node.child_by_field_name("argument") {
+            pending.push(arg);
+        } else if let Some(list) = node.child_by_field_name("list") {
+            pending.push(list);
+        } else if node.kind() == "use_list" {
+            pending.extend(node.named_children(&mut node.walk()));
+        } else if node.kind() != "extern_crate_declaration"
+            && text(node.child_by_field_name("name").unwrap_or(node), src) == Some("clap")
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn constructors<'s>(root: Node<'_>, src: &'s [u8]) -> HashSet<&'s str> {
     let mut names: HashSet<&'s str> = HashSet::from(["clap::Command"]);
     for stmt in root.named_children(&mut root.walk()) {
+        if shadows_clap(stmt, src) {
+            return HashSet::new();
+        }
         if stmt.kind() != "use_declaration" {
             continue;
         }
@@ -205,15 +238,21 @@ pub(crate) fn bind(
         }
     }
     let mut callbacks = HashMap::new();
+    let (Some(pattern_id), Some(handler_id)) = (
+        query.capture_index_for_name("name"),
+        query.capture_index_for_name("handler"),
+    ) else {
+        return;
+    };
     let mut cursor = QueryCursor::new();
     let mut matches = cursor.matches(query, root, src);
     while let Some(m) = matches.next() {
-        let capture = |name| {
-            m.nodes_for_capture_index(query.capture_index_for_name(name)?)
-                .next()
-        };
-        if let Some(arm) = capture("name").and_then(|n| n.parent())
-            && let Some(handler) = capture("handler").and_then(|n| text(n, src))
+        let mut patterns = m.nodes_for_capture_index(pattern_id);
+        let mut handlers = m.nodes_for_capture_index(handler_id);
+        if let Some(arm) = patterns.next().and_then(|n| n.parent())
+            && let Some(handler) = handlers.next().and_then(|n| text(n, src))
+            && patterns.next().is_none()
+            && handlers.next().is_none()
             && let Some(&Some(line)) = functions.get(handler)
         {
             callbacks.insert(arm.start_byte(), (handler, line));

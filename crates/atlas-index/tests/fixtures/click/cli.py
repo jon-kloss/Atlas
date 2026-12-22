@@ -34,8 +34,11 @@ def dynamic():
     pass
 
 user_group.add_command(create, "fake")
-user_group = other
+another = user_group = other
 
 @user_group.command()
 def ghost():
     pass
+
+root.add_command(show_version_cmd)
+root.add_command(show_version_cmd)
