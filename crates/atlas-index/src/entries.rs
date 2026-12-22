@@ -1,0 +1,187 @@
+//! File-local registrations are bound as soon as symbol identities exist.
+//! The declaration lives on the Entry itself. Its Likely Receives edge
+//! belongs to the adapter, outside the resolver's call sites and revisions.
+//! Replacing it must never replace the file's ordered calls.
+
+use std::collections::{HashMap, HashSet};
+
+use atlas_adapt::Route;
+use atlas_core::{Confidence, EdgeKind, NodeFlags, NodeId, NodeKind, Result, Subkind, SymbolKind};
+use atlas_graph::{EdgeRow, NodeRow, Store, WriteTx};
+use atlas_walk::{ManifestKind, Tree};
+
+pub(crate) struct Location<'a> {
+    path: &'a atlas_core::RepoPath,
+    unit: Option<&'a atlas_walk::Unit>,
+}
+
+impl<'a> Location<'a> {
+    pub fn new(tree: &'a Tree, paths: &'a [atlas_core::RepoPath], i: usize) -> Self {
+        Self {
+            path: &paths[i],
+            unit: tree.file_unit[i].map(|u| &tree.units[u]),
+        }
+    }
+
+    pub fn routes(
+        &self,
+        lang: atlas_core::Lang,
+        bytes: &[u8],
+        fp: &atlas_parse::FileParse,
+    ) -> Vec<Route> {
+        let skip = self.unit.map_or(0, |u| {
+            u.root.as_bytes().len() + usize::from(!u.root.is_root())
+        });
+        let manifest_kind = self.unit.map(|u| match u.manifest {
+            ManifestKind::PackageJson => "package.json",
+            ManifestKind::CargoToml => "Cargo.toml",
+            ManifestKind::GoMod => "go.mod",
+            ManifestKind::CsProj => "csproj",
+            ManifestKind::PomXml => "pom.xml",
+            ManifestKind::BuildGradle => "build.gradle",
+            ManifestKind::PyProject => "pyproject.toml",
+            ManifestKind::SetupPy => "setup.py",
+            ManifestKind::CMake => "CMakeLists.txt",
+            ManifestKind::GodotProject => "project.godot",
+            ManifestKind::UnityProject => "ProjectSettings",
+            ManifestKind::UnrealProject => "uproject",
+            ManifestKind::Submodule => "submodule",
+        });
+        atlas_adapt::routes(
+            atlas_adapt::builtins(),
+            atlas_adapt::RouteSource {
+                lang,
+                bytes,
+                unit_path: &self.path.as_bytes()[skip..],
+                unit_name: self.unit.map(|u| u.name.as_str()),
+                manifest_kind,
+                imports: &fp.refs.imports,
+            },
+        )
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Entries {
+    pub files: Vec<NodeId>,
+    pub nodes: Vec<NodeRow>,
+    pub removed: Vec<NodeId>,
+    edges: Vec<EdgeRow>,
+    old_edges: Vec<(NodeId, NodeId, EdgeKind)>,
+}
+
+impl Entries {
+    /// Read only files previously marked as entry points. Group old ids
+    /// by label so a registration follows its file across a rename.
+    pub fn forget(&mut self, store: &Store, file: NodeId) -> Result<Vec<NodeRow>> {
+        let old = store.entries_of(file)?;
+        for n in &old {
+            for e in store.edges_to(n.id)? {
+                if e.kind == EdgeKind::Receives {
+                    self.old_edges.push((e.src, e.dst, e.kind));
+                }
+            }
+            self.removed.push(n.id);
+        }
+        if !old.is_empty() {
+            self.files.push(file);
+        }
+        Ok(old)
+    }
+
+    pub fn bind(
+        &mut self,
+        file: &mut NodeRow,
+        symbols: &mut [NodeRow],
+        routes: Vec<Route>,
+        mut old: Vec<NodeRow>,
+        taken: &mut HashSet<NodeId>,
+    ) {
+        if routes.is_empty() {
+            return;
+        }
+        let before = self.nodes.len();
+        let mut by_name = HashMap::<String, Vec<NodeId>>::new();
+        old.sort_by_key(|n| std::cmp::Reverse((n.start_line, n.id)));
+        for n in old {
+            by_name.entry(n.name).or_default().push(n.id);
+        }
+        let mut ordinals = HashMap::new();
+        for route in routes {
+            let mut candidates = symbols.iter_mut().filter(|s| {
+                s.name == route.handler
+                    && s.parent == Some(file.id)
+                    && s.subkind == Subkind::from(SymbolKind::Function)
+            });
+            let Some(handler) = candidates.next() else {
+                continue;
+            };
+            if candidates.next().is_some() || handler.start_line != route.handler_line {
+                continue;
+            }
+            let name = format!("{} {}", route.method, route.path);
+            let ordinal = ordinals.entry(name.clone()).or_insert(0u32);
+            let id = by_name
+                .get_mut(&name)
+                .and_then(Vec::pop)
+                .unwrap_or_else(|| {
+                    let key = format!("http_route:{ordinal}:{name}");
+                    let mut id = NodeId::derive(&file.path, &key, NodeKind::Entry);
+                    let mut salt = 0;
+                    while !taken.insert(id) {
+                        salt += 1;
+                        id = NodeId::derive_salted(&file.path, &key, NodeKind::Entry, salt);
+                    }
+                    id
+                });
+            *ordinal += 1;
+            file.flags.insert(NodeFlags::ENTRY_POINT);
+            handler.flags.insert(NodeFlags::ENTRY_POINT);
+            self.nodes.push(NodeRow {
+                id,
+                parent: Some(file.id),
+                kind: NodeKind::Entry,
+                subkind: Subkind::default(),
+                name,
+                path: file.path.clone(),
+                file: Some(file.id),
+                start_line: route.start_line,
+                end_line: route.end_line,
+                lang: file.lang,
+                flags: NodeFlags::ENTRY_POINT,
+                content_hash: None,
+            });
+            self.edges.push(EdgeRow {
+                src: handler.id,
+                dst: id,
+                kind: EdgeKind::Receives,
+                confidence: Confidence::Likely,
+                count: 1,
+            });
+        }
+        if self.nodes.len() > before {
+            self.files.push(file.id);
+        }
+    }
+
+    pub fn finish(&mut self) {
+        let keep: HashSet<_> = self.nodes.iter().map(|n| n.id).collect();
+        self.removed.retain(|id| !keep.contains(id));
+        self.files.sort_unstable();
+        self.files.dedup();
+    }
+
+    /// Before dropping any symbol or file, while both ends still exist.
+    pub fn clear(&self, tx: &mut WriteTx<'_>) -> Result<()> {
+        tx.delete_edges(&self.old_edges)?;
+        tx.delete_nodes(&self.removed)
+    }
+
+    pub fn insert(&self, tx: &mut WriteTx<'_>) -> Result<()> {
+        if !self.nodes.is_empty() {
+            tx.upsert_nodes(&self.nodes)?;
+            tx.upsert_edges(&self.edges)?;
+        }
+        Ok(())
+    }
+}

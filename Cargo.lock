@@ -408,6 +408,7 @@ dependencies = [
 name = "atlas-index"
 version = "0.0.0"
 dependencies = [
+ "atlas-adapt",
  "atlas-core",
  "atlas-git",
  "atlas-graph",
