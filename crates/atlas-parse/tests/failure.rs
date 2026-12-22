@@ -174,6 +174,79 @@ async function f() { try { await Promise.reject(d).catch(null); } catch (e) {} }
 }
 
 #[test]
+fn callback_errors_follow_the_result_promise() {
+    let src = r#"Promise.reject(a).then(v => { throw v; }, e => { throw e; }).catch(both);
+Promise.resolve().then(() => { throw lone; }, recover);
+Promise.resolve().finally(function () { throw cleanup; }).catch(end);
+p.catch(e => { return Promise.reject(e).then(ok); }).catch(explicit);
+p.catch(e => Promise.reject(e).then(ok)).catch(concise);
+p.then(() => { try { throw local; } catch (e) { throw e; } }).catch(outer);"#;
+    let at = |needle| Some(src.find(needle).unwrap() as u32);
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    for lang in LANGS {
+        let fp = extract_file(&mut ctx, lang, src.as_bytes());
+        assert_eq!(fp.problem, None);
+        let routes: Vec<_> = fp
+            .error_facts
+            .iter()
+            .filter(|f| matches!(f.kind, Throw | Rethrow | Reject))
+            .map(|f| (f.line, f.kind, f.handler))
+            .collect();
+        assert_eq!(
+            routes,
+            [
+                (1, Reject, at("then(v")),
+                (1, Throw, at("catch(both")),
+                (1, Rethrow, at("catch(both")),
+                (2, Throw, None),
+                (3, Throw, at("catch(end")),
+                (4, Reject, at("catch(explicit")),
+                (5, Reject, at("catch(concise")),
+                (6, Throw, at("catch (e)")),
+                (6, Rethrow, at("catch(outer")),
+            ],
+            "{lang:?}"
+        );
+    }
+}
+
+#[test]
+fn spreads_do_not_prove_callback_positions() {
+    let src = r#"Promise.reject(a).then(...[], recover);
+Promise.reject(b).then(...args, e => { throw e; });
+Promise.reject(c).then(ok, ...args).catch(last);
+Promise.reject(d).catch(...args);
+Promise.reject(e).then(ok, recover, ...rest);"#;
+    let then = Some(src.find("then(ok, recover").unwrap() as u32);
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    for lang in LANGS {
+        let fp = extract_file(&mut ctx, lang, src.as_bytes());
+        assert_eq!(fp.problem, None);
+        let sites: Vec<_> = fp
+            .error_facts
+            .iter()
+            .map(|f| (f.line, f.kind, f.handler))
+            .collect();
+        assert_eq!(
+            sites,
+            [
+                (1, Reject, None),
+                (2, Reject, None),
+                (2, Throw, None),
+                (3, Reject, None),
+                (3, Recovery, None),
+                (4, Reject, None),
+                (5, Reject, then),
+                (5, Recovery, None),
+            ],
+            "{lang:?}"
+        );
+    }
+}
+
+#[test]
 fn recovery_does_not_invent_sinks() {
     let q = Queries::new().unwrap();
     let mut ctx = ThreadCtx::new(&q);

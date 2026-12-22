@@ -118,21 +118,8 @@ fn error_value(value: Node<'_>, src: &[u8]) -> bool {
     })
 }
 
-fn recovery<'t>(call: Node<'t>, src: &[u8]) -> Option<(Node<'t>, Node<'t>, Node<'t>)> {
-    let (receiver, name) = method(call)?;
-    let index = match &src[name.byte_range()] {
-        b"catch" => 0,
-        b"then" => 1,
-        _ => return None,
-    };
-    let args = call.child_by_field_name("arguments")?;
-    let callback = unwrap_expr(operand(args, index)?);
-    match callback.kind() {
-        "identifier" if &src[callback.byte_range()] != b"undefined" => {}
-        "member_expression" | "function_expression" | "arrow_function" => {}
-        _ => return None,
-    }
-    Some((receiver, name, callback))
+fn inline_callback(node: &Node<'_>) -> bool {
+    matches!(node.kind(), "function_expression" | "arrow_function")
 }
 
 fn parameter(function: Node<'_>) -> Option<Node<'_>> {
@@ -148,13 +135,19 @@ fn parameter(function: Node<'_>) -> Option<Node<'_>> {
     )
 }
 
+#[derive(Default)]
+struct Callback {
+    forward: Option<u32>,
+    rejection: bool,
+}
+
 /// The next contexts are attached to exact child nodes. This keeps an
 /// argument, a sibling and a callback out of the receiver's rejection path.
 #[derive(Default)]
 struct Targets {
     protected: HashMap<usize, u32>,
     promises: HashMap<usize, u32>,
-    callbacks: HashMap<usize, Option<u32>>,
+    callbacks: HashMap<usize, Callback>,
     /// End of the shadowing scope, or MAX after a write to a parameter.
     hidden_until: HashMap<usize, usize>,
 }
@@ -164,6 +157,86 @@ impl Targets {
         if value.kind() == "call_expression" {
             self.promises.insert(value.id(), handler);
         }
+    }
+
+    /// The two callbacks of then handle the receiver independently. Throws
+    /// and returned rejections in either callback (or in finally) go to
+    /// the handler of the resulting promise, never to the other callback.
+    fn chain(
+        &mut self,
+        call: Node<'_>,
+        src: &[u8],
+        forward: Option<u32>,
+        cx: Context<'_>,
+    ) -> Option<Fact> {
+        let (receiver, name) = method(call)?;
+        let method = &src[name.byte_range()];
+        if !matches!(method, b"then" | b"catch" | b"finally") {
+            return None;
+        }
+        let args = call.child_by_field_name("arguments")?;
+        let first = operand(args, 0).map(unwrap_expr);
+        if method != b"catch"
+            && let Some(callback) = first.filter(inline_callback)
+            && forward.is_some()
+        {
+            self.callbacks.insert(
+                callback.id(),
+                Callback {
+                    forward,
+                    rejection: false,
+                },
+            );
+        }
+        // A spread can contribute zero or many arguments. Do not assign a
+        // position to a handler after it, or assume rejection passes through.
+        let rejection = match method {
+            b"then" if first.is_some_and(|n| n.kind() == "spread_element") => return None,
+            b"then" => operand(args, 1).map(unwrap_expr),
+            b"catch" => first,
+            _ => None,
+        };
+        if rejection.is_some_and(|n| n.kind() == "spread_element") {
+            return None;
+        }
+        if let Some(callback) = rejection.filter(|n| {
+            inline_callback(n)
+                || n.kind() == "member_expression"
+                || (n.kind() == "identifier" && &src[n.byte_range()] != b"undefined")
+        }) {
+            self.route(unwrap_expr(receiver), start(name));
+            if inline_callback(&callback) {
+                self.callbacks.insert(
+                    callback.id(),
+                    Callback {
+                        forward,
+                        rejection: true,
+                    },
+                );
+            }
+            return Some(cx.fact(ErrorKind::Recovery, name, receiver));
+        }
+        if let Some(site) = forward {
+            self.route(unwrap_expr(receiver), site);
+        }
+        None
+    }
+
+    fn returned(
+        &mut self,
+        site: Node<'_>,
+        value: Node<'_>,
+        src: &[u8],
+        cx: Context<'_>,
+    ) -> Option<Fact> {
+        // A returned chain can carry a rejection even when the outer call
+        // is not itself a direct error value.
+        let value = unwrap_expr(value);
+        if let Some(target) = cx.forward {
+            self.route(value, target);
+        }
+        cx.returns_error(value, src)
+            .then(|| cx.fact(ErrorKind::Return, site, value))
     }
 
     // Track simple lexical shadows separately from assignments. We cannot
@@ -214,24 +287,19 @@ impl Targets {
             | "function_expression"
             | "generator_function"
             | "arrow_function" => {
-                let callback = self.callbacks.remove(&node.id());
+                let callback = self.callbacks.remove(&node.id()).unwrap_or_default();
                 cx = Context {
                     function: Some(start(node)),
-                    forward: callback.flatten(),
-                    caught: callback.and_then(|_| parameter(node)),
+                    forward: callback.forward,
+                    caught: callback.rejection.then(|| parameter(node)).flatten(),
                     ..Context::default()
                 };
                 if node.kind() == "arrow_function"
                     && let Some(body) = node.child_by_field_name("body")
                     && body.kind() != "statement_block"
+                    && let Some(fact) = self.returned(body, body, src, cx)
                 {
-                    let value = unwrap_expr(body);
-                    if let Some(site) = cx.forward {
-                        self.route(value, site);
-                    }
-                    if cx.returns_error(value, src) {
-                        facts.push(cx.fact(Return, body, value));
-                    }
+                    facts.push(fact);
                 }
             }
             "try_statement" => {
@@ -251,25 +319,25 @@ impl Targets {
             }
             "for_statement" | "switch_body" => cx.block_end = node.end_byte(),
             "catch_clause" => cx.caught = node.child_by_field_name("parameter"),
-            "throw_statement" | "return_statement" | "await_expression" => {
+            "return_statement" => {
+                if let Some(value) = operand(node, 0)
+                    && let Some(fact) = self.returned(node, value, src, cx)
+                {
+                    facts.push(fact);
+                }
+            }
+            "throw_statement" | "await_expression" => {
                 if let Some(value) = operand(node, 0).map(unwrap_expr) {
                     let kind = match node.kind() {
                         "throw_statement" if cx.matches_parameter(value, src) => Rethrow,
                         "throw_statement" => Throw,
-                        "await_expression" => Await,
-                        _ if cx.returns_error(value, src) => Return,
-                        _ => return cx,
+                        _ => Await,
                     };
                     let mut fact = cx.fact(kind, node, value);
-                    if kind != Return {
-                        fact.handler = cx.handler.or(cx.forward);
-                    }
-                    let forwarded = match kind {
-                        Await => fact.handler,
-                        Return => cx.forward,
-                        _ => None,
-                    };
-                    if let Some(site) = forwarded {
+                    fact.handler = cx.handler.or(cx.forward);
+                    if kind == Await
+                        && let Some(site) = fact.handler
+                    {
                         self.route(value, site);
                     }
                     facts.push(fact);
@@ -285,17 +353,8 @@ impl Targets {
                     let mut fact = cx.fact(Reject, node, reason);
                     fact.handler = handler;
                     facts.push(fact);
-                } else if let Some((receiver, name, callback)) = recovery(node, src) {
-                    self.route(unwrap_expr(receiver), start(name));
-                    if matches!(callback.kind(), "function_expression" | "arrow_function") {
-                        self.callbacks.insert(callback.id(), handler);
-                    }
-                    facts.push(cx.fact(Recovery, name, receiver));
-                } else if let Some(site) = handler
-                    && let Some((receiver, name)) = method(node)
-                    && matches!(&src[name.byte_range()], b"then" | b"finally" | b"catch")
-                {
-                    self.route(unwrap_expr(receiver), site);
+                } else if let Some(fact) = self.chain(node, src, handler, cx) {
+                    facts.push(fact);
                 }
             }
             _ => {}
