@@ -248,18 +248,23 @@ fn godot_name(text: &str) -> Option<String> {
     None
 }
 
-/// Byte length of a CMake bracket argument or bracket comment body.
+/// Consumed bytes and literal value of a CMake bracket argument or comment.
 /// The closing delimiter must have the same number of '=' characters.
-fn bracket_len(s: &str) -> Option<usize> {
+fn bracket_argument(s: &str) -> Option<(usize, &str)> {
     let open = s.strip_prefix('[')?;
     let equals = open.len() - open.trim_start_matches('=').len();
     let content = open[equals..].strip_prefix('[')?;
     let close = format!("]{}]", &open[..equals]);
-    Some(
-        content
-            .find(&close)
-            .map_or(s.len(), |at| at + close.len() * 2),
-    )
+    let Some(end) = content.find(&close) else {
+        return Some((s.len(), content));
+    };
+    // CMake ignores a single newline immediately after the opening bracket.
+    let literal = &content[..end];
+    let value = literal
+        .strip_prefix("\r\n")
+        .or_else(|| literal.strip_prefix('\n'))
+        .unwrap_or(literal);
+    Some((end + close.len() * 2, value))
 }
 
 /// Keep quoted and bracket arguments whole, including any command-looking
@@ -269,15 +274,15 @@ fn cmake_token<'a>(input: &mut &'a str) -> Option<&'a str> {
         let s = input.trim_start();
         let first = s.as_bytes().first()?;
         if let Some(comment) = s.strip_prefix('#') {
-            *input = match bracket_len(comment) {
-                Some(n) => &comment[n..],
+            *input = match bracket_argument(comment) {
+                Some((n, _)) => &comment[n..],
                 None => comment.split_once('\n').map_or("", |(_, rest)| rest),
             };
             continue;
         }
         let n = if matches!(first, b'(' | b')') {
             1
-        } else if let Some(n) = bracket_len(s) {
+        } else if let Some((n, _)) = bracket_argument(s) {
             n
         } else {
             let mut quoted = false;
@@ -325,7 +330,9 @@ pub(crate) fn cmake_target(text: &str) -> Option<(Option<String>, bool)> {
                 }
                 _ if depth == 1 => {
                     if let Some(slot) = slots.next() {
-                        *slot = Some(token.trim_matches('"'));
+                        let value = bracket_argument(token)
+                            .map_or_else(|| token.trim_matches('"'), |(_, value)| value);
+                        *slot = Some(value);
                     }
                 }
                 _ => {}

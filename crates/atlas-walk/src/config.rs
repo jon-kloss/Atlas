@@ -55,9 +55,22 @@ pub(crate) fn load_with_units(
     root: &Path,
     units: &mut UnitOverrides,
 ) -> (RepoConfig, Vec<ConfigProblem>) {
-    let path = root.join(".atlas").join("atlas.toml");
-    let meta = match std::fs::symlink_metadata(&path) {
-        Ok(m) => m,
+    // A regular atlas.toml can still be outside the repository if its
+    // parent is a directory link. Open only under the resolved, checked parent.
+    let locate = || {
+        let dir = root.join(".atlas").canonicalize()?;
+        if !dir.starts_with(root.canonicalize()?) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                ".atlas points outside the repository",
+            ));
+        }
+        let path = dir.join("atlas.toml");
+        let meta = std::fs::symlink_metadata(&path)?;
+        Ok((path, meta))
+    };
+    let (path, meta) = match locate() {
+        Ok(found) => found,
         Err(e)
             if matches!(
                 e.kind(),

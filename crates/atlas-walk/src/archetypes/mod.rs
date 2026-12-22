@@ -259,15 +259,19 @@ pub fn classify_units<'a>(
         if manifests::cargo_bin(rel) {
             keep_min(&mut f.cargo_bin, path.clone());
         }
-        if file.flags.contains(NodeFlags::TEST) || file.flags.contains(NodeFlags::GENERATED) {
+        if file.flags.contains(NodeFlags::TEST) {
             continue;
         }
+        // Generated sources can still declare the module's main package.
         if file.lang == Lang::Go
             && file.parse
             && !rel.ends_with(b"_test.go")
             && text().is_some_and(|s| manifests::go_main(&s))
         {
             keep_min(&mut f.go_main, path.clone());
+        }
+        if file.flags.contains(NodeFlags::GENERATED) {
+            continue;
         }
         PATTERNS
             .files
