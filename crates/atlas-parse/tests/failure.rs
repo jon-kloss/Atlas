@@ -247,6 +247,79 @@ Promise.reject(e).then(ok, recover, ...rest);"#;
 }
 
 #[test]
+fn nested_catches_preserve_only_visible_error_bindings() {
+    let src = r#"try { work(); } catch (outer) {
+  try { work(); } catch { throw outer; }
+  try { work(); } catch (inner) { if (retry) throw inner; throw outer; }
+  try { work(); } catch (outer) { outer = replacement; throw outer; }
+  try { work(); } catch ({message: outer}) { throw outer; }
+  try { work(); } catch ({outer: other}) { throw outer; }
+  try { work(); } catch (inner) { const outer = other; throw outer; }
+  throw outer;
+}"#;
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    for lang in LANGS {
+        let fp = extract_file(&mut ctx, lang, src.as_bytes());
+        assert_eq!(fp.problem, None);
+        let sites: Vec<_> = fp
+            .error_facts
+            .iter()
+            .filter(|f| matches!(f.kind, Throw | Rethrow))
+            .map(|f| (f.line, f.kind, f.handler))
+            .collect();
+        assert_eq!(
+            sites,
+            [
+                (2, Rethrow, None),
+                (3, Rethrow, None),
+                (3, Rethrow, None),
+                (4, Throw, None),
+                (5, Throw, None),
+                (6, Rethrow, None),
+                (7, Throw, None),
+                (8, Rethrow, None),
+            ],
+            "{lang:?}"
+        );
+    }
+}
+
+#[test]
+fn unknown_callbacks_do_not_prove_pass_through() {
+    let src = r#"Promise.reject(a).catch(flag ? () => 1 : () => 2).catch(last);
+Promise.reject(b).then(ok, makeHandler()).catch(next);
+Promise.reject(c).then(ok, null).catch(valid);
+Promise.reject(d).catch(undefined).catch(known);"#;
+    let at = |needle| Some(src.find(needle).unwrap() as u32);
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    for lang in LANGS {
+        let fp = extract_file(&mut ctx, lang, src.as_bytes());
+        assert_eq!(fp.problem, None);
+        let sites: Vec<_> = fp
+            .error_facts
+            .iter()
+            .map(|f| (f.line, f.kind, f.handler))
+            .collect();
+        assert_eq!(
+            sites,
+            [
+                (1, Reject, None),
+                (1, Recovery, None),
+                (2, Reject, None),
+                (2, Recovery, None),
+                (3, Reject, at("catch(valid")),
+                (3, Recovery, None),
+                (4, Reject, at("catch(known")),
+                (4, Recovery, None),
+            ],
+            "{lang:?}"
+        );
+    }
+}
+
+#[test]
 fn recovery_does_not_invent_sinks() {
     let q = Queries::new().unwrap();
     let mut ctx = ThreadCtx::new(&q);

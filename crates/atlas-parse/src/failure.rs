@@ -13,16 +13,17 @@ use crate::Symbol;
 type Fact = ErrorFact<u32>;
 
 #[derive(Clone, Copy, Default)]
-struct Context<'t> {
+struct Context {
     function: Option<u32>,
     handler: Option<u32>,
     /// Rejection path for a promise callback's result, outside local tries.
     forward: Option<u32>,
-    caught: Option<Node<'t>>,
+    /// Nearest catch binding in Targets::bindings, reset at function entry.
+    caught: Option<usize>,
     block_end: usize,
 }
 
-impl Context<'_> {
+impl Context {
     fn fact(self, kind: ErrorKind, site: Node<'_>, evidence: Node<'_>) -> Fact {
         Fact {
             symbol: None,
@@ -34,17 +35,19 @@ impl Context<'_> {
             handler: None,
         }
     }
+}
 
-    fn matches_parameter(self, value: Node<'_>, src: &[u8]) -> bool {
-        value.kind() == "identifier"
-            && self.caught.is_some_and(|param| {
-                param.kind() == "identifier" && src[param.byte_range()] == src[value.byte_range()]
-            })
-    }
+struct Binding {
+    name: std::ops::Range<usize>,
+    outer: Option<usize>,
+    state: BindingState,
+}
 
-    fn returns_error(self, value: Node<'_>, src: &[u8]) -> bool {
-        self.matches_parameter(value, src) || rejects(value, src) || error_value(value, src)
-    }
+#[derive(Clone, Copy)]
+enum BindingState {
+    Visible,
+    ShadowedUntil(usize),
+    Reassigned,
 }
 
 fn start(node: Node<'_>) -> u32 {
@@ -122,6 +125,13 @@ fn inline_callback(node: &Node<'_>) -> bool {
     matches!(node.kind(), "function_expression" | "arrow_function")
 }
 
+fn non_callable(node: Node<'_>) -> bool {
+    matches!(
+        node.kind(),
+        "null" | "undefined" | "false" | "true" | "number" | "string" | "array" | "object"
+    )
+}
+
 fn parameter(function: Node<'_>) -> Option<Node<'_>> {
     if let Some(p) = function.child_by_field_name("parameter") {
         return Some(p);
@@ -148,8 +158,7 @@ struct Targets {
     protected: HashMap<usize, u32>,
     promises: HashMap<usize, u32>,
     callbacks: HashMap<usize, Callback>,
-    /// End of the shadowing scope, or MAX after a write to a parameter.
-    hidden_until: HashMap<usize, usize>,
+    bindings: Vec<Binding>,
 }
 
 impl Targets {
@@ -167,7 +176,7 @@ impl Targets {
         call: Node<'_>,
         src: &[u8],
         forward: Option<u32>,
-        cx: Context<'_>,
+        cx: Context,
     ) -> Option<Fact> {
         let (receiver, name) = method(call)?;
         let method = &src[name.byte_range()];
@@ -196,9 +205,6 @@ impl Targets {
             b"catch" => first,
             _ => None,
         };
-        if rejection.is_some_and(|n| n.kind() == "spread_element") {
-            return None;
-        }
         if let Some(callback) = rejection.filter(|n| {
             inline_callback(n)
                 || n.kind() == "member_expression"
@@ -216,7 +222,11 @@ impl Targets {
             }
             return Some(cx.fact(ErrorKind::Recovery, name, receiver));
         }
-        if let Some(site) = forward {
+        // Only an absent or visibly non-callable callback proves pass-through.
+        // A factory, spread or conditional could supply a working handler.
+        if let Some(site) = forward
+            && rejection.is_none_or(non_callable)
+        {
             self.route(unwrap_expr(receiver), site);
         }
         None
@@ -227,7 +237,7 @@ impl Targets {
         site: Node<'_>,
         value: Node<'_>,
         src: &[u8],
-        cx: Context<'_>,
+        cx: Context,
     ) -> Option<Fact> {
         // A returned chain can carry a rejection even when the outer call
         // is not itself a direct error value.
@@ -235,50 +245,100 @@ impl Targets {
         if let Some(target) = cx.forward {
             self.route(value, target);
         }
-        cx.returns_error(value, src)
+        let caught = self.binding(cx, value, src).is_some();
+        (caught || rejects(value, src) || error_value(value, src))
             .then(|| cx.fact(ErrorKind::Return, site, value))
     }
 
-    // Track simple lexical shadows separately from assignments. We cannot
-    // prove that a later throw still uses the original value after a write.
-    fn binding(&mut self, node: Node<'_>, cx: Context<'_>, src: &[u8]) -> bool {
-        let Some(param) = cx.caught else { return false };
-        if self
-            .hidden_until
-            .get(&param.id())
-            .is_some_and(|&end| node.start_byte() < end)
-        {
-            return false;
+    /// Lookup stops at the first matching name, even after a write. A
+    /// shadowed binding must not reveal an older binding of the same name.
+    fn binding(&self, cx: Context, value: Node<'_>, src: &[u8]) -> Option<usize> {
+        if !matches!(
+            value.kind(),
+            "identifier" | "shorthand_property_identifier_pattern"
+        ) {
+            return None;
         }
-        let (field, until) = match node.kind() {
-            "variable_declarator" | "class_declaration" | "function_declaration" => {
-                ("name", cx.block_end)
+        let mut current = cx.caught;
+        while let Some(i) = current {
+            let binding = &self.bindings[i];
+            if src[binding.name.clone()] == src[value.byte_range()] {
+                return match binding.state {
+                    BindingState::Visible => Some(i),
+                    BindingState::ShadowedUntil(end) if value.start_byte() >= end => Some(i),
+                    _ => None,
+                };
             }
-            "assignment_expression" | "augmented_assignment_expression" => ("left", usize::MAX),
-            "update_expression" => ("argument", usize::MAX),
-            "for_in_statement" => ("left", node.end_byte()),
-            _ => return true,
-        };
-        if let Some(target) = node.child_by_field_name(field)
-            && cx.matches_parameter(unwrap_expr(target), src)
-        {
-            self.hidden_until.insert(param.id(), until);
-            return false;
+            current = binding.outer;
         }
-        true
+        None
     }
 
-    fn visit<'t>(
+    fn bind(&mut self, cx: &mut Context, param: Node<'_>) {
+        // A destructured name refers to part of the error, not the error.
+        if param.kind() != "identifier" {
+            return;
+        }
+        self.bindings.push(Binding {
+            name: param.byte_range(),
+            outer: cx.caught,
+            state: BindingState::Visible,
+        });
+        cx.caught = Some(self.bindings.len() - 1);
+    }
+
+    fn invalidate(&mut self, node: Node<'_>, cx: Context, src: &[u8]) {
+        use BindingState::*;
+
+        let (field, state) = match node.kind() {
+            "variable_declarator" | "class_declaration" | "function_declaration" => {
+                ("name", ShadowedUntil(cx.block_end))
+            }
+            "assignment_expression" | "augmented_assignment_expression" => ("left", Reassigned),
+            "update_expression" => ("argument", Reassigned),
+            "for_in_statement" => ("left", ShadowedUntil(node.end_byte())),
+            "catch_clause" => ("parameter", ShadowedUntil(node.end_byte())),
+            _ => return,
+        };
+        let Some(target) = node.child_by_field_name(field).map(unwrap_expr) else {
+            return;
+        };
+        if let Some(i) = self.binding(cx, target, src) {
+            self.bindings[i].state = state;
+        } else if matches!(target.kind(), "array_pattern" | "object_pattern") {
+            // Only the bound names shadow an outer catch. Skip property
+            // keys and the right-hand side of default values.
+            let mut pending = vec![target];
+            while let Some(n) = pending.pop() {
+                match n.kind() {
+                    "array_pattern" | "object_pattern" | "rest_pattern" => {
+                        pending.extend(n.named_children(&mut n.walk()));
+                    }
+                    "pair_pattern" => pending.extend(n.child_by_field_name("value")),
+                    "assignment_pattern" | "object_assignment_pattern" => {
+                        pending.extend(n.child_by_field_name("left"));
+                    }
+                    _ => {
+                        if let Some(i) = self.binding(cx, n, src) {
+                            self.bindings[i].state = state;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn visit(
         &mut self,
-        node: Node<'t>,
+        node: Node<'_>,
         src: &[u8],
-        mut cx: Context<'t>,
+        mut cx: Context,
         facts: &mut Vec<Fact>,
-    ) -> Context<'t> {
+    ) -> Context {
         use ErrorKind::*;
 
-        if cx.caught.is_some() && !self.binding(node, cx, src) {
-            cx.caught = None;
+        if cx.caught.is_some() {
+            self.invalidate(node, cx, src);
         }
         match node.kind() {
             "function_declaration"
@@ -291,9 +351,13 @@ impl Targets {
                 cx = Context {
                     function: Some(start(node)),
                     forward: callback.forward,
-                    caught: callback.rejection.then(|| parameter(node)).flatten(),
                     ..Context::default()
                 };
+                if callback.rejection
+                    && let Some(param) = parameter(node)
+                {
+                    self.bind(&mut cx, param);
+                }
                 if node.kind() == "arrow_function"
                     && let Some(body) = node.child_by_field_name("body")
                     && body.kind() != "statement_block"
@@ -318,7 +382,11 @@ impl Targets {
                 }
             }
             "for_statement" | "switch_body" => cx.block_end = node.end_byte(),
-            "catch_clause" => cx.caught = node.child_by_field_name("parameter"),
+            "catch_clause" => {
+                if let Some(param) = node.child_by_field_name("parameter") {
+                    self.bind(&mut cx, param);
+                }
+            }
             "return_statement" => {
                 if let Some(value) = operand(node, 0)
                     && let Some(fact) = self.returned(node, value, src, cx)
@@ -329,7 +397,7 @@ impl Targets {
             "throw_statement" | "await_expression" => {
                 if let Some(value) = operand(node, 0).map(unwrap_expr) {
                     let kind = match node.kind() {
-                        "throw_statement" if cx.matches_parameter(value, src) => Rethrow,
+                        "throw_statement" if self.binding(cx, value, src).is_some() => Rethrow,
                         "throw_statement" => Throw,
                         _ => Await,
                     };
