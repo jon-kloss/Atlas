@@ -221,7 +221,7 @@ pub fn routes(catalogue: &Catalogue, input: RouteSource<'_>) -> Vec<Route> {
             let mut cursor = QueryCursor::new();
             let mut matches = cursor.matches(&rule.query, root, source);
             while let Some(m) = matches.next() {
-                if root.has_error() && !m.captures.iter().all(|c| intact(c.node)) {
+                if root.has_error() && !m.captures().iter().all(|c| intact(c.node)) {
                     continue;
                 }
                 let capture = |key: &str| {
