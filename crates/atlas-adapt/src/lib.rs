@@ -5,6 +5,9 @@
 
 mod files;
 mod manifest;
+mod routes;
+
+pub use routes::{Route, RouteSource, builtins, routes};
 
 use std::collections::BTreeMap;
 use std::path::Path;

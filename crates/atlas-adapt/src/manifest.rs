@@ -49,7 +49,16 @@ struct Edge {
 
 pub(super) fn load(origin: Origin, root: &Path, file: &str) -> Result<Adapter, String> {
     let text = files::manifest(root, file)?;
-    let manifest: Manifest = toml::from_str(&text).map_err(|e: toml::de::Error| {
+    parse(origin, file, &text, |path| files::query(root, path))
+}
+
+pub(super) fn parse(
+    origin: Origin,
+    file: &str,
+    text: &str,
+    read: impl Fn(&str) -> Result<String, String>,
+) -> Result<Adapter, String> {
+    let manifest: Manifest = toml::from_str(text).map_err(|e: toml::de::Error| {
         let reason = match e.message() {
             s if s.starts_with("unknown field") => "unsupported manifest field",
             // Serde supplies the missing key from the static schema.
@@ -73,7 +82,7 @@ pub(super) fn load(origin: Origin, root: &Path, file: &str) -> Result<Adapter, S
         if entry.kind != "http_route" {
             return Err(format!("entry_point[{i}] expected kind = 'http_route'"));
         }
-        let rule = compile(root, &grammar, Declaration::HttpRoute, entry.query)
+        let rule = compile(&read, &grammar, Declaration::HttpRoute, entry.query)
             .map_err(|e| format!("entry_point[{i}] {e}"))?;
         rules.push(rule);
     }
@@ -83,7 +92,7 @@ pub(super) fn load(origin: Origin, root: &Path, file: &str) -> Result<Adapter, S
                 "edge[{i}] expected kind = 'sends' and match = 'http_route'"
             ));
         }
-        let rule = compile(root, &grammar, Declaration::SendsToHttpRoute, edge.query)
+        let rule = compile(&read, &grammar, Declaration::SendsToHttpRoute, edge.query)
             .map_err(|e| format!("edge[{i}] {e}"))?;
         rules.push(rule);
     }
@@ -101,12 +110,12 @@ pub(super) fn load(origin: Origin, root: &Path, file: &str) -> Result<Adapter, S
 }
 
 fn compile(
-    root: &Path,
+    read: &impl Fn(&str) -> Result<String, String>,
     grammar: &Language,
     declaration: Declaration,
     file: String,
 ) -> Result<Rule, String> {
-    let source = files::query(root, &file)?;
+    let source = read(&file)?;
     let label = file.escape_default();
     if source.contains('\0') {
         return Err(format!("{label} unexpected NUL in query"));
