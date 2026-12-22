@@ -55,6 +55,11 @@ app.register(async outer => {
             ("'fastify'", "'./fastify'"),
             ("= make(", "= unrelated("),
             ("outer.register", "other.register"),
+            ("app.register", "app['register'] = fake\napp.register"),
+            (
+                "outer.register",
+                "outer . register = fake\n  outer.register",
+            ),
             ("'/api/'", "dynamic"),
             ("(inner)", "(inner, serve)"),
             ("handler: serve", "preHandler: serve"),
@@ -74,7 +79,13 @@ function serve() {}
 app.get('/one', serve)
 "#;
     assert_eq!(find(Lang::TypeScript, source).len(), 1);
-    for assignment in ["app.get = fake", "serve = choose()"] {
+    for assignment in [
+        "app.get = fake",
+        "app . get = fake",
+        "app['get'] = fake",
+        "app[key] = fake",
+        "serve = choose()",
+    ] {
         assert!(find(Lang::TypeScript, &format!("{source}{assignment}")).is_empty());
     }
 }

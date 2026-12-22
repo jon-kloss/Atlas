@@ -126,7 +126,8 @@ fn instance(
             break;
         }
         let decl = stmt.child_by_field_name("declaration").unwrap_or(stmt);
-        if decl.kind() != "lexical_declaration"
+        if stmt.has_error()
+            || decl.kind() != "lexical_declaration"
             || decl
                 .child_by_field_name("kind")
                 .is_none_or(|n| n.kind() != "const")
@@ -170,10 +171,7 @@ fn full_path(
             .child_by_field_name("property")?
             .utf8_text(source)
             .ok()?;
-        if bindings.assigned.contains(receiver)
-            || bindings
-                .assigned
-                .contains(format!("{receiver}.{property}").as_str())
+        if bindings.assigned.contains(receiver) || bindings.replaced.contains(&(receiver, property))
         {
             return None;
         }
@@ -224,27 +222,32 @@ pub(super) fn bind<'tree>(
     }
     let verb = capture("method")?;
     let text = verb.utf8_text(source).ok()?;
-    let (method, call) = if verb.kind() == "string" {
-        let object = verb.parent()?.parent()?;
+    // The member property is the verb in shorthand and "route" otherwise.
+    let property = capture("target").unwrap_or(verb);
+    let call = property.parent()?.parent()?;
+    let args = call.child_by_field_name("arguments")?;
+    let options = args
+        .named_children(&mut args.walk())
+        .find(|n| n.kind() == "object");
+    if options.is_some_and(|opts| !plain_options(opts, source)) {
+        return None;
+    }
+    let method = if verb.kind() == "string" {
         let key = capture("handler")?.parent()?.child_by_field_name("key")?;
-        if key.utf8_text(source).ok()? != "handler" || !plain_options(object, source) {
+        if key.utf8_text(source).ok()? != "handler" {
             return None;
         }
-        (literal(text)?, object.parent()?.parent()?)
+        literal(text)?
     } else {
-        let call = verb.parent()?.parent()?;
-        let args = call.child_by_field_name("arguments")?;
-        if let Some(opts) = args.named_child(1)
-            && opts.kind() == "object"
-            && (!plain_options(opts, source)
-                || opts.named_children(&mut opts.walk()).any(|n| {
-                    n.child_by_field_name("key")
-                        .is_some_and(|key| key.utf8_text(source) == Ok("handler"))
-                }))
+        if let Some(opts) = options
+            && opts.named_children(&mut opts.walk()).any(|n| {
+                n.child_by_field_name("key")
+                    .is_some_and(|key| key.utf8_text(source) == Ok("handler"))
+            })
         {
             return None;
         }
-        (text, call)
+        text
     };
     Some(Route {
         method: method.to_ascii_uppercase(),
