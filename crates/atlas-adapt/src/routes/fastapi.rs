@@ -74,9 +74,7 @@ fn imports(node: Node<'_>, src: &[u8], adapter: &Adapter, names: &mut Names) {
                 for item in import.names {
                     let name = item.alias.as_ref().unwrap_or(&item.name);
                     names.remove(name);
-                    if matched
-                        && let Some(binding) = factory(&item.name)
-                    {
+                    if matched && let Some(binding) = factory(&item.name) {
                         names.insert(name.clone(), binding);
                     }
                 }
@@ -224,7 +222,10 @@ impl Module {
         let name = child?.utf8_text(src).ok()?;
         if owner == name
             || self.expanded_bytes > Self::MAX_EXPANSION
-            || !matches!(self.names.get(owner)?, Binding::App | Binding::Router { .. })
+            || !matches!(
+                self.names.get(owner)?,
+                Binding::App | Binding::Router { .. }
+            )
         {
             return None;
         }
@@ -243,10 +244,17 @@ impl Module {
 
     // Assignment targets can be nested patterns. A write to app.get
     // invalidates the receiver, but app.state.db does not replace app.
+    // For damaged syntax, discard names mentioned by the uncertain subtree
+    // without treating a function's local statements as module assignments.
     fn invalidate(&mut self, target: Node<'_>, src: &[u8]) {
         let mut pending = vec![target];
         while let Some(node) = pending.pop() {
             match node.kind() {
+                "function_definition" | "class_definition" => {
+                    if let Some(name) = field(node, "name", src) {
+                        self.names.remove(name);
+                    }
+                }
                 "identifier" => {
                     if let Ok(name) = node.utf8_text(src) {
                         self.names.remove(name);
@@ -351,7 +359,7 @@ pub(super) fn bind(adapter: &Adapter, root: Node<'_>, src: &[u8]) -> Vec<Registr
     let mut module = Module::default();
     for stmt in root.named_children(&mut root.walk()) {
         if stmt.has_error() {
-            module.names.clear();
+            module.invalidate(stmt, src);
             continue;
         }
         module.invalidate_named_expressions(stmt, src);
