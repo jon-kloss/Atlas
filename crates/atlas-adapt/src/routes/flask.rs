@@ -171,6 +171,9 @@ struct Class<'s> {
 #[derive(Default)]
 struct Module<'s> {
     names: HashMap<&'s str, (usize, Binding<'s>)>,
+    // A direct module del ends the binding, not the lifetime of already
+    // registered rules. Retain the earlier interval for decorator lookup.
+    deleted: HashMap<&'s str, (usize, usize, Binding<'s>)>,
     replaced: HashMap<(&'s str, &'s str), usize>,
     classes: Vec<Class<'s>>,
 }
@@ -263,11 +266,23 @@ impl<'s> Module<'s> {
         }
     }
 
+    fn intact(&self, receiver: &str, at: usize, delegates: &[&str]) -> bool {
+        delegates.iter().all(|&key| {
+            self.replaced
+                .get(&(receiver, key))
+                .is_none_or(|&write| write > at)
+        })
+    }
+
     fn register(&mut self, call: Node<'_>, source: &'s [u8]) -> Option<()> {
         let function = call.child_by_field_name("function")?;
         let object = field(function, "object", source)?;
         if field(function, "attribute", source)? != "register_blueprint"
-            || self.replaced.contains_key(&(object, "register_blueprint"))
+            || !self.intact(
+                object,
+                call.start_byte(),
+                &["register_blueprint", "add_url_rule"],
+            )
             || !matches!(self.names.get(object), Some((_, Binding::App)))
         {
             return None;
@@ -277,6 +292,9 @@ impl<'s> Module<'s> {
             .named_children(&mut args.walk())
             .find(|n| n.kind() != "comment")?;
         let name = first.utf8_text(source).ok()?;
+        if !self.intact(name, call.start_byte(), &["register", "make_setup_state"]) {
+            return None;
+        }
         let (_, Binding::Blueprint { prefix, mounts }) = self.names.get_mut(name)? else {
             return None;
         };
@@ -286,17 +304,25 @@ impl<'s> Module<'s> {
         Some(())
     }
 
+    fn delete(&mut self, name: &'s str, at: usize) {
+        if let Some(class) = self.classes.last_mut() {
+            // Unbound class names fall back to the module again.
+            class.locals.remove(name);
+        } else if let Some((start, binding @ (Binding::Blueprint { .. } | Binding::App))) =
+            self.names.insert(name, (at, Binding::Other))
+        {
+            self.deleted.insert(name, (start, at, binding));
+        }
+    }
+
     fn invalidate(&mut self, target: Node<'_>, source: &'s [u8]) -> Option<()> {
         let mut targets = vec![target];
         while let Some(node) = targets.pop() {
             match node.kind() {
                 "identifier" => {
                     let name = node.utf8_text(source).ok()?;
-                    if target.kind() == "delete_statement"
-                        && let Some(class) = self.classes.last_mut()
-                    {
-                        // Unbound class names fall back to the module again.
-                        class.locals.remove(name);
+                    if target.kind() == "delete_statement" {
+                        self.delete(name, node.start_byte());
                     } else {
                         self.bind(name, node.start_byte(), Binding::Other);
                     }
@@ -435,15 +461,19 @@ impl<'s> Module<'s> {
     }
 
     fn paths(&self, receiver: &str, at: usize, path: &str) -> Vec<(usize, String)> {
-        let Some((start, binding)) = self.names.get(receiver) else {
-            return Vec::new();
+        let binding = match self.deleted.get(receiver) {
+            Some((start, end, binding)) if *start < at && at < *end => binding,
+            _ => match self.names.get(receiver) {
+                Some((start, binding)) if *start < at => binding,
+                _ => return Vec::new(),
+            },
         };
-        if *start >= at {
+        if !self.intact(receiver, at, &["route", "add_url_rule"]) {
             return Vec::new();
         }
         match binding {
             Binding::App if path.starts_with('/') => vec![(at, path.to_owned())],
-            Binding::Blueprint { mounts, .. } => mounts
+            Binding::Blueprint { mounts, .. } if self.intact(receiver, at, &["record"]) => mounts
                 .iter()
                 .filter(|(registration, _)| *registration > at)
                 .filter_map(|&(registration, prefix)| Some((registration, prefix.join(path)?)))
@@ -481,10 +511,8 @@ pub(super) fn collect(adapter: &Adapter, root: Node<'_>, source: &[u8], out: &mu
                 && let Some(definition) = capture("resource")
                 && !definition.has_error()
                 && let Some(verb) = text("method")
-                && scope
-                    .replaced
-                    .get(&(receiver, verb))
-                    .is_none_or(|at| *at > decorator.start_byte())
+                && (verb == "route"
+                    || scope.intact(receiver, decorator.start_byte(), &[verb, "_method_route"]))
                 && let Some(methods) = methods(verb, args, source)
             {
                 for (at, path) in scope.paths(receiver, decorator.start_byte(), path) {

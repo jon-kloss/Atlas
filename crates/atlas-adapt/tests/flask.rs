@@ -144,6 +144,44 @@ app.register_blueprint(other)
 }
 
 #[test]
+fn receiver_cleanup_and_delegate_writes_only_affect_later_registrations() {
+    let source = r#"from flask import Flask, Blueprint
+app = Flask(__name__)
+bp = Blueprint("posts", __name__)
+@bp.get("/feed")
+def feed(): pass
+app.register_blueprint(bp, url_prefix="/one")
+# change
+app.register_blueprint(bp, name="again", url_prefix="/two")
+"#;
+    for change in [
+        "del app",
+        "del bp",
+        "bp.register = decoy",
+        "bp.make_setup_state = decoy",
+        "app.register_blueprint = decoy",
+        "app.add_url_rule = decoy",
+    ] {
+        let entries = inspect(&source.replace("# change", change));
+        assert_eq!(entries.len(), 1, "{change}");
+        assert_eq!(entries[0].path, "/one/feed", "{change}");
+    }
+}
+
+#[test]
+fn shortcuts_use_the_route_delegate_in_force_at_the_decorator() {
+    for change in [
+        "del app",
+        "app.route = decoy",
+        "app.add_url_rule = decoy",
+        "app._method_route = decoy",
+    ] {
+        let source = format!("{HOME}{change}\n@app.get('/later')\ndef later(): pass\n");
+        assert_eq!(inspect(&source), inspect(HOME), "{change}");
+    }
+}
+
+#[test]
 fn view_writes_only_affect_pending_mounts_that_read_the_attribute() {
     let source = r#"from flask import Blueprint, Flask
 app = Flask(__name__)
