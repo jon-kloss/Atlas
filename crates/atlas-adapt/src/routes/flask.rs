@@ -2,6 +2,9 @@
 //! blueprint from an application, or even from another framework's router.
 //! Resolve direct imports and constructors, then actual mounts, in this
 //! module only. Never join blueprint names across files by spelling.
+//! The rule, Blueprint name/import name and registered blueprint must be
+//! positional. Their keyword equivalents and application factories are
+//! outside this subset. Aliases are evidence for writes only.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -111,6 +114,7 @@ fn methods(verb: &str, args: Node<'_>, source: &[u8]) -> Option<BTreeSet<String>
 enum Binding<'s> {
     Module,
     Factory(&'s str),
+    Alias(&'s str),
     App,
     Blueprint {
         prefix: Option<&'s str>,
@@ -119,18 +123,46 @@ enum Binding<'s> {
     Other,
 }
 
+// Class suites execute immediately, but their bindings are local. A name
+// here either aliases a known receiver or shadows a module name.
+struct Class<'s> {
+    depth: u32,
+    locals: HashMap<&'s str, Option<&'s str>>,
+}
+
 #[derive(Default)]
 struct Module<'s> {
     names: HashMap<&'s str, (usize, Binding<'s>)>,
     replaced: HashMap<(&'s str, &'s str), usize>,
+    classes: Vec<Class<'s>>,
 }
 
 impl<'s> Module<'s> {
     fn bind(&mut self, name: &'s str, at: usize, value: Binding<'s>) {
+        if let Some(class) = self.classes.last_mut() {
+            let alias = match value {
+                Binding::Alias(receiver) => Some(receiver),
+                _ => None,
+            };
+            class.locals.insert(name, alias);
+            return;
+        }
         self.names
             .entry(name)
             .and_modify(|v| v.1 = Binding::Other)
             .or_insert((at, value));
+    }
+
+    // Flatten a direct alias as we encounter it. No recursive name lookup.
+    fn receiver(&self, name: &'s str) -> Option<&'s str> {
+        if let Some(local) = self.classes.last().and_then(|class| class.locals.get(name)) {
+            return *local;
+        }
+        match &self.names.get(name)?.1 {
+            Binding::Alias(receiver) => Some(*receiver),
+            Binding::App | Binding::Blueprint { .. } | Binding::Module => Some(name),
+            _ => None,
+        }
     }
 
     fn import(&mut self, node: Node<'_>, source: &'s [u8], module: &str) -> Option<()> {
@@ -223,7 +255,9 @@ impl<'s> Module<'s> {
                     );
                 }
                 "attribute" => {
-                    let object = field(node, "object", source)?;
+                    let Some(object) = self.receiver(field(node, "object", source)?) else {
+                        continue;
+                    };
                     let attr = field(node, "attribute", source)?;
                     if attr == "url_prefix"
                         && let Some((_, Binding::Blueprint { prefix, .. })) =
@@ -243,13 +277,59 @@ impl<'s> Module<'s> {
         Some(())
     }
 
+    fn assignment(&mut self, node: Node<'_>, source: &'s [u8], direct: bool) -> Option<()> {
+        let left = node.child_by_field_name("left")?;
+        let Some(right) = node
+            .child_by_field_name("right")
+            .filter(|_| node.kind() == "assignment")
+        else {
+            return self.invalidate(left, source);
+        };
+        match (left.kind(), right.kind()) {
+            ("identifier", "identifier")
+                if let Some(receiver) = self.receiver(right.utf8_text(source).ok()?) =>
+            {
+                let name = left.utf8_text(source).ok()?;
+                let alias = Binding::Alias(receiver);
+                if direct && name != receiver {
+                    // A new unconditional assignment replaces any prior alias.
+                    self.names.insert(name, (node.start_byte(), alias));
+                } else {
+                    self.bind(name, node.start_byte(), alias);
+                }
+            }
+            ("attribute", _)
+                if direct
+                    && field(left, "attribute", source)? == "url_prefix"
+                    && let Some((_, Binding::Blueprint { prefix, .. })) =
+                        self.names.get_mut(field(left, "object", source)?) =>
+            {
+                *prefix = url_prefix(Some(right), source, Some(""));
+            }
+            ("identifier", "call")
+                if direct && let Some(value) = self.constructor(right, source) =>
+            {
+                self.bind(left.utf8_text(source).ok()?, node.start_byte(), value);
+            }
+            _ => self.invalidate(left, source)?,
+        }
+        Some(())
+    }
+
     fn read(root: Node<'_>, source: &'s [u8], module: &str) -> Option<Self> {
         let mut scope = Self::default();
         // Only unconditional module statements establish receivers. A write
-        // in a conditional block can invalidate one. Skip local scopes.
+        // in a conditional block or class can invalidate one. Skip function bodies.
         let mut cursor = root.walk();
         loop {
             let node = cursor.node();
+            while scope
+                .classes
+                .last()
+                .is_some_and(|c| cursor.depth() <= c.depth)
+            {
+                scope.classes.pop();
+            }
             let direct = cursor.depth() == 2
                 && node
                     .parent()
@@ -269,31 +349,18 @@ impl<'s> Module<'s> {
                     scope.import(node, source, origin)?;
                 }
                 "assignment" | "augmented_assignment" | "for_statement" => {
-                    let left = node.child_by_field_name("left")?;
-                    if direct
-                        && node.kind() == "assignment"
-                        && left.kind() == "attribute"
-                        && field(left, "attribute", source)? == "url_prefix"
-                        && let Some(value) = node.child_by_field_name("right")
-                        && let Some((_, Binding::Blueprint { prefix, .. })) =
-                            scope.names.get_mut(field(left, "object", source)?)
-                    {
-                        *prefix = url_prefix(Some(value), source, Some(""));
-                    } else if direct
-                        && node.kind() == "assignment"
-                        && left.kind() == "identifier"
-                        && let Some(call) = node.child_by_field_name("right")
-                        && call.kind() == "call"
-                        && let Some(value) = scope.constructor(call, source)
-                    {
-                        scope.bind(left.utf8_text(source).ok()?, node.start_byte(), value);
-                    } else {
-                        scope.invalidate(left, source)?;
-                    }
+                    scope.assignment(node, source, direct)?;
                 }
                 "function_definition" | "class_definition" => {
                     scope.invalidate(node.child_by_field_name("name")?, source)?;
-                    descend = false;
+                    if node.kind() == "class_definition" {
+                        scope.classes.push(Class {
+                            depth: cursor.depth(),
+                            locals: HashMap::new(),
+                        });
+                    } else {
+                        descend = false;
+                    }
                 }
                 "delete_statement" => scope.invalidate(node, source)?,
                 "as_pattern" => scope.invalidate(node.child_by_field_name("alias")?, source)?,

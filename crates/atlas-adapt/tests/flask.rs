@@ -91,6 +91,51 @@ app.register_blueprint(bp, name="latest")
 }
 
 #[test]
+fn indirect_writes_invalidate_only_the_affected_prefix_on_later_mounts() {
+    let source = r#"from flask import Blueprint, Flask
+app = Flask(__name__)
+bp = Blueprint("blog", __name__, url_prefix="/old")
+other = Blueprint("archive", __name__, url_prefix="/archive")
+@bp.route("/posts")
+def posts():
+    pass
+@other.route("/posts")
+def archive():
+    pass
+app.register_blueprint(bp)
+# mutation
+app.register_blueprint(bp, name="second")
+app.register_blueprint(bp, name="public", url_prefix="/public")
+app.register_blueprint(other)
+"#;
+    let paths = |mutation| {
+        inspect(&source.replace("# mutation", mutation))
+            .into_iter()
+            .map(|route| route.path)
+            .collect::<Vec<_>>()
+    };
+    let affected = ["/old/posts", "/public/posts", "/archive/posts"];
+    assert_eq!(paths("alias = bp\nalias.url_prefix = computed"), affected);
+    assert_eq!(
+        paths("alias = other\nalias = bp\nalias.url_prefix = computed"),
+        affected
+    );
+    assert_eq!(
+        paths("class Config:\n    bp.url_prefix = computed"),
+        affected
+    );
+    assert_eq!(
+        paths("class Config:\n    bp = unrelated\n    bp.url_prefix = computed"),
+        [
+            "/old/posts",
+            "/old/posts",
+            "/public/posts",
+            "/archive/posts"
+        ]
+    );
+}
+
+#[test]
 fn only_rules_dispatching_the_handler_create_http_entries() {
     for option in [
         "build_only=True",
