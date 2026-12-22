@@ -12,6 +12,7 @@
 
 mod binary;
 mod briefing;
+mod editors;
 mod export;
 mod files;
 pub mod highlight;
@@ -40,6 +41,7 @@ pub fn briefing_frame_len(b: &atlas_api::briefing::Briefing) -> usize {
 }
 
 pub use binary::{BINARY_COMMANDS, FileEntry, NodePaths, node_paths, request_bytes};
+pub(crate) use editors::editor_failure;
 pub use hub::{EventHub, Sink};
 
 use crate::nav::NavCommand;
@@ -88,6 +90,8 @@ pub const API_COMMANDS: &[&str] = &[
     "confirm_close",
     "show_code",
     "open_in_editor",
+    "editor_options",
+    "set_editor",
     "get_first_open",
     "set_first_open",
     "get_intros_seen",
@@ -143,6 +147,8 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             confirm_close::<R>,
             files::show_code::<R>,
             open_in_editor::<R>,
+            editors::editor_options::<R>,
+            editors::set_editor::<R>,
             briefing::get_first_open::<R>,
             briefing::set_first_open::<R>,
             intros::get_intros_seen::<R>,
@@ -216,6 +222,7 @@ pub fn merge_handlers<R: Runtime>(
 /// queue (#124). Every method may block: call it on the blocking pool.
 #[derive(Clone)]
 pub struct AppBackend {
+    pub editors: crate::editor::Settings,
     pub hub: EventHub,
     pub session: SessionHandle,
     /// The recent repositories (#137); `None` when there is no cache
@@ -224,6 +231,19 @@ pub struct AppBackend {
 }
 
 impl Backend for AppBackend {
+    fn editor_options(&self) -> Result<atlas_api::EditorOptions, ApiError> {
+        self.editors.options()
+    }
+
+    fn set_editor(
+        &self,
+        id: String,
+        arguments: Vec<String>,
+        picked: Option<std::path::PathBuf>,
+    ) -> Result<(), ApiError> {
+        self.editors.save(id, arguments, picked)
+    }
+
     fn get_snapshot(&self) -> Result<Snapshot, ApiError> {
         self.hub.snapshot()
     }
@@ -392,6 +412,7 @@ fn backend<R: Runtime>(app: &AppHandle<R>) -> Result<AppBackend, ApiError> {
         .map(|s| s.inner().clone())
         .ok_or_else(|| ApiError::new(ErrorCode::Internal, "no session"))?;
     Ok(AppBackend {
+        editors: editors::settings(app),
         hub: hub(app)?,
         session,
         recent: app
@@ -722,8 +743,7 @@ pub async fn get_history<R: Runtime>(
     blocking(move || paths.history(id)).await
 }
 
-/// Opens a file or symbol in the editor (#146, SDD 13.2): VS Code unless
-/// `--editor` or `ATLAS_EDITOR` names another. A file opens at line 1, a
+/// Opens a file or symbol in the selected editor. A file opens at line 1, a
 /// symbol at the first line of its span; `line` and `column` (1-based,
 /// characters) from the code panel's cursor replace those. The page names
 /// the node, never a path. Fails with `noRepository` before the first open,
@@ -740,6 +760,7 @@ pub async fn open_in_editor<R: Runtime>(
 ) -> Result<(), ApiError> {
     let id = node.parse()?;
     let paths = node_paths(&app)?;
+    let settings = editors::settings(&app);
     let launcher = app
         .try_state::<crate::editor::SharedLauncher>()
         .map_or_else(crate::editor::system_launcher, |l| l.inner().clone());
@@ -747,7 +768,7 @@ pub async fn open_in_editor<R: Runtime>(
         crate::editor::open_in_editor(
             paths.as_ref(),
             launcher.as_ref(),
-            crate::editor::selected(),
+            &settings.selected()?,
             id,
             line,
             column,

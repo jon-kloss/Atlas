@@ -5,6 +5,7 @@
 
 import type {
   CustomLensLoaded,
+  EditorOptions,
   Envelope,
   FileMeta,
   HistoryInfo,
@@ -129,6 +130,8 @@ export { ApiFailure } from "./backend.ts";
 
 export interface Api extends LinksApi, BriefingApi, IntrosApi {
   getSnapshot(): Promise<Snapshot>;
+  editorOptions(): Promise<EditorOptions>;
+  setEditor(id: string, args: string[], browse: boolean): Promise<boolean>;
   /**
    * Resolves with the snapshot, then calls `onEnvelope` for each later event,
    * in rising `seq`. Envelopes already in the snapshot are dropped; a gap is
@@ -325,6 +328,8 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     ...linksVia(async () => backend),
     ...briefingVia(async () => backend),
     ...introsVia(async () => backend),
+    editorOptions: async () => (await backend).editorOptions(),
+    setEditor: async (id, args, browse) => (await backend).setEditor(id, args, browse),
     async getSnapshot() {
       return (await backend).getSnapshot();
     },
@@ -406,6 +411,8 @@ export const api: Api = createApi({
   ...briefingVia(backend),
   ...introsVia(backend),
   getSnapshot: async () => (await backend()).getSnapshot(),
+  editorOptions: async () => (await backend()).editorOptions(),
+  setEditor: async (id, args, browse) => (await backend()).setEditor(id, args, browse),
   subscribe: async (cb) => (await backend()).subscribe(cb),
   select: async (id) => (await backend()).select(id),
   clearSelection: async () => (await backend()).clearSelection(),

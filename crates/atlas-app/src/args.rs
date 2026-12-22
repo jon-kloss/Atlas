@@ -253,7 +253,7 @@ usage: atlas-app [<folder>] [--overlay-check] [--layering child|content]
                           panels
   --theme night|blueprint start with this colour theme (default night;
                           ATLAS_THEME sets it too, the flag wins)
-  --editor <id>           the editor \"Open in editor\" starts (default vscode;
+  --editor <id>           the editor \"Open in editor\" starts (overrides settings;
                           ATLAS_EDITOR sets it too, the flag wins; an unknown
                           id exits 2 and lists the ids)
   --scip <file>           a SCIP index of the folder: the files it covers get
@@ -341,7 +341,9 @@ impl Options {
             .ok()
             .filter(|_| options.bench.is_none());
         let id = crate::editor::resolve_id(options.editor.as_deref(), env.as_deref())?;
-        crate::editor::set_selected(id);
+        if options.editor.is_some() || env.is_some_and(|v| !v.trim().is_empty()) {
+            options.editor = Some(id);
+        }
         if let Some(path) = raw {
             if options.repo.as_deref() != Some(std::path::Path::new(RAW)) {
                 return Err(

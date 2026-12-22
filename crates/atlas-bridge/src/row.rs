@@ -23,7 +23,7 @@ pub enum RowStatus {
     Unverified,
 }
 
-/// A detection rule. Parsed and kept; not evaluated in M1.
+/// A detection rule. Only a hint, never a launch.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Detect {
@@ -32,11 +32,20 @@ pub enum Detect {
     MacApp(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Installation {
+    pub cli: String,
+    pub mac_app: String,
+    pub windows_folder: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditorRow {
     pub id: String,
     pub name: String,
     pub detect: Option<Detect>,
+    pub installation: Option<Installation>,
     pub template: LaunchTemplate,
     pub status: RowStatus,
 }
@@ -54,6 +63,7 @@ struct Raw {
     name: String,
     status: RowStatus,
     detect: Option<Detect>,
+    installation: Option<Installation>,
     url: Option<String>,
     command: Option<Vec<String>>,
     terminal: Option<Vec<String>>,
@@ -95,6 +105,7 @@ pub fn parse_rows(text: &str) -> Result<Vec<EditorRow>, BridgeError> {
             id: raw.id,
             name: raw.name,
             detect: raw.detect,
+            installation: raw.installation,
             template,
             status: raw.status,
         });
@@ -102,7 +113,7 @@ pub fn parse_rows(text: &str) -> Result<Vec<EditorRow>, BridgeError> {
     Ok(rows)
 }
 
-fn checked(id: &str, args: Vec<String>) -> Result<Vec<String>, BridgeError> {
+pub(crate) fn checked(id: &str, args: Vec<String>) -> Result<Vec<String>, BridgeError> {
     match args.first() {
         None => return Err(bad(id, "empty command")),
         Some(p) if p.is_empty() => return Err(bad(id, "empty program")),

@@ -84,6 +84,24 @@ use specta::Type;
 
 mod state;
 
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorChoice {
+    pub id: String,
+    pub name: String,
+    pub detected: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorOptions {
+    pub choices: Vec<EditorChoice>,
+    pub selected: String,
+    pub configured: bool,
+    pub overridden: bool,
+    pub arguments: Vec<String>,
+}
+
 pub use file::{DiskChange, Encoding, LineEnding, ReadOnlyReason, SaveOutcome};
 pub use lens::{
     CustomLensLoaded, HeightRange, LegendClass, LegendEntry, LensHistory, LensInfo, LensScale,
@@ -408,6 +426,13 @@ pub struct Envelope {
 pub trait Backend: Send + Sync {
     /// The current state the interface mirrors.
     fn get_snapshot(&self) -> Result<Snapshot, ApiError>;
+    fn editor_options(&self) -> Result<EditorOptions, ApiError>;
+    fn set_editor(
+        &self,
+        id: String,
+        arguments: Vec<String>,
+        picked: Option<std::path::PathBuf>,
+    ) -> Result<(), ApiError>;
     /// Selects a node. Fails with `notFound` for an id the open repository
     /// does not have, and `noRepository` when none is open.
     fn select(&self, id: NodeId) -> Result<(), ApiError>;

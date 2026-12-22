@@ -227,6 +227,8 @@ export function createMockBackend(
     return s?.phase === "used" ? s.used : 0;
   });
 
+  let editor = "";
+  let editorArgs: string[] = [];
   return {
     ...links,
     ...createMockHistory(() => scenario.nodes, () => current().repo != null, () => current().history.phase),
@@ -325,6 +327,19 @@ export function createMockBackend(
       }
       return mockRankedFiles(scenario.nodes, node, lens);
     },
+    async editorOptions() {
+      const choices = [
+        { id: "zed", name: "Zed", detected: true },
+        { id: "vscode", name: "VS Code", detected: false },
+      ];
+      if (editorArgs.length) choices.push({ id: "custom", name: "Local editor", detected: true });
+      return { choices, selected: editor || "vscode", configured: !!editor, overridden: false, arguments: editorArgs };
+    },
+    async setEditor(id, args) {
+      if (id === "custom") editorArgs = args;
+      editor = id;
+      return true;
+    },
     async openInEditor(node, line, column) {
       if (current().repo == null) {
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
@@ -335,7 +350,7 @@ export function createMockBackend(
       }
       // What a test reads back, and a switch that makes the launch fail.
       const g = globalThis as { __atlasEditorCalls?: unknown[]; __atlasEditorFails?: boolean };
-      (g.__atlasEditorCalls ??= []).push({ node, line, column });
+      (g.__atlasEditorCalls ??= []).push({ node, line, column, ...(editor && { editor }) });
       if (g.__atlasEditorFails) {
         throw new ApiFailure({ code: "refused", message: "Could not open VS Code. Is it installed?" });
       }

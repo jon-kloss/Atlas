@@ -144,6 +144,23 @@ export const editorStrings = {
   /** When Rust gave no message of its own. */
   failed: "Could not open the editor. Is it installed?",
   noticeLabel: "Editor",
+  settings: "Choose default editor",
+  current: (name: string) => `Editor · ${name}`,
+  suggested: (name: string) => `Suggested · ${name}`,
+  detected: "Detected",
+  other: "Other editors",
+  none: "No editors detected. Select one manually or add a local editor.",
+  override: "A startup option sets the editor for this session. Changes apply on the next normal start.",
+  custom: "Choose an executable…",
+  args: "Arguments, one per line",
+  hint: "Include {path} once. Use {path}:{line}:{column} or separate --line, {line}, --column, {column} and {path} lines.",
+  choose: "Browse and save",
+  save: "Save default",
+  cancel: "Cancel",
+  dismiss: "Dismiss",
+  unavailable: "Could not load editor settings.",
+  failedSave: "Could not save the editor. Check your settings.",
+  loading: "Looking for editors…",
 } as const;
 
 /** The map's input surface (#132). */
