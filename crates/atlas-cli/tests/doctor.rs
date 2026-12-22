@@ -360,3 +360,42 @@ fn index_size_leaves_out_the_parse_cache_and_shows_it_apart() {
     );
     assert!(text.contains("the budget is"), "{text}");
 }
+
+#[test]
+fn adapter_validation_identifies_the_rule_without_host_paths_or_source() {
+    let e = env();
+    let dir = e.repo.join(".atlas/adapters");
+    fs::create_dir_all(&dir).unwrap();
+    let manifest = r#"
+        [adapter]
+        name = "board"
+        language = "typescript"
+        detect = { import = "board" }
+        [[entry_point]]
+        kind = "http_route"
+        query = "routes.scm"
+    "#;
+    fs::write(dir.join("board.toml"), manifest).unwrap();
+    fs::write(dir.join("routes.scm"), "(PRIVATE").unwrap();
+    let report = doctor_json(&e);
+    let section = &report["framework_adapters"];
+    let issues = section["diagnostics"].as_array().unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0]["origin"], "project");
+    assert_eq!(issues[0]["file"], "board.toml");
+    let message = issues[0]["message"].as_str().unwrap();
+    assert!(message.starts_with("entry_point[0] routes.scm:1:"));
+    assert!(!message.contains("PRIVATE"));
+    assert!(!message.contains(e.repo.to_str().unwrap()));
+    assert!(
+        section["enabled"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| { a["origin"] == "built-in" && a["file"] == "express.toml" })
+    );
+    let text = String::from_utf8(doctor(&e, &[]).stdout).unwrap();
+    assert!(text.contains(&format!("project board.toml: {message}")));
+    assert!(!text.contains("PRIVATE"));
+    assert!(!e.cache.exists());
+}
