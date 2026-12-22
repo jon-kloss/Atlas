@@ -1,0 +1,15 @@
+[adapter]
+name = "PostgreSQL"
+detect = { import = "pg" }
+
+[[edge]]
+exports = ["Pool", "Client"]
+binding = "constructed"
+kind = "sql"
+match = "table"
+query = '''
+((call_expression
+  function: (member_expression object: (identifier) @target property: (property_identifier) @method)
+  arguments: (arguments . (string) @resource)) @name
+ (#eq? @method "query"))
+'''

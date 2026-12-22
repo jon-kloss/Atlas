@@ -652,12 +652,16 @@ fn owners_of_edges_into(store: &Store, dst: NodeId, out: &mut BTreeSet<NodeId>) 
         .prepare_cached(
             "SELECT DISTINCT coalesce(f.hash, n.hash) FROM edge e \
              JOIN node n ON n.id = e.src LEFT JOIN node f ON f.id = n.file \
-             WHERE e.dst = (SELECT id FROM node WHERE hash = ?1) AND e.kind != ?2",
+             WHERE e.dst = (SELECT id FROM node WHERE hash = ?1) AND e.kind != ?2 AND n.kind != ?3",
         )
         .map_err(db)?;
     let rows = st
         .query_map(
-            [dst.as_i64(), i64::from(EdgeKind::ChangesWith.value())],
+            [
+                dst.as_i64(),
+                i64::from(EdgeKind::ChangesWith.value()),
+                i64::from(NodeKind::Resource.value()),
+            ],
             |r| r.get::<_, i64>(0),
         )
         .map_err(db)?;

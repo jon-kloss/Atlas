@@ -12,7 +12,7 @@
 //! (`ChangesWith`) are owned by their kind and replaced with
 //! [`WriteTx::delete_edges_of_kind`] and [`WriteTx::upsert_edges`].
 
-use atlas_core::{AtlasError, Confidence, EdgeKind, NodeId, Result};
+use atlas_core::{AtlasError, Confidence, EdgeKind, NodeId, NodeKind, Result};
 use rusqlite::params;
 
 use crate::db_err;
@@ -32,7 +32,8 @@ pub struct SiteRow {
 }
 
 impl WriteTx<'_> {
-    /// Replace the edges and sites owned by `file` with `edges` and `sites`.
+    /// Replace resolver edges and sites owned by `file`. File-to-resource
+    /// and resource-to-file sites are an independent projection.
     ///
     /// Every site must be in `file`, every edge must have at least one site
     /// and appear once; otherwise nothing is written and an error is returned. A site
@@ -44,6 +45,52 @@ impl WriteTx<'_> {
         edges: &[EdgeRow],
         sites: &[SiteRow],
     ) -> Result<()> {
+        self.replace_sites(file, edges, sites, false)
+    }
+
+    /// Replace only the resource sites in this file. The file is the
+    /// destination of Receives, the source of all other effects. Never
+    /// invalidate ordered calls or the resolver's revision for this file.
+    pub fn replace_resource_edges(
+        &mut self,
+        file: NodeId,
+        edges: &[EdgeRow],
+        sites: &[SiteRow],
+    ) -> Result<()> {
+        for edge in edges {
+            let resource = match edge.kind {
+                EdgeKind::Receives if edge.dst == file => edge.src,
+                EdgeKind::Reads | EdgeKind::Writes | EdgeKind::Sends | EdgeKind::ConfiguredBy
+                    if edge.src == file =>
+                {
+                    edge.dst
+                }
+                _ => {
+                    return Err(AtlasError::Invalid(
+                        "invalid resource edge direction".into(),
+                    ));
+                }
+            };
+            let id = self.num(resource, "resource")?;
+            let kind: u8 = self
+                .tx
+                .prepare_cached("SELECT kind FROM node WHERE id = ?1")
+                .and_then(|mut st| st.query_row([id], |row| row.get(0)))
+                .map_err(db_err)?;
+            if kind != NodeKind::Resource.value() {
+                return Err(AtlasError::Invalid("expected a resource endpoint".into()));
+            }
+        }
+        self.replace_sites(file, edges, sites, true)
+    }
+
+    fn replace_sites(
+        &mut self,
+        file: NodeId,
+        edges: &[EdgeRow],
+        sites: &[SiteRow],
+        resources: bool,
+    ) -> Result<()> {
         check_owned(file, edges, sites)?;
         let f = match self.num_opt(file)? {
             Some(f) => f,
@@ -51,25 +98,33 @@ impl WriteTx<'_> {
             None if edges.is_empty() => return Ok(()),
             None => return Err(crate::write::not_stored("file", file)),
         };
-        self.tx
-            .prepare_cached(
-                "DELETE FROM edge WHERE (src, dst, kind) IN \
-                 (SELECT src, dst, kind FROM edge_site WHERE file = ?1)",
-            )
-            .and_then(|mut s| s.execute([f]))
-            .map_err(db_err)?;
-        self.tx
-            .prepare_cached("DELETE FROM edge_site WHERE file = ?1")
-            .and_then(|mut s| s.execute([f]))
-            .map_err(db_err)?;
+        // Check the opposite endpoint, not just the kind: Express
+        // registrations also use Receives. A dangling resolver endpoint
+        // must still be cleared when its old symbol no longer exists.
         for sql in [
-            "DELETE FROM call_site WHERE file = ?1",
-            "DELETE FROM call_revision WHERE file = ?1",
+            "DELETE FROM edge WHERE (src, dst, kind) IN \
+                (SELECT src, dst, kind FROM edge_site s WHERE file = ?1 AND \
+                 EXISTS (SELECT 1 FROM node WHERE id = CASE WHEN s.src = ?1 THEN s.dst ELSE s.src END \
+                         AND kind = ?2) = ?3)",
+            "DELETE FROM edge_site AS s WHERE file = ?1 AND \
+                 EXISTS (SELECT 1 FROM node WHERE id = CASE WHEN s.src = ?1 THEN s.dst ELSE s.src END \
+                         AND kind = ?2) = ?3",
         ] {
             self.tx
                 .prepare_cached(sql)
-                .and_then(|mut s| s.execute([f]))
+                .and_then(|mut s| s.execute(params![f, NodeKind::Resource.value(), resources]))
                 .map_err(db_err)?;
+        }
+        if !resources {
+            for sql in [
+                "DELETE FROM call_site WHERE file = ?1",
+                "DELETE FROM call_revision WHERE file = ?1",
+            ] {
+                self.tx
+                    .prepare_cached(sql)
+                    .and_then(|mut s| s.execute([f]))
+                    .map_err(db_err)?;
+            }
         }
         self.upsert_edges(edges)?;
         let tx = self.tx;
@@ -116,9 +171,8 @@ impl WriteTx<'_> {
     /// such as `Tests`, without the scans of
     /// [`WriteTx::delete_edges_of_kind`]. A key not stored, or naming a node
     /// not stored, is skipped. Each key is one primary-key delete in `edge`
-    /// and one range of `edge_site`: the sites of the file that owns `src`
-    /// (the file itself, or the file of a symbol), which is where an owned
-    /// edge's sites are.
+    /// and one range of `edge_site`. The file owns the sites even when
+    /// a resource is the source and the consumer file the destination.
     pub fn delete_edges(&mut self, keys: &[(NodeId, NodeId, EdgeKind)]) -> Result<()> {
         for &(src, dst, kind) in keys {
             let (Some(s), Some(d)) = (self.num_opt(src)?, self.num_opt(dst)?) else {
@@ -130,17 +184,20 @@ impl WriteTx<'_> {
                     .and_then(|mut st| st.execute(params![d, s]))
                     .map_err(db_err)?;
             }
-            for sql in [
-                "DELETE FROM edge WHERE src = ?1 AND dst = ?2 AND kind = ?3",
-                "DELETE FROM edge_site WHERE file = \
-                 (SELECT coalesce(file, id) FROM node WHERE id = ?1) \
-                 AND src = ?1 AND dst = ?2 AND kind = ?3",
-            ] {
-                self.tx
-                    .prepare_cached(sql)
-                    .and_then(|mut st| st.execute(params![s, d, kind.value()]))
-                    .map_err(db_err)?;
-            }
+            self.tx
+                .prepare_cached("DELETE FROM edge WHERE src = ?1 AND dst = ?2 AND kind = ?3")
+                .and_then(|mut st| st.execute(params![s, d, kind.value()]))
+                .map_err(db_err)?;
+            self.tx
+                .prepare_cached(
+                    "DELETE FROM edge_site WHERE file = \
+                     (SELECT CASE WHEN kind = ?4 THEN ?2 ELSE coalesce(file, id) END \
+                      FROM node WHERE id = ?1) AND src = ?1 AND dst = ?2 AND kind = ?3",
+                )
+                .and_then(|mut st| {
+                    st.execute(params![s, d, kind.value(), NodeKind::Resource.value()])
+                })
+                .map_err(db_err)?;
         }
         Ok(())
     }

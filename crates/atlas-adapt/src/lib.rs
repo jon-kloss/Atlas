@@ -5,6 +5,7 @@
 
 mod files;
 mod manifest;
+pub mod resource;
 mod routes;
 
 pub use routes::{Route, RouteSource, builtins, routes};

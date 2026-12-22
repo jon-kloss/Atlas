@@ -42,7 +42,7 @@ use crate::nodes::{
     apply_parse, base_name, container_row, file_row, known_keys, parent_id, parse_metrics,
     parsed_keys, problem_metrics, should_parse, skipped_problem, symbol_rows, walk_metrics,
 };
-use crate::text;
+use crate::{resources, text};
 
 /// Files per parse write batch: one transaction and one `SymbolsReady`.
 pub const BATCH_FILES: usize = 2_000;
@@ -261,8 +261,17 @@ pub fn index_cold(
     }
 }
 
-pub(crate) type ParseResult =
-    std::result::Result<(FileParse, [u8; 32], u64, bool, Vec<atlas_adapt::Route>), ParseProblem>;
+pub(crate) type ParseResult = std::result::Result<
+    (
+        FileParse,
+        [u8; 32],
+        u64,
+        bool,
+        Vec<atlas_adapt::Route>,
+        Vec<atlas_adapt::resource::Site>,
+    ),
+    ParseProblem,
+>;
 
 /// Result of reading one file for the parse stage.
 struct Parsed {
@@ -276,6 +285,7 @@ struct Parsed {
 /// Everything the writer knows about the files.
 struct Listing {
     tree: atlas_walk::Tree,
+    unit_ids: Vec<NodeId>,
     files: Vec<FileEntry>,
     paths: Vec<RepoPath>,
     ids: Vec<NodeId>,
@@ -540,7 +550,31 @@ fn run(
             stale_entries.forget(store, *id)?;
         }
     }
+    let mut resource_state = resources::Resources::load(store)?;
+    let mut removed = resources::Batch::default();
+    for &id in &fa.removed {
+        resource_state.replace(&mut removed, id, None, Vec::new(), &mut taken);
+    }
+    let mut unparsed = resources::Batch::default();
+    let mut resources_complete = sum.walk_errors == 0;
+    for (i, file) in files.iter().enumerate() {
+        if !parse_flags[i] {
+            let source = resources::Source::new(&tree, &paths, &fa.ids, i);
+            let unit = tree.file_unit[i].map(|u| unit_ids[u]);
+            resource_state.replace(
+                &mut unparsed,
+                fa.ids[i],
+                unit,
+                source.read(&root, file, &mut resources_complete),
+                &mut taken,
+            );
+        }
+    }
     store.write(|tx| {
+        // Later batches commit separately. An interrupted pass must not
+        // leave a previous run's completion marker in force.
+        tx.set_meta(resources::COMPLETE, "")?;
+        removed.write(tx)?;
         stale_entries.clear(tx)?;
         text::begin(tx, text_mode, text_before, &[&fa.removed, &stale_symbols])?;
         tx.delete_nodes(&fa.removed)?;
@@ -550,6 +584,7 @@ fn run(
         }
         tx.upsert_nodes(&container_rows)?;
         tx.upsert_nodes(&stage1_rows)?;
+        unparsed.write(tx)?;
         tx.add_aliases(&aliases)?;
         tx.delete_metrics(&clear_problems, PROBLEM_METRICS)?;
         tx.set_metrics(&metrics)?;
@@ -558,6 +593,8 @@ fn run(
         tx.set_meta(meta_key::ATLAS_VERSION, atlas_core::VERSION)
     })?;
     drop((
+        removed,
+        unparsed,
         container_rows,
         metrics,
         stale_symbols,
@@ -582,6 +619,7 @@ fn run(
     by_path.sort_by(|&a, &b| paths[a].cmp(&paths[b]));
     let listing = Listing {
         tree,
+        unit_ids: unit_ids.to_vec(),
         files,
         paths,
         ids: fa.ids,
@@ -615,15 +653,27 @@ fn run(
         head.is_some(),
         &to_parse,
         &mut taken,
+        &mut resource_state,
         &mut sum,
         events,
         cancel,
     )?;
 
+    // Wait until every file has been seen: a later batch can still adopt
+    // the last site removed by an earlier one.
+    let mut orphans = resources::Batch::default();
+    resource_state.finish(&mut orphans);
+    if !orphans.removed.is_empty() {
+        store.write(|tx| orphans.write(tx))?;
+    }
     if let Some(head) = head {
         store.write(|tx| tx.set_meta(meta_key::LAST_INDEXED_COMMIT, &hex(&head)))?;
     }
     text::finish(store, text_mode)?;
+    check(cancel)?;
+    if resources_complete && sum.read_errors == 0 {
+        store.write(|tx| tx.set_meta(resources::COMPLETE, "1"))?;
+    }
     if opts.parse_cache {
         // Housekeeping: a failure here must not fail a finished index.
         let _ = prune(store, now_secs());
@@ -682,6 +732,7 @@ impl Stages<'_> {
         has_head: bool,
         to_parse: &[usize],
         taken: &mut HashSet<NodeId>,
+        resource_state: &mut resources::Resources,
         sum: &mut IndexSummary,
         events: &dyn Fn(IndexEvent),
         cancel: &AtomicBool,
@@ -729,6 +780,7 @@ impl Stages<'_> {
                 &commits,
                 total,
                 taken,
+                resource_state,
                 sum,
                 events,
                 cancel,
@@ -820,7 +872,10 @@ impl Stages<'_> {
             self.cache,
             ctx,
             &l.files[i],
-            crate::entries::Location::new(&l.tree, &l.paths, i),
+            (
+                crate::entries::Location::new(&l.tree, &l.paths, i),
+                resources::Source::new(&l.tree, &l.paths, &l.ids, i),
+            ),
         )
     }
 
@@ -834,6 +889,7 @@ impl Stages<'_> {
         commits: &AtomicU64,
         total: u64,
         taken: &mut HashSet<NodeId>,
+        resource_state: &mut resources::Resources,
         sum: &mut IndexSummary,
         events: &dyn Fn(IndexEvent),
         cancel: &AtomicBool,
@@ -863,7 +919,7 @@ impl Stages<'_> {
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             };
             done += batch.len() as u64;
-            self.write_batch(store, batch, taken, sum)?;
+            self.write_batch(store, batch, taken, resource_state, sum)?;
             events(IndexEvent::Progress {
                 stage: Stage::Parse,
                 done,
@@ -964,11 +1020,13 @@ impl Stages<'_> {
         store: &mut Store,
         batch: Vec<Parsed>,
         taken: &mut HashSet<NodeId>,
+        resource_state: &mut resources::Resources,
         sum: &mut IndexSummary,
     ) -> Result<()> {
         let l = self.listing;
         let mut file_rows = Vec::with_capacity(batch.len());
         let mut entries = crate::entries::Entries::default();
+        let mut resource_batch = resources::Batch::default();
         let mut symbols = Vec::new();
         let mut metrics = Vec::with_capacity(batch.len() * 4);
         let mut clear = Vec::new();
@@ -985,9 +1043,10 @@ impl Stages<'_> {
             if l.entry_files.contains(&id) {
                 entries.forget(store, id)?;
             }
-            let (fp, hash, len, cached, routes) = match p.result {
+            let (fp, hash, len, cached, routes, sites) = match p.result {
                 Ok(r) => r,
                 Err(problem) => {
+                    resource_state.replace(&mut resource_batch, id, None, vec![], taken);
                     sum.read_errors += 1;
                     sum.count_problem(problem.kind());
                     row.flags.insert(atlas_core::NodeFlags::NOT_PARSED);
@@ -1020,6 +1079,8 @@ impl Stages<'_> {
             let first = symbols.len();
             symbol_rows(&row, &fp, &sa.ids, &mut symbols);
             entries.bind(&mut row, &mut symbols[first..], routes, taken);
+            let unit = l.tree.file_unit[i].map(|u| l.unit_ids[u]);
+            resource_state.replace(&mut resource_batch, id, unit, sites, taken);
             parse_metrics(id, &fp, &sa.ids, len, &mut metrics);
             sum.symbols += fp.symbols.len() as u64;
             file_rows.push(row);
@@ -1047,6 +1108,7 @@ impl Stages<'_> {
             tx.upsert_nodes(&file_rows)?;
             tx.upsert_nodes(&symbols)?;
             entries.insert(tx)?;
+            resource_batch.write(tx)?;
             for id in &clear {
                 tx.retain_symbols_of(*id, kept.get(id).map_or(&[], Vec::as_slice))?;
             }
@@ -1068,7 +1130,7 @@ pub(crate) fn parse_one(
     cache: Option<&StoreCache>,
     ctx: &mut ThreadCtx<'_>,
     f: &FileEntry,
-    location: crate::entries::Location<'_>,
+    (location, source): (crate::entries::Location<'_>, resources::Source<'_>),
 ) -> ParseResult {
     let path = root.join(&f.rel_path);
     let unreadable = |_| ParseProblem::Unreadable;
@@ -1114,5 +1176,6 @@ pub(crate) fn parse_one(
         (fp, false)
     };
     let routes = location.routes(f.lang, &bytes, &fp);
-    Ok((fp, hash, len, cached, routes))
+    let sites = source.script(f, &bytes);
+    Ok((fp, hash, len, cached, routes, sites))
 }

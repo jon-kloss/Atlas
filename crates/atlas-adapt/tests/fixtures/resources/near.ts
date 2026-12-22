@@ -1,0 +1,26 @@
+import { Pool } from "pg";
+import { Queue, Worker } from "bullmq";
+import { connect } from "mqtt";
+import config from "config";
+const db = new Pool({ connectionString: "scheme://example:placeholder@invalid" });
+const jobs = new Queue(dynamic);
+const bus = connect("scheme://example:placeholder@invalid");
+
+jobs.add("not_a_queue", payload);
+new Worker(dynamic, run);
+new Worker("scheme://example:placeholder@invalid", run);
+new Worker("no_processor");
+bus.subscribe("prefix" + suffix);
+bus.publish(`orders.${tenant}`, payload);
+bus.publish("scheme://example:placeholder@invalid", payload);
+config.get(key);
+config.get("key=placeholder");
+db.query("SELECT * FROM " + table);
+db.query("UPDATE scheme://example:placeholder@invalid SET x = 1");
+other.query("DELETE FROM unrelated");
+other.subscribe("orders");
+const text = "process.env.DECOY";
+process.env.ASSIGNED = "placeholder";
+delete process.env["REMOVED"];
+const value = process.env[key];
+// new Worker("ignored", run);

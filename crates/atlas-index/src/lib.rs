@@ -40,6 +40,7 @@ mod links_update;
 pub mod measure;
 mod nodes;
 pub mod owners;
+mod resources;
 mod scip_import;
 mod scip_live;
 mod session;

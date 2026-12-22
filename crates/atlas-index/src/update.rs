@@ -44,7 +44,7 @@ use crate::nodes::{
     apply_parse, base_name, container_row, file_row, known_keys, parent_id, parse_metrics,
     parsed_keys, problem_metrics, should_parse, skipped_problem, symbol_rows, walk_metrics,
 };
-use crate::text;
+use crate::{resources, text};
 
 /// A batch naming more paths than this is handled by a full walk diffed
 /// against the listing (story #82: a branch switch at scale).
@@ -91,6 +91,7 @@ pub(crate) struct Outcome {
     pub links: Option<crate::links_update::LinkOutcome>,
     /// Registrations also have a file projection in sessions without a resolver.
     pub entry_files: Vec<NodeId>,
+    pub resource_sources: Vec<NodeId>,
 }
 
 /// The incremental state of one repository: the listing as last written,
@@ -116,6 +117,7 @@ pub(crate) struct Updater {
     tree: Tree,
     /// Every id in the store, symbols included (identity's "in use").
     taken: HashSet<NodeId>,
+    resources: resources::Resources,
     /// Links and the paths they lead to: a batch touching either side is
     /// handled by a full walk.
     links: Vec<(RepoPath, RepoPath)>,
@@ -217,6 +219,7 @@ struct Step {
     info: Option<atlas_git::RepoInfo>,
     git_changed: bool,
     full: bool,
+    walk_complete: bool,
     /// `HEAD` after this update.
     head: Option<[u8; 20]>,
     stats: UpdateStats,
@@ -282,6 +285,7 @@ impl Updater {
             units: Vec::new(),
             tree: Tree::default(),
             taken,
+            resources: resources::Resources::load(store)?,
             links: Vec::new(),
             first_times: HashMap::new(),
             history_for: None,
@@ -333,6 +337,7 @@ impl Updater {
             self.stored = stored;
             self.containers = containers;
             self.taken = taken;
+            self.resources = resources::Resources::load(store)?;
             self.files.clear();
             self.paths.clear();
             self.ids.clear();
@@ -404,6 +409,7 @@ impl Updater {
 
         // `changed`: indexes of the new listing whose entry is new or differs
         // from the old entry at its path.
+        let mut walk_complete = true;
         let (files, paths, dirty_hint, changed): (
             Vec<FileEntry>,
             Vec<RepoPath>,
@@ -417,7 +423,9 @@ impl Updater {
                 .index
                 .max_parse_bytes
                 .unwrap_or(WalkOptions::new(&self.root).max_parse_bytes);
+            let listed = w.files.len();
             let (files, paths) = to_listing(w.files);
+            walk_complete = w.errors.is_empty() && files.len() == listed;
             stats.files_walked = files.len() as u64;
             let changed: Vec<usize> = (0..files.len())
                 .filter(|&i| match old_paths.binary_search(&paths[i]) {
@@ -433,7 +441,9 @@ impl Updater {
                 .index
                 .max_parse_bytes
                 .unwrap_or(WalkOptions::new(&self.root).max_parse_bytes);
+            let listed = w.files.len();
             let (wf, wp) = to_listing(w.files);
+            walk_complete = w.errors.is_empty() && wf.len() == listed;
             // Only what lies under a target replaces the listing (the
             // walk also lists `.gitattributes` above the targets).
             let target_set: HashSet<&RepoPath> = targets.iter().collect();
@@ -517,6 +527,7 @@ impl Updater {
                 info,
                 git_changed: batch.git_changed,
                 full,
+                walk_complete,
                 head: new_head,
                 stats,
                 started,
@@ -557,10 +568,16 @@ impl Updater {
             info,
             git_changed,
             full,
+            walk_complete,
             head,
             mut stats,
             started,
         } = step;
+        // Existing current-schema indexes can predate the resource pass.
+        // On the initial walk, backfill observations without rewriting
+        // unchanged file rows, cached parses, registrations or call sites.
+        let backfill = full && store.meta(resources::COMPLETE)?.as_deref() != Some("1");
+        let mut resources_complete = walk_complete;
         // Units, tree and identity, when the set of paths or a manifest
         // changed.
         let same_paths = dirty_hint.is_some();
@@ -708,6 +725,11 @@ impl Updater {
         } else {
             dirty_hint.clone().unwrap_or_default()
         };
+        let dirty = if backfill {
+            (0..files.len()).collect()
+        } else {
+            dirty
+        };
         let parse_flags: Vec<bool> = dirty
             .iter()
             .map(|&i| should_parse(&files[i], &self.queries))
@@ -722,6 +744,7 @@ impl Updater {
         // Parses with references, for re-resolution (story #306).
         let mut parses: HashMap<NodeId, FileParse> = HashMap::new();
         let mut entries = crate::entries::Entries::default();
+        let mut observations = Vec::new();
         for (k, &i) in dirty.iter().enumerate() {
             let f = &files[i];
             let id = ids[i];
@@ -734,6 +757,9 @@ impl Updater {
                 });
                 if !same {
                     to_parse.push((i, row));
+                } else if backfill {
+                    let source = resources::Source::new(tree_ref, &paths, &ids, i);
+                    observations.push((i, source.read(&self.root, f, &mut resources_complete)));
                 }
                 continue;
             }
@@ -748,9 +774,15 @@ impl Updater {
                         .all(|(_, k, v)| graph.metric(*k, x).map(|g| g as f32) == Some(*v as f32))
                 });
                 if same {
+                    if backfill {
+                        let source = resources::Source::new(tree_ref, &paths, &ids, i);
+                        observations.push((i, source.read(&self.root, f, &mut resources_complete)));
+                    }
                     continue;
                 }
             }
+            let source = resources::Source::new(tree_ref, &paths, &ids, i);
+            observations.push((i, source.read(&self.root, f, &mut resources_complete)));
             let problem = skipped_problem(f, &self.queries, self.max_parse);
             if stored.is_some_and(|s| s.flags.contains(NodeFlags::ENTRY_POINT)) {
                 entries.forget(store, id)?;
@@ -805,7 +837,10 @@ impl Updater {
                                 cache,
                                 ctx,
                                 &files[*i],
-                                crate::entries::Location::new(tree_ref, &paths, *i),
+                                (
+                                    crate::entries::Location::new(tree_ref, &paths, *i),
+                                    resources::Source::new(tree_ref, &paths, &ids, *i),
+                                ),
                             )
                         },
                     )
@@ -828,6 +863,8 @@ impl Updater {
             }
             match result {
                 Err(problem) => {
+                    resources_complete = false;
+                    observations.push((i, Vec::new()));
                     // As the cold index: the walk row, not parsed, the old
                     // metrics of a known file kept but for the problem.
                     row.flags.insert(NodeFlags::NOT_PARSED);
@@ -854,7 +891,8 @@ impl Updater {
                         },
                     ));
                 }
-                Ok((fp, hash, len, cached, routes)) => {
+                Ok((fp, hash, len, cached, routes, sites)) => {
+                    observations.push((i, sites));
                     stats.files_parsed += 1;
                     if cached {
                         stats.cache_hits += 1;
@@ -973,8 +1011,23 @@ impl Updater {
             }
         }
 
+        if !resources_complete {
+            meta.push((resources::COMPLETE, String::new()));
+        } else if backfill {
+            meta.push((resources::COMPLETE, "1".into()));
+        }
+
+        let mut resource_batch = resources::Batch::default();
+        for (i, sites) in observations {
+            let unit = tree_ref.file_unit[i]
+                .map(|u| self.container_id(tree_ref, &container_rows, true, u));
+            self.resources
+                .replace(&mut resource_batch, ids[i], unit, sites, &mut self.taken);
+        }
         // Symbols of removed files leave the taken set too.
         for id in &removed_files {
+            self.resources
+                .replace(&mut resource_batch, *id, None, Vec::new(), &mut self.taken);
             if self
                 .stored
                 .get(id)
@@ -1002,6 +1055,7 @@ impl Updater {
         // when no link row changes: the measures must read as stale. So
         // does a Rust file that gained or lost inline tests (issue #479).
         entries.finish();
+        self.resources.finish(&mut resource_batch);
         // A registration alone can change unused results and the catalogue
         // without changing any resolver reference.
         let measure_change = if self.link_state.is_some() {
@@ -1087,6 +1141,7 @@ impl Updater {
                 }
             }
             entries.insert(tx)?;
+            resource_batch.write(tx)?;
             if self.text {
                 text::insert(tx, &words)?;
             }
@@ -1122,9 +1177,11 @@ impl Updater {
         // The change for the in-memory graph and for listeners.
         let mut change = GraphChange::default();
         let mut gc = atlas_graph::GraphChange::default();
-        for id in &entries.removed {
+        for id in entries.removed.iter().chain(&resource_batch.removed) {
             self.taken.remove(id);
         }
+        gc.removed.extend(resource_batch.removed);
+        gc.upserted.extend(resource_batch.nodes);
         gc.removed.extend(entries.removed);
         gc.upserted.extend(entries.nodes);
         gc.removed.extend(removed_files.iter().copied());
@@ -1239,6 +1296,7 @@ impl Updater {
             head_moved: false,
             links,
             entry_files: entries.files,
+            resource_sources: resource_batch.sources.into_iter().collect(),
         })
     }
 
@@ -1468,6 +1526,7 @@ mod tests {
             info: None,
             git_changed: false,
             full: false,
+            walk_complete: true,
             head: None,
             stats: UpdateStats::default(),
             started: Instant::now(),
