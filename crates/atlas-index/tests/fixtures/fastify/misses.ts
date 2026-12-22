@@ -16,6 +16,12 @@ api.register(async (child) => {
   }, { prefix: '/v2' })
 }, { prefix: readPrefix() })
 api.register(async (child) => {
+  child.route({ method: 'GET', url: '/compound', handler: handler })
+  child.register(async (nested) => {
+    nested.get('/compound-child', handler)
+  }, { prefix: '/v2' })
+}, { prefix: '/api/' + tenant + '/v1' })
+api.register(async (child) => {
   child.get('/overridden', handler)
 }, { prefix: '/static', ...opts })
 api.register(async (child) => {

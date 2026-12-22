@@ -112,7 +112,12 @@ fn mount<'a>(call: Node<'_>, source: &'a [u8]) -> Option<&'a str> {
     if args.named_child_count() != 2 || opts.kind() != "object" || !plain_options(opts, source) {
         return None;
     }
-    let path = literal(option(opts, source, "prefix")?.utf8_text(source).ok()?)?;
+    let prefix = option(opts, source, "prefix")?;
+    // A concatenation can also begin and end with quotes.
+    if prefix.kind() != "string" {
+        return None;
+    }
+    let path = literal(prefix.utf8_text(source).ok()?)?;
     (path.is_empty() || path.starts_with('/')).then_some(path)
 }
 
