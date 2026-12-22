@@ -4,7 +4,6 @@
 //! and skipped, leaving other adapters available.
 
 mod catalogue;
-mod files;
 mod manifest;
 mod routes;
 

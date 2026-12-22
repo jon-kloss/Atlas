@@ -399,3 +399,25 @@ fn adapter_validation_identifies_the_rule_without_host_paths_or_source() {
     assert!(!text.contains("PRIVATE"));
     assert!(!e.cache.exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn framework_validation_follows_the_selected_root_only() {
+    let mut e = env();
+    let rules = e.repo.join(".atlas/adapters");
+    fs::create_dir_all(&rules).unwrap();
+    fs::write(rules.join("broken.toml"), "[").unwrap();
+    let direct = doctor_json(&e);
+    let alias = e._tmp.path().join("alias");
+    std::os::unix::fs::symlink(&e.repo, &alias).unwrap();
+    e.repo = alias;
+    let via_alias = doctor_json(&e);
+    assert_eq!(
+        via_alias["framework_adapters"],
+        direct["framework_adapters"]
+    );
+    assert_eq!(
+        via_alias["framework_adapters"]["diagnostics"][0]["file"],
+        "broken.toml"
+    );
+}

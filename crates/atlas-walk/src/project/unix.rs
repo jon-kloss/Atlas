@@ -9,7 +9,7 @@ use std::path::Path;
 
 use rustix::fs::{Dir, Mode, OFlags, open, openat};
 
-pub(crate) struct Directory(File);
+pub struct Directory(File);
 
 fn flags() -> OFlags {
     OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW

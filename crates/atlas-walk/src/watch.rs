@@ -595,6 +595,45 @@ impl Feed for mpsc::Receiver<Raw> {
     }
 }
 
+/// The poll fallback can miss replacements with equal or older mtimes.
+/// Keep the extra content check on the same loop and the same batch path.
+struct PollFeed {
+    rx: mpsc::Receiver<Raw>,
+    root: PathBuf,
+    every: Duration,
+    last: Instant,
+    hash: blake3::Hash,
+}
+
+impl Feed for PollFeed {
+    fn recv(&mut self) -> Option<Raw> {
+        loop {
+            if self.last.elapsed() >= self.every {
+                let hash = crate::project::poll_hash(&self.root);
+                self.last = Instant::now();
+                if hash != self.hash {
+                    self.hash = hash;
+                    let event =
+                        notify::Event::new(EventKind::Any).add_path(self.root.join(CONFIG_PATH));
+                    return Some(Raw::Event(event));
+                }
+            }
+            match self
+                .rx
+                .recv_timeout(self.every.saturating_sub(self.last.elapsed()))
+            {
+                Ok(raw) => return Some(raw),
+                Err(RecvTimeoutError::Disconnected) => return None,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+    }
+
+    fn recv_timeout(&mut self, d: Duration) -> Result<Raw, RecvTimeoutError> {
+        self.rx.recv_timeout(d)
+    }
+}
+
 /// Run until stopped or the feed closes. Blocks without any timer while
 /// idle; after the first event of a window it collects for exactly
 /// [`BATCH_WINDOW`] (fixed, not sliding), then emits one batch.
@@ -701,14 +740,29 @@ impl Watcher {
                 Backend::Poll(w)
             }
         };
+        let mut feed: Box<dyn Feed + Send> = match mode {
+            WatchMode::Native => Box::new(rx),
+            WatchMode::Poll(every) => Box::new(PollFeed {
+                rx,
+                root: filter.roots[0].clone(),
+                every: every.max(Duration::from_millis(1)),
+                hash: crate::project::poll_hash(&filter.roots[0]),
+                last: Instant::now(),
+            }),
+        };
         let on_batch = Mutex::new(on_batch);
         let thread = std::thread::Builder::new()
             .name("atlas-watch".into())
             .spawn(move || {
-                let mut rx = rx;
                 let mut cb =
                     |b: ChangeBatch| (on_batch.lock().unwrap_or_else(|e| e.into_inner()))(b);
-                run_loop(&mut rx, &mut SystemClock, &DiskProbe, &mut filter, &mut cb);
+                run_loop(
+                    feed.as_mut(),
+                    &mut SystemClock,
+                    &DiskProbe,
+                    &mut filter,
+                    &mut cb,
+                );
             })
             .map_err(|e| WatchError::Backend(e.to_string()))?;
         Ok(Watcher {
@@ -993,6 +1047,39 @@ mod tests {
         let b = run(events, &probe(&[("main.ts", Entry::File)]), &mut filter).unwrap();
         assert!(b.rescan.is_empty());
         assert_eq!(b.changed, rps(&["main.ts"]));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn replacing_atlas_with_an_outside_link_cannot_import_ignore_rules() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let atlas = root.path().join(".atlas");
+        std::fs::create_dir(&atlas).unwrap();
+        std::fs::write(root.path().join("keep.rs"), "x").unwrap();
+        std::fs::write(
+            outside.path().join("atlas.toml"),
+            "[index]\nignore = ['keep.rs']",
+        )
+        .unwrap();
+        let (rules, _) = WalkRules::new(root.path(), &[], &RepoConfig::default());
+        let mut filter = Filter::new(root.path(), Arc::new(rules));
+        std::fs::remove_dir(&atlas).unwrap();
+        std::os::unix::fs::symlink(outside.path(), &atlas).unwrap();
+        let event = notify::Event::new(EventKind::Create(CreateKind::Folder)).add_path(atlas);
+        let mut window = Window::default();
+        window.push(Raw::Event(event), &filter);
+        let batch = window.finish(&mut filter, &DiskProbe).unwrap();
+        assert_eq!(batch.rescan, vec![RepoPath::root()]);
+        assert!(!filter.is_excluded(Path::new("keep.rs"), false));
+        let walked = crate::walk(&crate::WalkOptions::new(root.path()));
+        assert!(
+            walked
+                .files
+                .iter()
+                .any(|f| f.rel_path == Path::new("keep.rs"))
+        );
+        assert!(!walked.config_problems.is_empty());
     }
 
     #[test]

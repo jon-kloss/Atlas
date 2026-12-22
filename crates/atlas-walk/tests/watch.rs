@@ -274,6 +274,45 @@ fn poll_mode_sees_a_change() {
 }
 
 #[test]
+fn poll_mode_sees_query_and_settings_changes_with_unchanged_timestamps() {
+    let replace = |path: &Path, data: &str| {
+        let mut file = fs::File::create(path).unwrap();
+        std::io::Write::write_all(&mut file, data.as_bytes()).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+            .unwrap();
+    };
+    let r = rig_with(
+        RepoConfig::default(),
+        &[],
+        WatchMode::Poll(Duration::from_millis(200)),
+        |root| {
+            let rules = root.join(".atlas/adapters");
+            fs::create_dir_all(rules.join("nested")).unwrap();
+            replace(
+                &root.join(".atlas/atlas.toml"),
+                "[adapters]\ndisabled = ['a']",
+            );
+            replace(
+                &rules.join("board.toml"),
+                "[[entry_point]]\nquery = 'nested/one.scm'",
+            );
+            replace(&rules.join("nested/one.scm"), "(identifier)");
+        },
+    );
+    for (path, data) in [
+        (".atlas/adapters/nested/one.scm", "(expression)"),
+        (".atlas/atlas.toml", "[adapters]\ndisabled = ['b']"),
+        (
+            ".atlas/adapters/board.toml",
+            "[[entry_point]]\nquery = 'nested/two.scm'",
+        ),
+    ] {
+        replace(&r.root.join(path), data);
+        r.collect(|got| got.iter().any(|(_, b)| b.rescan == [RepoPath::root()]));
+    }
+}
+
+#[test]
 fn poll_mode_rescans_for_project_adapter_add_and_removal() {
     let r = rig_with(
         RepoConfig::default(),

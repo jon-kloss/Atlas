@@ -14,7 +14,7 @@ const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
 
-pub(crate) struct Directory(Arc<Pinned>);
+pub struct Directory(Arc<Pinned>);
 
 struct Pinned {
     path: PathBuf,

@@ -503,7 +503,12 @@ pub fn layout_from(file: &Path) -> Section {
 }
 
 fn framework_adapters(path: &Path) -> Section {
-    let catalogue = atlas_adapt::builtin_catalogue().with_project(path);
+    // Resolve the user-selected root just as the index does. The loader
+    // still opens each project-supplied child without following links.
+    let Ok(root) = path.canonicalize() else {
+        return Section::unavailable("cannot resolve repository root");
+    };
+    let catalogue = atlas_adapt::builtin_catalogue().with_project(&root);
     let mut lines = Vec::new();
     let mut enabled = Vec::new();
     let mut diagnostics = Vec::new();

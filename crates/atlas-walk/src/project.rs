@@ -12,15 +12,27 @@ mod unix;
 mod windows;
 
 #[cfg(unix)]
-pub(super) use unix::Directory;
+pub use unix::Directory;
 #[cfg(windows)]
-pub(super) use windows::Directory;
+pub use windows::Directory;
 
 const MANIFEST_BYTES: u64 = 64 * 1024;
 const QUERY_BYTES: u64 = 8 * 1024;
-const CONFIG_BYTES: u64 = 1024 * 1024; // atlas_walk::config::MAX_CONFIG_BYTES
 
-pub(super) fn optional<T>(result: io::Result<T>) -> Result<Option<T>, String> {
+pub fn builtins(root: &Path) -> Result<Directory, String> {
+    Directory::open(root).map_err(open_error)
+}
+
+pub fn atlas(root: &Path) -> Result<Option<Directory>, String> {
+    let root = Directory::open(root).map_err(open_error)?;
+    optional(root.child(".atlas"))
+}
+
+pub fn adapters(atlas: &Directory) -> Result<Option<Directory>, String> {
+    optional(atlas.child("adapters"))
+}
+
+fn optional<T>(result: io::Result<T>) -> Result<Option<T>, String> {
     match result {
         Ok(value) => Ok(Some(value)),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
@@ -28,11 +40,11 @@ pub(super) fn optional<T>(result: io::Result<T>) -> Result<Option<T>, String> {
     }
 }
 
-pub(super) fn open_error(e: io::Error) -> String {
+fn open_error(e: io::Error) -> String {
     format!("cannot open ({}), links are not allowed", e.kind())
 }
 
-pub(super) fn manifests(dir: &Directory) -> Result<Vec<OsString>, String> {
+pub fn manifests(dir: &Directory) -> Result<Vec<OsString>, String> {
     let mut names = dir
         .names()
         .map_err(|e| format!("cannot list ({})", e.kind()))?;
@@ -41,13 +53,17 @@ pub(super) fn manifests(dir: &Directory) -> Result<Vec<OsString>, String> {
     Ok(names)
 }
 
-pub(super) fn config(atlas: &Directory) -> Result<Option<String>, String> {
+pub(super) fn config_bytes(atlas: &Directory) -> Result<Option<Vec<u8>>, String> {
     optional(atlas.file("atlas.toml"))?
-        .map(|file| read(file, CONFIG_BYTES))
+        .map(|file| read_bytes(file, crate::config::MAX_CONFIG_BYTES))
         .transpose()
 }
 
-pub(super) fn query(root: &Directory, file: &str) -> Result<String, String> {
+pub fn config(atlas: &Directory) -> Result<Option<String>, String> {
+    config_bytes(atlas)?.map(utf8).transpose()
+}
+
+pub fn query(root: &Directory, file: &str) -> Result<String, String> {
     if file.split('/').any(invalid_component) {
         return Err("expected a relative query path without . or ..".into());
     }
@@ -102,7 +118,7 @@ fn reserved_device(part: &str) -> bool {
         .is_some_and(|n| n.chars().count() == 1 && "0123456789¹²³".contains(n))
 }
 
-pub(super) fn manifest(root: &Directory, file: &str) -> Result<String, String> {
+pub fn manifest(root: &Directory, file: &str) -> Result<String, String> {
     if invalid_component(file) || file.contains('/') {
         return Err("expected a manifest filename".into());
     }
@@ -110,8 +126,16 @@ pub(super) fn manifest(root: &Directory, file: &str) -> Result<String, String> {
 }
 
 fn read(file: File, limit: u64) -> Result<String, String> {
+    utf8(read_bytes(file, limit)?)
+}
+
+fn utf8(data: Vec<u8>) -> Result<String, String> {
+    String::from_utf8(data).map_err(|_| "expected UTF-8".into())
+}
+
+fn read_bytes(file: File, limit: u64) -> Result<Vec<u8>, String> {
     if !file.metadata().map_err(open_error)?.is_file() {
-        return Err("expected a regular adapter file".into());
+        return Err("expected a regular file".into());
     }
     let mut data = Vec::new();
     file.take(limit + 1)
@@ -120,7 +144,57 @@ fn read(file: File, limit: u64) -> Result<String, String> {
     if data.len() as u64 > limit {
         return Err(format!("exceeds {limit} bytes"));
     }
-    String::from_utf8(data).map_err(|_| "expected UTF-8".into())
+    Ok(data)
+}
+
+/// notify's poll backend compares whole seconds. Also check the bounded
+/// inputs that can change entries without a source edit. Only read queries
+/// that manifests reference, never recurse through the repository.
+pub(crate) fn poll_hash(root: &Path) -> blake3::Hash {
+    let mut hash = blake3::Hasher::new();
+    let mut add = |input: &[u8]| {
+        hash.update(&(input.len() as u64).to_le_bytes());
+        hash.update(input);
+    };
+    if let Ok(Some(atlas)) = atlas(root) {
+        match config_bytes(&atlas) {
+            Ok(Some(bytes)) => add(&bytes),
+            Ok(None) => add(b""),
+            Err(_) => add(b"\xff"),
+        }
+        if let Ok(Some(dir)) = adapters(&atlas)
+            && let Ok(names) = manifests(&dir)
+        {
+            let mut paths = std::collections::BTreeSet::new();
+            for name in names {
+                let Some(name) = name.to_str() else { continue };
+                let Ok(text) = manifest(&dir, name) else {
+                    continue;
+                };
+                add(name.as_bytes());
+                add(text.as_bytes());
+                let Ok(table) = toml::from_str::<toml::Table>(&text) else {
+                    continue;
+                };
+                for key in ["entry_point", "edge"] {
+                    if let Some(rules) = table.get(key).and_then(toml::Value::as_array) {
+                        for rule in rules {
+                            if let Some(file) = rule.get("query").and_then(toml::Value::as_str) {
+                                paths.insert(file.to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+            for path in paths {
+                if let Ok(text) = query(&dir, &path) {
+                    add(path.as_bytes());
+                    add(text.as_bytes());
+                }
+            }
+        }
+    }
+    hash.finalize()
 }
 
 #[cfg(test)]

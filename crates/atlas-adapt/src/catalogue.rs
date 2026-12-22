@@ -3,21 +3,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use atlas_walk::project::{self as files, Directory};
 use serde::Deserialize;
 
-use crate::files::{self, Directory};
 use crate::{Catalogue, Diagnostic, Origin, manifest};
 
 #[derive(Deserialize)]
 struct Config {
     #[serde(default)]
-    adapters: Settings,
+    adapters: BTreeMap<String, BTreeSet<String>>,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Default)]
 struct Settings {
-    #[serde(default)]
     disabled: BTreeSet<String>,
 }
 
@@ -25,16 +23,21 @@ fn settings(atlas: &Directory) -> Result<Settings, String> {
     let Some(text) = files::config(atlas)? else {
         return Ok(Settings::default());
     };
-    let config = toml::from_str::<Config>(&text).map_err(|e| {
+    // A map rejects positional arrays, which Serde can decode as structs.
+    let mut config = toml::from_str::<Config>(&text).map_err(|e| {
         let offset = e.span().map_or(0, |span| span.start);
         format!("invalid TOML or [adapters] settings at byte {offset}")
     })?;
-    for name in &config.adapters.disabled {
-        if name.is_empty() || name.trim() != name || name.chars().any(char::is_control) {
+    let disabled = config.adapters.remove("disabled").unwrap_or_default();
+    if !config.adapters.is_empty() {
+        return Err("unsupported setting in [adapters]".into());
+    }
+    for name in &disabled {
+        if !manifest::valid_name(name) {
             return Err("expected nonblank, unpadded names in adapters.disabled".into());
         }
     }
-    Ok(config.adapters)
+    Ok(Settings { disabled })
 }
 
 /// Read top-level TOML manifests from the built-in adapter directory and
@@ -44,9 +47,9 @@ fn settings(atlas: &Directory) -> Result<Settings, String> {
 pub fn load(built_in: Option<&Path>, repository: Option<&Path>) -> Catalogue {
     let mut result = Catalogue::default();
     if let Some(root) = built_in {
-        match Directory::open(root) {
+        match files::builtins(root) {
             Ok(dir) => result.scan(Origin::BuiltIn, &dir),
-            Err(e) => result.problem(Origin::BuiltIn, ".", files::open_error(e)),
+            Err(message) => result.problem(Origin::BuiltIn, ".", message),
         }
     }
     if let Some(root) = repository {
@@ -71,8 +74,7 @@ impl Catalogue {
     }
 
     fn project(&mut self, repository: &Path) -> Result<Settings, String> {
-        let root = Directory::open(repository).map_err(files::open_error)?;
-        let Some(atlas) = files::optional(root.child(".atlas"))? else {
+        let Some(atlas) = files::atlas(repository)? else {
             return Ok(Settings::default());
         };
         let settings = match settings(&atlas) {
@@ -87,7 +89,7 @@ impl Catalogue {
             }
         };
         // A broken adapter directory must not undo an explicit opt-out.
-        match files::optional(atlas.child("adapters")) {
+        match files::adapters(&atlas) {
             Ok(Some(dir)) => self.scan(Origin::Project, &dir),
             Ok(None) => {}
             Err(message) => self.problem(Origin::Project, ".atlas/adapters", message),

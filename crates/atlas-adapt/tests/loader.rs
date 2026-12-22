@@ -310,6 +310,11 @@ fn settings_disable_names_across_languages_and_origins_only_when_explicit() {
         assert_eq!(result.diagnostics[0].file, ".atlas/atlas.toml");
         assert!(!result.diagnostics[0].message.contains("PRIVATE"));
     }
+    fs::write(&settings, "adapters = [['board']]").unwrap();
+    let result = scan();
+    assert_eq!(result.diagnostics[0].file, ".atlas/atlas.toml");
+    assert_eq!(result.adapters.len(), 1);
+    assert_eq!(result.adapters[0].origin, Origin::BuiltIn);
     fs::remove_file(settings).unwrap();
     assert_eq!(scan().adapters.len(), 3);
 }
