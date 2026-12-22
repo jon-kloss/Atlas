@@ -65,9 +65,24 @@ fn imports(node: Node<'_>, src: &[u8], adapter: &Adapter, names: &mut Names) {
     }
 }
 
+enum Operation {
+    Constructor,
+    Include,
+    Decorator,
+}
+
 // FastAPI's path and router arguments can be positional or named. Prefix
 // is keyword-only. An unpacked argument could supply either dynamically.
-fn arguments<'t>(call: Node<'t>, src: &[u8], first: &str) -> Option<(Option<Node<'t>>, String)> {
+fn arguments<'t>(
+    call: Node<'t>,
+    src: &[u8],
+    operation: Operation,
+) -> Option<(Option<Node<'t>>, String)> {
+    let first = match operation {
+        Operation::Constructor => None,
+        Operation::Include => Some("router"),
+        Operation::Decorator => Some("path"),
+    };
     let args = call.child_by_field_name("arguments")?;
     if args.kind() != "argument_list" {
         return None;
@@ -81,12 +96,15 @@ fn arguments<'t>(call: Node<'t>, src: &[u8], first: &str) -> Option<(Option<Node
             "keyword_argument" => {
                 let key = field(arg, "name", src)?;
                 let node = arg.child_by_field_name("value")?;
-                if key == first {
+                if Some(key) == first {
                     if value.replace(node).is_some() {
                         return None;
                     }
                 } else if key == "prefix" {
-                    if first == "path" || prefix.is_some() || node.kind() != "string" {
+                    if matches!(operation, Operation::Decorator)
+                        || prefix.is_some()
+                        || node.kind() != "string"
+                    {
                         return None;
                     }
                     let text = literal(node.utf8_text(src).ok()?)?;
@@ -96,7 +114,7 @@ fn arguments<'t>(call: Node<'t>, src: &[u8], first: &str) -> Option<(Option<Node
                     prefix = Some(text);
                 }
             }
-            _ if first.is_empty() || value.is_some() => return None,
+            _ if first.is_none() || value.is_some() => return None,
             _ => value = Some(arg),
         }
     }
@@ -119,7 +137,7 @@ fn constructor(call: Node<'_>, src: &[u8], names: &Names) -> Option<Binding> {
         }
         _ => return None,
     };
-    let (_, prefix) = arguments(call, src, "")?;
+    let (_, prefix) = arguments(call, src, Operation::Constructor)?;
     match kind {
         "FastAPI" if prefix.is_empty() => Some(Binding::App),
         "APIRouter" => Some(Binding::Router {
@@ -141,6 +159,8 @@ impl Module {
     // A pair of includes at every level can double the output repeatedly.
     // Bound the cumulative allocation, including paths amplified by prefixes.
     const MAX_EXPANSION: usize = 8 * 1024 * 1024;
+    // Fixed overhead keeps the admission decision identical on all targets.
+    const ROUTE_OVERHEAD: usize = 96;
 
     fn register(&mut self, receiver: &str, mount: &str, mut route: Route) {
         let (prefix, destination) = match self.names.get_mut(receiver) {
@@ -150,7 +170,7 @@ impl Module {
             Some(Binding::Router { prefix, registered }) => (prefix.as_str(), registered),
             _ => return,
         };
-        let size = size_of::<Route>()
+        let size = Self::ROUTE_OVERHEAD
             + route.method.len()
             + route.handler.len()
             + route.path.len()
@@ -169,7 +189,7 @@ impl Module {
             return None;
         }
         let owner = field(function, "object", src)?;
-        let (child, prefix) = arguments(call, src, "router")?;
+        let (child, prefix) = arguments(call, src, Operation::Include)?;
         let name = child?.utf8_text(src).ok()?;
         if owner == name
             || self.expanded_bytes > Self::MAX_EXPANSION
@@ -186,30 +206,68 @@ impl Module {
         Some(())
     }
 
-    fn expression(&mut self, expr: Node<'_>, src: &[u8]) {
-        match expr.kind() {
-            "assignment" | "augmented_assignment" => {
-                let Some(left) = expr.child_by_field_name("left") else {
-                    return;
-                };
-                let right = expr.child_by_field_name("right");
-                if left.kind() != "identifier" || right.is_some_and(|n| n.kind() == "assignment") {
-                    // A destructuring or chained assignment can replace several bindings.
-                    self.names.clear();
-                } else if let Ok(name) = left.utf8_text(src) {
-                    self.names.remove(name);
-                    if expr.kind() == "assignment"
-                        && let Some(call) = right
-                        && let Some(binding) = constructor(call, src, &self.names)
-                    {
-                        self.names.insert(name.to_owned(), binding);
+    // Assignment targets can be nested patterns. A write to app.get
+    // invalidates the receiver, but app.state.db does not replace app.
+    fn invalidate(&mut self, target: Node<'_>, src: &[u8]) {
+        let mut pending = vec![target];
+        while let Some(node) = pending.pop() {
+            match node.kind() {
+                "identifier" => {
+                    if let Ok(name) = node.utf8_text(src) {
+                        self.names.remove(name);
                     }
                 }
+                "attribute" => {
+                    if let Some(owner) = field(node, "object", src) {
+                        self.names.remove(owner);
+                    }
+                }
+                "subscript" => {}
+                _ => pending.extend(node.named_children(&mut node.walk())),
             }
-            "call" => {
-                self.include(expr, src);
+        }
+    }
+
+    fn invalidate_named_expressions(&mut self, stmt: Node<'_>, src: &[u8]) {
+        if !src[stmt.byte_range()].windows(2).any(|s| s == b":=") {
+            return;
+        }
+        let mut pending = vec![stmt];
+        while let Some(node) = pending.pop() {
+            if node.kind() == "named_expression"
+                && let Some(name) = field(node, "name", src)
+            {
+                self.names.remove(name);
             }
-            _ => {}
+            if !matches!(node.kind(), "block" | "lambda") {
+                pending.extend(node.named_children(&mut node.walk()));
+            }
+        }
+    }
+
+    fn expression(&mut self, expr: Node<'_>, src: &[u8]) {
+        if expr.kind() == "call" {
+            self.include(expr, src);
+            return;
+        }
+        let mut assignment = expr;
+        while matches!(assignment.kind(), "assignment" | "augmented_assignment") {
+            let Some(left) = assignment.child_by_field_name("left") else {
+                break;
+            };
+            self.invalidate(left, src);
+            let Some(right) = assignment.child_by_field_name("right") else {
+                break;
+            };
+            if assignment == expr
+                && expr.kind() == "assignment"
+                && left.kind() == "identifier"
+                && let Ok(name) = left.utf8_text(src)
+                && let Some(binding) = constructor(right, src, &self.names)
+            {
+                self.names.insert(name.to_owned(), binding);
+            }
+            assignment = right;
         }
     }
 
@@ -230,7 +288,7 @@ impl Module {
                 if let Some(target) = capture("target")
                     && target.parent() == Some(def)
                     && let Some(call) = target.named_child(0)
-                    && let Some((Some(path), _)) = arguments(call, src, "path")
+                    && let Some((Some(path), _)) = arguments(call, src, Operation::Decorator)
                     && Some(path) == capture("path")
                     && let Some(path) = text("path").and_then(literal)
                     && (path.is_empty() || path.starts_with('/'))
@@ -259,6 +317,11 @@ impl Module {
 pub(super) fn collect(adapter: &Adapter, root: Node<'_>, src: &[u8], out: &mut Vec<Route>) {
     let mut module = Module::default();
     for stmt in root.named_children(&mut root.walk()) {
+        if stmt.has_error() {
+            module.names.clear();
+            continue;
+        }
+        module.invalidate_named_expressions(stmt, src);
         match stmt.kind() {
             "import_statement" | "import_from_statement" => {
                 imports(stmt, src, adapter, &mut module.names);
@@ -283,4 +346,31 @@ pub(super) fn collect(adapter: &Adapter, root: Node<'_>, src: &[u8], out: &mut V
         }
     }
     out.extend(module.entries);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expansion_budget_counts_the_mounted_path_at_the_boundary() {
+        let route = Route {
+            method: "GET".into(),
+            path: "/x".into(),
+            handler: "read".into(),
+            handler_line: 1,
+            start_line: 1,
+            end_line: 1,
+        };
+        let size = Module::ROUTE_OVERHEAD + "GET/v1/xread".len();
+        let mut module = Module {
+            expanded_bytes: Module::MAX_EXPANSION - size,
+            ..Module::default()
+        };
+        module.names.insert("app".into(), Binding::App);
+        module.register("app", "/v1", route.clone());
+        assert_eq!(module.expanded_bytes, Module::MAX_EXPANSION);
+        module.register("app", "/v1", route);
+        assert_eq!(module.entries.len(), 1);
+    }
 }

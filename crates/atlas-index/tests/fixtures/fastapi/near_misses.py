@@ -25,11 +25,17 @@ def factory(app):
     def nested():
         pass
 
+replaced = api.FastAPI()
+(replaced := OtherFramework())
+patched = api.FastAPI()
+patched.get = other.get
 app = OtherFramework()
 api = OtherModule()
 fake = api.FastAPI()
 
 @app.get("/rebound")
 @fake.get("/rebound")
+@replaced.get("/rebound")
+@patched.get("/rebound")
 def rebound():
     pass
