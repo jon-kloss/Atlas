@@ -16,7 +16,7 @@ async fn ready() {}
 #[other::get("/wrong")]
 async fn wrong() {}
 
-fn routes() {
+async fn routes() {
     HttpServer::new(|| App::new()
         .service(web::scope("/api")
             .service(web::scope("/v1")
@@ -24,14 +24,15 @@ fn routes() {
                     .route(web::get().to(list))
                     .route(web::post().to(create)))
                 .service(detail))
-            .service(submit)
+            .service(submit).service(submit)
             .service(wrong)
             .route("/generated", web::get().to(generated))
             .route("/other", fake::get().to(list)))
-        .service(ready)
+        .service(ready).service(submit)
         .route("/all", web::get().to(list))
         .service(web::scope(prefix()).route("/unknown", web::get().to(list)))
-        .service(web::resource(path()).route(web::get().to(list))));
+        .service(web::resource(path()).route(web::get().to(list))))
+        .bind(address)?.run().await;
 }
 
 fn decoy() {

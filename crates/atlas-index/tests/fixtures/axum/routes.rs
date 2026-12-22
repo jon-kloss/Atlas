@@ -25,3 +25,19 @@ fn decoy() {
 fn shadow(list: Handler) {
     Router::new().route("/shadow", get(list));
 }
+
+fn orders() -> Router {
+    Router::new().route("/recent", get(list))
+}
+
+fn dynamic_mount() -> Router {
+    Router::new().route("/private", get(detail))
+}
+
+async fn launch() {
+    let app = Router::new()
+        .nest("/orders", orders())
+        .nest(prefix(), dynamic_mount())
+        .route("/send", submit(create));
+    axum::serve(listener, app).await.unwrap();
+}

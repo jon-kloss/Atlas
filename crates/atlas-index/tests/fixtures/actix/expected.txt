@@ -1,5 +1,6 @@
 routes.rs:7-7 GET /api/v1/items/{id} <- Receives Likely routes.rs:8 detail
 routes.rs:10-10 POST /api/submit <- Receives Likely routes.rs:11 submit
+routes.rs:10-10 POST /submit <- Receives Likely routes.rs:11 submit
 routes.rs:13-13 GET /ready <- Receives Likely routes.rs:14 ready
 routes.rs:24-24 GET /api/v1/items <- Receives Likely routes.rs:3 list
 routes.rs:25-25 POST /api/v1/items <- Receives Likely routes.rs:4 create

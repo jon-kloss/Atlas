@@ -11,6 +11,22 @@ use tree_sitter::{Node, QueryCursor, StreamingIterator};
 use super::{Route, literal};
 use crate::{Adapter, Declaration};
 
+use Framework::{Actix, Axum};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Framework {
+    Axum,
+    Actix,
+}
+
+#[derive(Default)]
+struct Mounts<'t> {
+    pending: Vec<(Node<'t>, String)>,
+    calls: HashSet<usize>,
+    attributes: HashSet<(usize, String)>,
+    routes: Vec<Route>,
+}
+
 type Captures<'t> = HashMap<usize, Vec<Candidate<'t>>>;
 
 struct Candidate<'t> {
@@ -24,20 +40,25 @@ struct Candidate<'t> {
 
 struct Module<'a, 't> {
     source: &'a [u8],
-    axum: bool,
+    framework: Framework,
     imports: HashMap<String, String>,
     functions: HashMap<&'a str, Node<'t>>,
     captures: Captures<'t>,
 }
 
 pub(super) fn collect(adapter: &Adapter, root: Node<'_>, source: &[u8], out: &mut Vec<Route>) {
+    let framework = match (adapter.name.as_str(), adapter.import.as_str()) {
+        ("axum", "axum") => Axum,
+        ("actix", "actix_web") => Actix,
+        _ => return,
+    };
     let captures = candidates(adapter, root, source);
     if captures.is_empty() {
         return;
     }
     let mut module = Module {
         source,
-        axum: adapter.name == "axum",
+        framework,
         imports: HashMap::new(),
         functions: HashMap::new(),
         captures,
@@ -86,11 +107,18 @@ pub(super) fn collect(adapter: &Adapter, root: Node<'_>, source: &[u8], out: &mu
                 .or_insert(path);
         }
     }
+    let mut mounts = Mounts::default();
+    let called = module.called_functions(root);
     for function in root.named_children(&mut root.walk()) {
-        if function.kind() == "function_item" {
-            let _ = module.mount(function, out);
+        if function.kind() == "function_item" && !called.contains(&function.id()) {
+            mounts.pending.push((function, String::new()));
         }
     }
+    while let Some((function, prefix)) = mounts.pending.pop() {
+        let _ = module.mount(function, prefix, &mut mounts);
+    }
+    mounts.routes.sort_by_key(|route| route.start_line);
+    out.extend(mounts.routes);
 }
 
 fn candidates<'t>(adapter: &Adapter, root: Node<'t>, source: &[u8]) -> Captures<'t> {
@@ -160,7 +188,34 @@ impl<'a, 't> Module<'a, 't> {
         }
     }
 
-    fn mount(&self, function: Node<'t>, out: &mut Vec<Route>) -> Option<()> {
+    // An invoked factory is not an independent router. Only visit it
+    // through a proven mount, never at "/" if the mount was dynamic.
+    fn called_functions(&self, root: Node<'_>) -> HashSet<usize> {
+        let mut called = HashSet::new();
+        if self.framework == Actix {
+            return called;
+        }
+        let mut cursor = root.walk();
+        loop {
+            let node = cursor.node();
+            if node.kind() == "call_expression"
+                && let Some(name) = node.child_by_field_name("function")
+                && name.kind() == "identifier"
+                && let Some(def) = self.functions.get(self.text(name))
+            {
+                called.insert(def.id());
+            }
+            if !cursor.goto_first_child() {
+                while !cursor.goto_next_sibling() {
+                    if !cursor.goto_parent() {
+                        return called;
+                    }
+                }
+            }
+        }
+    }
+
+    fn mount(&self, function: Node<'t>, prefix: String, mounts: &mut Mounts<'t>) -> Option<()> {
         let mut locals = HashMap::new();
         let params = function.child_by_field_name("parameters")?;
         for param in params.named_children(&mut params.walk()) {
@@ -198,25 +253,35 @@ impl<'a, 't> Module<'a, 't> {
                     Some(value)
                 }
                 "expression_statement" => stmt.named_child(0),
-                "call_expression" | "identifier" => Some(stmt),
+                "call_expression" | "identifier" | "try_expression" | "await_expression" => {
+                    Some(stmt)
+                }
                 _ => return None,
             };
         }
-        self.follow(last?, &locals, out);
+        self.follow(last?, prefix, &locals, mounts);
         Some(())
     }
 
-    fn follow(&self, start: Node<'t>, locals: &Locals<'a, 't>, out: &mut Vec<Route>) {
-        let mut pending = vec![(start, String::new(), false)];
+    fn follow(
+        &self,
+        start: Node<'t>,
+        prefix: String,
+        locals: &Locals<'a, 't>,
+        mounts: &mut Mounts<'t>,
+    ) {
+        let mut pending = vec![(start, prefix, false)];
         let mut seen = HashSet::new();
         while let Some((mut node, prefix, mounted)) = pending.pop() {
             if node.kind() == "identifier" {
                 let name = self.text(node);
                 match locals.get(name) {
                     Some(Some(value)) if value.end_byte() <= node.start_byte() => node = *value,
-                    None if !self.axum && mounted => {
-                        if let Some(def) = self.functions.get(name) {
-                            self.emit(*def, &prefix, locals, out);
+                    None if self.framework == Actix && mounted => {
+                        if let Some(def) = self.functions.get(name)
+                            && mounts.attributes.insert((def.id(), prefix.clone()))
+                        {
+                            self.emit(*def, &prefix, locals, &mut mounts.routes);
                         }
                         continue;
                     }
@@ -231,19 +296,37 @@ impl<'a, 't> Module<'a, 't> {
                 continue;
             };
             let mut prefix = prefix;
-            let resource = match (self.axum, constructor.as_str()) {
-                (true, "axum::Router::new") | (false, "actix_web::App::new")
+            let resource = match (self.framework, constructor.as_str()) {
+                (Axum, "axum::Router::new") | (Actix, "actix_web::App::new")
                     if chain.args.named_child_count() == 0 =>
                 {
                     false
                 }
-                (false, "actix_web::HttpServer::new") if !mounted => {
+                (Axum, "axum::serve") if !mounted && chain.args.named_child_count() == 2 => {
+                    if let Some(app) = chain.args.named_child(1) {
+                        pending.push((app, prefix, false));
+                    }
+                    continue;
+                }
+                (Axum, name) if chain.args.named_child_count() == 0 && chain.calls.is_empty() => {
+                    // Bound the walk by call sites, even for recursive factories.
+                    if let Some(def) = self.functions.get(name)
+                        && def
+                            .child_by_field_name("parameters")
+                            .is_some_and(|args| args.named_child_count() == 0)
+                        && mounts.calls.insert(node.id())
+                    {
+                        mounts.pending.push((*def, prefix));
+                    }
+                    continue;
+                }
+                (Actix, "actix_web::HttpServer::new") if !mounted => {
                     if let Some(body) = factory_body(chain.args) {
                         pending.push((body, prefix, false));
                     }
                     continue;
                 }
-                (false, "actix_web::web::scope")
+                (Actix, "actix_web::web::scope")
                     if mounted && chain.args.named_child_count() == 1 =>
                 {
                     let Some(path) = chain.args.named_child(0).and_then(|n| self.path(n)) else {
@@ -252,24 +335,24 @@ impl<'a, 't> Module<'a, 't> {
                     prefix.push_str(path);
                     false
                 }
-                (false, "actix_web::web::resource") if mounted => true,
+                (Actix, "actix_web::web::resource") if mounted => true,
                 _ => continue,
             };
             for (field, call) in chain.calls {
-                match (self.axum, self.text(field)) {
+                match (self.framework, self.text(field)) {
                     (_, "route") => {
                         if argument(call, 0, if resource { 1 } else { 2 }).is_some() {
-                            self.emit(call, &prefix, locals, out);
+                            self.emit(call, &prefix, locals, &mut mounts.routes);
                         }
                     }
-                    (true, "nest") => {
+                    (Axum, "nest") => {
                         if let Some(path) = argument(call, 0, 2).and_then(|n| self.path(n))
                             && let Some(child) = argument(call, 1, 2)
                         {
                             pending.push((child, join(&prefix, path), true));
                         }
                     }
-                    (false, "service") if !resource => {
+                    (Actix, "service") if !resource => {
                         if let Some(child) = argument(call, 0, 1) {
                             pending.push((child, prefix.clone(), true));
                         }
@@ -287,11 +370,14 @@ impl<'a, 't> Module<'a, 't> {
 
     fn verb(&self, c: &Candidate<'_>, locals: &Locals<'_, '_>) -> Option<String> {
         let resolve = |node| self.resolve(node, locals);
-        let verb = if self.axum {
+        let verb = if self.framework == Axum {
             if c.method.kind() == "field_identifier" {
                 http(resolve(c.resource?)?.strip_prefix("axum::routing::")?)?;
                 self.text(c.method).to_owned()
             } else {
+                if let Some(chained) = c.resource {
+                    http(self.text(chained))?;
+                }
                 resolve(c.method)?
                     .strip_prefix("axum::routing::")?
                     .to_owned()
@@ -330,7 +416,7 @@ impl<'a, 't> Module<'a, 't> {
             {
                 out.push(Route {
                     method,
-                    path: if self.axum {
+                    path: if self.framework == Axum {
                         join(prefix, path)
                     } else {
                         format!("{prefix}{path}")
@@ -375,6 +461,10 @@ struct Chain<'t> {
 fn chain(mut call: Node<'_>) -> Option<Chain<'_>> {
     let mut calls = Vec::new();
     loop {
+        if matches!(call.kind(), "await_expression" | "try_expression") {
+            call = call.named_child(0)?;
+            continue;
+        }
         let function = call.child_by_field_name("function")?;
         if function.kind() != "field_expression" {
             calls.reverse();

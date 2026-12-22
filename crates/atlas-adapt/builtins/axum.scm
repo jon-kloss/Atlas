@@ -22,8 +22,7 @@
             arguments: (arguments . (identifier) @handler .))
           field: (field_identifier) @resource)
         arguments: (arguments . (identifier) .)) .)
-  (#eq? @name "route")
-  (#any-of? @resource "get" "post" "put" "patch" "delete" "options" "head")) @target
+  (#eq? @name "route")) @target
 
 (call_expression
   function: (field_expression field: (field_identifier) @name)
@@ -36,5 +35,4 @@
             arguments: (arguments . (identifier) .))
           field: (field_identifier) @method)
         arguments: (arguments . (identifier) @handler .)) .)
-  (#eq? @name "route")
-  (#any-of? @method "get" "post" "put" "patch" "delete" "options" "head")) @target
+  (#eq? @name "route")) @target
