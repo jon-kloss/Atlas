@@ -1,4 +1,4 @@
-//! Schema version 6: the statements of SDD 18.4 plus the parse cache table and
+//! Schema version 7: the statements of SDD 18.4 plus the parse cache table and
 //! the additions for links, history and search (stories #296, #315), with
 //! node numbers in place of 64-bit ids in every table (story #385).
 //!
@@ -22,9 +22,10 @@
 /// the `text_index` rowid the node number (so `text_row` went), dropped
 /// `node_parent`, limited `node_path` to non-symbols and stored a symbol's
 /// path only when it differs from its file's (story #385).
-/// Version 6 adds call_site, call_dst and call_revision (#645, Q63).
+/// Version 6 added call_site, call_dst and call_revision (#645, Q63).
+/// Version 7 adds error_fact for local error evidence (#723).
 /// An index written by another version is rebuilt, not migrated (SDD 18.4).
-pub const SCHEMA_VERSION: u32 = 6;
+pub const SCHEMA_VERSION: u32 = 7;
 
 /// `meta` keys.
 pub mod meta_key {
@@ -107,6 +108,13 @@ CREATE INDEX call_dst ON call_site(dst);
 CREATE TABLE ref_name (name INTEGER, file INTEGER, PRIMARY KEY (name, file)) WITHOUT ROWID;
 CREATE TABLE metric  (node INTEGER, key INTEGER, value REAL, PRIMARY KEY (node, key)) WITHOUT ROWID;
 CREATE TABLE marker  (node INTEGER, kind INTEGER, line INTEGER, confidence INTEGER);
+-- Local error evidence (SDD 8.1, #723). A concise arrow can both reject
+-- and return at one site. Handler sites are offsets in the same file.
+CREATE TABLE error_fact (
+  file INTEGER, site INTEGER, kind INTEGER, symbol INTEGER, function_start INTEGER,
+  line INTEGER, evidence_start INTEGER, evidence_end INTEGER, handler INTEGER,
+  PRIMARY KEY (file, site, kind)
+) WITHOUT ROWID;
 CREATE TABLE history (file INTEGER, commit_time INTEGER, author INTEGER, added INTEGER, removed INTEGER);
 -- Authors named by `history.author` and `blame.author` (not in SDD 18.4,
 -- open question Q18). Emails as git has them, in the user-only cache (SDD 20).

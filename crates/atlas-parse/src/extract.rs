@@ -171,6 +171,16 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
     // stage has run past it they are not worked out: the file is timed out
     // and gets the plain line counts, as when the parse itself times out.
     let mut timed_out = refs_timed_out;
+    let mut error_facts = Vec::new();
+    if !timed_out
+        && !outcome.error_nodes
+        && matches!(lang, Lang::JavaScript | Lang::TypeScript | Lang::Tsx)
+    {
+        match crate::failure::extract(tree.root_node(), bytes, &symbols, deadline) {
+            Some(facts) => error_facts = facts,
+            None => timed_out = true,
+        }
+    }
     let mut text = match queries.get(lang) {
         Some(s) if ctx.text && !timed_out => {
             crate::text::extract(&tree, bytes, &symbols, &s.text_kinds, comment_ids, deadline)
@@ -195,6 +205,7 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
         // As for references: keep the symbols, return no references and
         // no words.
         found = crate::refs::Found::default();
+        error_facts.clear();
         text = crate::FileText::default();
     }
     outcome.symbols = u32::try_from(symbols.len()).unwrap_or(u32::MAX);
@@ -211,6 +222,7 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
         has_test_marker,
         lines,
         refs: found.refs,
+        error_facts,
         macro_invocations: found.macro_invocations,
         complexity,
         text,

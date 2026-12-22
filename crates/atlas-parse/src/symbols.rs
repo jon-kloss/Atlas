@@ -78,6 +78,9 @@ pub struct FileParse {
     /// [`crate::ThreadCtx::refs`] was on and the language has a references
     /// query. Nothing is resolved.
     pub refs: FileRefs,
+    /// Local error evidence in source order, independent of reference
+    /// resolution. Empty for unsupported languages or uncertain parses.
+    pub error_facts: Vec<atlas_core::failure::ErrorFact<u32>>,
     /// Macro invocations. Their arguments are read for references as
     /// written, never expanded (SDD 21), in Rust. Counted with references
     /// only.

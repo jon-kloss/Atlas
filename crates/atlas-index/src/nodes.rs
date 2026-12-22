@@ -287,3 +287,15 @@ pub(crate) fn symbol_rows(file: &NodeRow, fp: &FileParse, ids: &[NodeId], out: &
         });
     }
 }
+
+/// Bind cached symbol indices to this file's ids, even on a cache hit
+/// shared with another path.
+pub(crate) fn error_rows(
+    fp: &FileParse,
+    ids: &[NodeId],
+) -> Vec<atlas_core::failure::ErrorFact<NodeId>> {
+    fp.error_facts
+        .iter()
+        .map(|f| f.map_symbol(|i| ids[i as usize]))
+        .collect()
+}

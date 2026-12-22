@@ -1,7 +1,7 @@
 atlas-graph-dump 2
 meta landmarks "6ef6debf5bd00a80,a6d44beaece5731f,7821df9c85dadf0a,a559891d3df33fa5,17a496ad7f79ccd4,f9f7f88aa685cf9f"
 meta repo_id "typescript"
-meta schema_version "6"
+meta schema_version "7"
 meta scip_blake3 "d33dd7a7b8e57b432133a14c4d6157353db9b96369473ad9523450dbcd5f4784"
 meta scip_documents_used "3"
 meta scip_tool "scip-typescript 0.6.2"

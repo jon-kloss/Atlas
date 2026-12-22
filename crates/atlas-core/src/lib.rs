@@ -11,6 +11,7 @@ mod macros;
 pub mod config;
 pub mod edge;
 pub mod error;
+pub mod failure;
 pub mod flags;
 pub mod id;
 pub mod identity;

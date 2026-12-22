@@ -5,8 +5,8 @@ name = "tokio"
 commit = "b53b2001ed2ccfd9b87e32a0c6da1a1eebdc80b8"
 atlas_version = "0.0.0"
 dump_format = "atlas-graph-dump 2"
-extract_format = 17
-digest = "blake3:f1db9cb878a5af659cef626e7d7b0b519508d29abebb76fb5090002473c701c6"
+extract_format = 18
+digest = "blake3:6db42384e5137b97356975d57fe72739f1330f98c96ca1275a6084cf6e36725b"
 dump_lines = 101329
 dump_bytes = 7504887
 sample_files = 200
@@ -48,9 +48,9 @@ Type = 392
 NoGrammar = 1
 
 [extractor_fingerprints]
-C = "765bcb48fe323adc"
-Rust = "ef90ade8c01597f9"
-Python = "7b91a2e46253bbe1"
-TypeScript = "04a4cea46c7192a3"
-Tsx = "04a4cea46c7192a3"
-JavaScript = "40cbe867203aa54d"
+C = "1312504a8f64de29"
+Rust = "3d210cc94c16491d"
+Python = "90f6bda5cc2da7e5"
+TypeScript = "6a82b4f23b8d6ecc"
+Tsx = "6a82b4f23b8d6ecc"
+JavaScript = "6974e86518656dff"

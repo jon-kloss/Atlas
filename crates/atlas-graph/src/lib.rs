@@ -18,6 +18,7 @@
 pub mod blobcache;
 pub mod calls;
 pub mod edges;
+mod failure;
 pub mod history;
 pub mod memory;
 pub mod query;
