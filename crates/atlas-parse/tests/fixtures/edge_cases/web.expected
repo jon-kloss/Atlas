@@ -1,0 +1,29 @@
+outer:3 Guard | x === null
+outer:3 Validation | x === null | null
+outer:3 Null | x === null
+inner:5 Guard | y.length === 0
+inner:5 Empty | y.length === 0
+inner:5 EarlyReturn | return false;
+inner:6 Guard | y === -1
+inner:6 Validation | y === -1 | -1
+inner:6 SpecialConstant | y === -1
+outer:10 Guard | x < 1 || x > 9
+outer:10 Validation | x < 1 || x > 9
+outer:10 Boundary | x < 1
+outer:10 Boundary | x > 9
+outer:11 FeatureFlag | flags.beta
+check:15 Guard | x == null
+check:15 Validation | x == null
+check:15 Null | x == null
+check:16 Guard | x !== "ok"
+check:16 Validation | x !== "ok"
+check:16 SpecialConstant | x !== "ok"
+check:17 Guard | invalid(x)
+check:17 Validation | invalid(x)
+check:18 Guard | x === "x" || x === "y"
+check:18 Validation | x === "x" || x === "y"
+check:18 SpecialConstant | x === "x"
+check:18 SpecialConstant | x === "y"
+label:24 SpecialConstant | 42
+label:24 EarlyReturn | return "answer";
+label:26 FeatureFlag | isFeatureEnabled("a")

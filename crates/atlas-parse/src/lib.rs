@@ -12,6 +12,7 @@ mod bindings;
 pub mod cache;
 pub mod complexity;
 mod driver;
+pub mod edge_cases;
 mod extract;
 pub mod highlight;
 pub mod lang;

@@ -1,0 +1,18 @@
+read:3 Guard | value is None
+read:3 Validation | value is None | None
+read:3 Null | value is None
+inner:6 Guard | value == ""
+inner:6 Empty | value == ""
+inner:7 EarlyReturn | return False
+inner:8 Guard | not 0 <= len(value) < 9
+inner:8 Validation | not 0 <= len(value) < 9
+inner:8 Boundary | 0 <= len(value) < 9
+read:11 Guard | "ø" == value
+read:11 Validation | "ø" == value | "ø"
+read:11 SpecialConstant | "ø" == value
+read:13 Guard | feature_enabled("small")
+read:13 FeatureFlag | feature_enabled("small")
+read:14 EarlyReturn | return inner(value)
+read:15 Guard | value == DISABLED
+read:15 Validation | value == DISABLED
+read:15 SpecialConstant | value == DISABLED
