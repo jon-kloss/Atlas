@@ -5,8 +5,7 @@
 //!   captures. [`crate::parse_file`] and [`crate::parse_all`] (the index
 //!   benchmark) use it, so their results do not change.
 //! - `queries/<lang>/symbols.scm`, the extraction query, written to the
-//!   capture convention below and run by [`crate::extract_file`]. C has none
-//!   yet: it stays on the counting path.
+//!   capture convention below and run by [`crate::extract_file`].
 //!
 //! Capture convention of `symbols.scm`:
 //! - the whole definition as `@def.<kind>`, where kind is one of `function`,
@@ -37,6 +36,7 @@
 //! [`LangSpec::refine`] then drops a match or sets its qualifier. The same
 //! node matched twice with the same kind is kept once.
 
+mod c;
 mod javascript;
 mod python;
 mod rust;
@@ -264,6 +264,8 @@ pub struct FileState {
     /// Names the file exports by a clause or an assignment elsewhere than
     /// at the definition (`export { a as b }`, `module.exports = a`).
     pub(crate) exported_names: std::collections::HashSet<String>,
+    /// End offset of each preceding C function's internal linkage.
+    c_statics: HashMap<String, usize>,
     /// Per-file answers about container nodes, keyed by node id, so a
     /// question about a container with many members is answered once per
     /// file rather than once per member (issue #162).
@@ -271,7 +273,8 @@ pub struct FileState {
 }
 
 /// The language table: every language [`crate::extract_file`] supports.
-pub static SPECS: [&LangSpec; 5] = [
+pub static SPECS: [&LangSpec; 6] = [
+    &c::SPEC,
     &rust::SPEC,
     &typescript::TYPESCRIPT,
     &typescript::TSX,

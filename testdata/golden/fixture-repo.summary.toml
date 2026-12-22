@@ -53,7 +53,7 @@ Trait = 1
 SyntaxErrors = 1
 
 [extractor_fingerprints]
-C = "765bcb48fe323adc"
+C = "ce82abc2c16a0743"
 Rust = "ef90ade8c01597f9"
 Python = "7b91a2e46253bbe1"
 TypeScript = "04a4cea46c7192a3"
