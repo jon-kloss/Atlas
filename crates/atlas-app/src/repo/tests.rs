@@ -190,6 +190,7 @@ pub(super) struct Main {
     changes: Vec<LiveChange>,
     nodes_updates: usize,
     lenses: Vec<Vec<atlas_api::LensInfo>>,
+    custom_refreshes: Vec<usize>,
     links: Vec<LinksUpdate>,
     history: Vec<super::HistoryUpdate>,
     highlights: Vec<Option<crate::session::HighlightShown>>,
@@ -238,6 +239,7 @@ fn open_live(
         changes: Vec::new(),
         nodes_updates: 0,
         lenses: Vec::new(),
+        custom_refreshes: Vec::new(),
         links: Vec::new(),
         history: Vec::new(),
         highlights: Vec::new(),
@@ -285,6 +287,7 @@ impl Main {
                 RepoUpdate::Git(g) => self.git = Some(g),
                 RepoUpdate::City { .. } => {}
                 RepoUpdate::GitValues => {}
+                RepoUpdate::CustomValues => self.custom_refreshes.push(self.lenses.len()),
                 RepoUpdate::Live(l) => self.live.push(l),
                 RepoUpdate::Changed(c) => self.changes.push(c),
                 RepoUpdate::Nodes(nodes) => {
@@ -1370,6 +1373,30 @@ fn a_custom_lens_file_gives_the_lens_its_range_and_note() {
 }
 
 #[test]
+fn replacing_custom_values_refreshes_facts_even_with_an_identical_legend() {
+    let (_tmp, root, cache) = dirs();
+    let mut m = open(&root, &cache, Fake::new(10, 0));
+    m.until(LIMIT, |m| !m.ready.is_empty());
+    m.repo.set_lens(LensId::Custom);
+    let a = fake_path(1);
+    let b = fake_path(2);
+    for (n, (first, second)) in [(7.0, 3.0), (3.0, 7.0)].into_iter().enumerate() {
+        let mut values = atlas_scene::CustomValues::default();
+        assert!(values.insert(&a, 2.0, Some(first)));
+        assert!(values.insert(&b, 2.0, Some(second)));
+        let seen = m.lenses.len();
+        m.repo.session.set_custom_lens(Arc::new(values));
+        m.until(LIMIT, |m| m.custom_refreshes.len() > n);
+        assert_eq!(m.custom_refreshes.len(), n + 1);
+        assert!(m.custom_refreshes[n] > seen);
+        assert_eq!(filter_fact(&m, row(&a).id, LensId::Custom).value, first);
+        assert_eq!(filter_fact(&m, row(&b).id, LensId::Custom).value, second);
+    }
+    let legend = |i: usize| &m.lenses[m.custom_refreshes[i] - 1][12];
+    assert_eq!(legend(0), legend(1));
+}
+
+#[test]
 fn the_lens_list_is_the_same_for_the_same_graph() {
     let (_tmp, root, cache) = dirs();
     let mut first = open(&root, &cache, Fake::new(10, 0));
@@ -1635,6 +1662,57 @@ fn filter_facts_return_raw_values_and_skip_missing_ids() {
     for lens in [LensId::Custom, LensId::Complexity, LensId::Churn] {
         assert_eq!(filter_fact(&m, id, lens).flags, 0);
     }
+}
+
+#[test]
+fn zero_exports_require_a_complete_parse_to_mean_internal() {
+    let (_tmp, _root, _cache, mut m, ctl) = open_with_live(9);
+    let mut failed = row(&fake_path(1));
+    failed.flags.insert(NodeFlags::NOT_PARSED);
+    let id = failed.id;
+    let recovered = row(&fake_path(0)).id;
+    let internal = row(&fake_path(2)).id;
+    on_watcher(
+        &mut m,
+        move || {
+            ctl.batch(
+                3,
+                Duration::ZERO,
+                |w| {
+                    w.upsert_nodes(&[failed])?;
+                    w.set_metrics(&[
+                        (id, MetricKey::ExportedCount, 0.0),
+                        (id, MetricKey::FanIn, 2.0),
+                        (id, MetricKey::MaxComplexity, 4.0),
+                        (recovered, MetricKey::ExportedCount, 0.0),
+                        (internal, MetricKey::ExportedCount, 0.0),
+                    ])
+                },
+                GraphChange {
+                    updated: vec![id, recovered, internal],
+                    ..GraphChange::default()
+                },
+            );
+        },
+        |m| !m.changes.is_empty() && m.phase() == Some(IndexPhase::Ready),
+    );
+    for unknown in [id, recovered] {
+        let api = filter_fact(&m, unknown, LensId::PublicApi);
+        assert_eq!(api.flags, 0);
+        assert!(api.name.is_empty());
+    }
+    for lens in [LensId::Complexity, LensId::Cycles, LensId::Unused] {
+        let fact = filter_fact(&m, id, lens);
+        assert_eq!(fact.flags, 0);
+        assert!(fact.name.is_empty());
+    }
+    let incoming = filter_fact(&m, id, LensId::Dependencies);
+    assert_eq!(incoming.flags, 1);
+    assert_eq!(incoming.value, 2.0);
+    let api = filter_fact(&m, internal, LensId::PublicApi);
+    assert_eq!(api.flags, 1);
+    assert_eq!(api.value, 0.0);
+    assert_eq!(api.name, "Internal");
 }
 
 /// #444: when a measure run lands, the shown lens is sent to the scene

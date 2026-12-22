@@ -925,6 +925,21 @@ fn history_changed_moves_the_generation_with_data_only() {
     assert!(!s.history_changed(&u), "no change, no event");
 }
 
+#[test]
+fn lens_value_refresh_invalidates_cached_facts_even_without_git() {
+    let (mut s, _h, hub) = session();
+    let (before, log) = subscribe(&hub, "main");
+    let mut history = before.history.clone();
+    for _ in 0..2 {
+        assert!(s.lens_values_changed());
+        history.generation += 1;
+        assert_eq!(s.state().snapshot().history, history);
+        hub.flush();
+    }
+    assert_eq!(events(&hub, &log).len(), 2);
+    assert_eq!(mirror(&before, &log).history, history);
+}
+
 /// #422: `linksChanged` moves the generation only when files changed; a
 /// phase or measures change keeps the last files.
 #[test]

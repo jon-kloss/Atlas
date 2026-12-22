@@ -1,5 +1,53 @@
 import { expect, test } from "./fixtures";
 
+test("a selected file explains how it passes each lens rule", async ({ page, shot }) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.goto("/?mock=small&blocks");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const panel = page.locator(".bw-pane");
+  await page.locator(".block-labels").getByRole("button", { name: "main.rs", exact: true }).click();
+  await expect(panel).toContainText("src/main.rs");
+  await button("Lenses").click();
+  await button("Filters").click();
+  await button("Add rule").click();
+  await panel.getByLabel("Measure", { exact: true }).selectOption("language");
+  await button("Add rule").click();
+  await expect(panel).toContainText("Matches · src/main.rs");
+  await expect(panel.locator(".lf-evidence")).toHaveText(["Pass · Rust", "Pass · 180"]);
+  await expect(page.locator(".bw-map-filter")).toContainText("2 of 3 mapped");
+  await expect(page.getByLabel("Interactive file blocks")).toHaveAttribute("data-buildings", "2");
+  await shot("blocks-filter-evidence");
+});
+
+test("replacing the open Custom lens refreshes rules and visual heights", async ({ page }) => {
+  await page.goto("/?mock=small&blocks");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const canvas = page.getByLabel("Interactive file blocks");
+  await expect(canvas).toHaveAttribute("data-buildings", "3");
+  await button("Lenses").click();
+  await button("Filters").click();
+  await button("Add rule").click();
+  await page.getByLabel("Measure", { exact: true }).selectOption("custom");
+  await page.getByLabel("Value", { exact: true }).fill("50");
+  await expect(page.locator(".bw-map-filter")).toContainText("Missing data for 3 files");
+  await button("Close panel").click();
+  async function load(path: string) {
+    await page.keyboard.press("Control+k");
+    await page.getByRole("combobox", { name: /Search files/ }).fill(path);
+    await page.getByRole("option", { name: "Load custom lens file: " + path }).click();
+    await expect(page.getByRole("listbox", { name: "Search results" })).toHaveCount(0);
+  }
+  await load("/data/scores.csv");
+  await expect(canvas).toHaveAttribute("data-buildings", "1");
+  await expect(page.locator(".bw-legend summary")).toContainText("Custom");
+  await load("/data/updated.json");
+  await expect(canvas).toHaveAttribute("data-buildings", "2");
+  await button("Outline").click();
+  // lib.rs moved from 25 to 75, or 94% on the mock's logarithmic scale.
+  const library = page.locator(".bw-outline tbody tr").filter({ hasText: "src/lib.rs" });
+  await expect(library.locator("td").last()).toHaveText("94%");
+});
+
 test("grouped lens rules update blocks, survive reload by name and clear without moving the camera", async ({ page, shot }) => {
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.emulateMedia({ reducedMotion: "reduce" });

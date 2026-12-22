@@ -3,6 +3,7 @@ import type { LensId, Theme } from "../../api/client";
 import { pageStorage } from "../../search/recent";
 import { useHistory, useLinks, useTimeWindow } from "../../state/selectors";
 import { gitLenses } from "../../strings/gitLenses";
+import { filterStrings as t } from "../../strings/lensFilters";
 import type { City } from "../geometry";
 import { loadFilterFacts } from "../filterFacts";
 import { describe, empty, evaluate, inspectTree, validTree, type Facts, type Group } from "./rules";
@@ -98,11 +99,42 @@ export function useLensFilters({ repo, city, total, lens, theme, selectedId }: I
     return { matched, unknown };
   }, [active, group, city, facts]);
 
-  function save(items: Preset[], nextName: string, message: string) {
-    if (!writeSaved(pageStorage(), key, items)) {
-      set({ ...state, message: "Could not write to local storage. Your edits are still here." });
+  // A second window may have added, changed or removed a filter while the
+  // panel was open. Rebase this one edit on the latest catalogue and refuse
+  // to replace a version the user never saw. Keep the draft on conflict.
+  function save(action: "save" | "delete" | "reset") {
+    const store = pageStorage();
+    const latest = readSaved(store, key);
+    const label = action === "save" ? name.trim() : original;
+    const previous = saved?.find(item => item.name === label);
+    const current = latest?.find(item => item.name === label);
+    if (action === "reset" ? latest !== null :
+      JSON.stringify(previous) !== JSON.stringify(current)) {
+      set({ ...state, saved: latest, original: "", message: t.conflict });
       return;
     }
+    if (action !== "reset" && !latest) {
+      set({ ...state, message: t.readFailed });
+      return;
+    }
+    const items: Preset[] = latest ?? [];
+    if (action === "save") {
+      if (!label || !active) return;
+      if (current && original !== label) {
+        set({ ...state, message: t.duplicate });
+        return;
+      }
+      if (current) current.group = group;
+      else items.push({ name: label, group });
+    } else if (action === "delete" && current) {
+      items.splice(items.indexOf(current), 1);
+    }
+    if (!writeSaved(store, key, items)) {
+      set({ ...state, message: t.writeFailed });
+      return;
+    }
+    const nextName = action === "save" ? label : "";
+    const message = action === "save" ? t.savedHere : action === "delete" ? t.deleted : t.resetDone;
     set({ ...state, saved: items, original: nextName, name: nextName, message });
   }
 
@@ -119,23 +151,9 @@ export function useLensFilters({ repo, city, total, lens, theme, selectedId }: I
       const group = saved?.find(item => item.name === name)?.group ?? empty();
       set({ ...state, group, original: name, name, message: "" });
     },
-    save: () => {
-      const label = name.trim();
-      if (!label || !active || !saved) return;
-      if (label !== original && saved.some(item => item.name === label)) {
-        set({ ...state, message: "That name is taken. Choose another or open the saved filter to update it." });
-        return;
-      }
-      const entry = { name: label, group };
-      const items = original === label
-        ? saved.map(item => item.name === label ? entry : item)
-        : [...saved, entry];
-      save(items, label, "Saved on this device.");
-    },
-    remove: () => {
-      if (original && saved) save(saved.filter(item => item.name !== original), "", "Saved filter deleted.");
-    },
-    resetSaved: () => save([], "", "Local filters reset."),
+    save: () => save("save"),
+    remove: () => save("delete"),
+    resetSaved: () => save("reset"),
   };
 }
 

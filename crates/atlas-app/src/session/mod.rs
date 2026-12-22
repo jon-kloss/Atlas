@@ -429,9 +429,11 @@ impl Session {
         self.publish(event)
     }
 
-    /// New Git lens values are in the lens list (#558): the history
-    /// generation moves, so the legend fetches them.
-    pub fn git_values_changed(&mut self) -> bool {
+    /// The legend and block filters use history.generation to invalidate
+    /// lens values supplied outside the graph (#558, #772). Custom files
+    /// also use this signal without a Git repository. Keep all history
+    /// status and counts intact. No indexed files or layout changed.
+    pub fn lens_values_changed(&mut self) -> bool {
         let mut history = self.state.snapshot().history.clone();
         history.generation = history.generation.wrapping_add(1);
         let event = self.state.set_history(history);

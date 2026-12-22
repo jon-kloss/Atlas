@@ -53,6 +53,15 @@ test("unknown evidence stays unknown under NOT except for a decisive sibling", (
   assert.equal(describe(newRule("churn"), "Last 30 days"), "At least 1 line changed (last 30 days)");
 });
 
+test("compare custom decimal thresholds in the same precision as the native metric", () => {
+  const facts: Facts = new Map();
+  facts.set("custom", new Map([[file.id, { category: null, value: Math.fround(0.1) }]]));
+  for (const op of ["eq", "gte", "lte", "lt", "gt"] as const) {
+    const rule = { ...newRule("custom"), op, value: "0.1" };
+    assert.equal(evaluate(rule, file, facts), op !== "lt" && op !== "gt");
+  }
+});
+
 test("validate stored types, quantities, operators, depth and count before use", () => {
   const size = newRule();
   for (const invalid of [

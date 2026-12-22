@@ -142,6 +142,7 @@ export function createMockBackend(
     ...(initial ? { highlight: initial } : {}),
   };
   let state: Snapshot = scenario.script.reduce(applyEvent, start);
+  let customValues: readonly number[] | undefined;
   const scriptEnd = Math.max(start.seq, ...scenario.script.map((e) => e.seq));
   let seq = scriptEnd;
   // One backend can serve several stores (webviews); it has no webview
@@ -313,7 +314,7 @@ export function createMockBackend(
       const state = current();
       if (state.repo == null) throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
       return mockBlockMetrics(scenario.nodes, ids, lens, theme, state.timeWindow,
-        connectedPhase(state.links.phase), links, scenario.manyImports, facts ? state : undefined);
+        connectedPhase(state.links.phase), links, scenario.manyImports, facts ? state : undefined, customValues);
     },
     async listRankedFiles(container, lens, blockMap) {
       if (current().repo == null) {
@@ -479,7 +480,12 @@ export function createMockBackend(
         throw new ApiFailure({ code: "refused", message: 'line 3: the value "x" is not a number (only numbers are supported)' });
       }
       await change("lens", "custom", { type: "lensChanged", lens: "custom" });
-      return { rows: 3, hasHeight: false };
+      // Two disk-free sample files with equal ranges and row counts. A
+      // replacement still changes a value when Custom is already selected.
+      customValues = path.endsWith(".json") ? [0, 75, 100] : [0, 25, 100];
+      const history = current().history;
+      publish({ type: "historyChanged", history: { ...history, generation: history.generation + 1 } });
+      return { rows: customValues.length, hasHeight: false };
     },
     async listLenses() {
       // Values only while a ready index is open, as in Rust.
@@ -489,6 +495,8 @@ export function createMockBackend(
       const shown = current().repo != null && (phase === "ready" || phase === "updating" || phase === "error");
       const ready = current().repo != null && phase === "ready";
       const lenses = structuredClone(mockLenses(shown ? (scenario.lensUnits ?? SMALL_UNITS) : null, connectedPhase(current().links.phase)));
+      const custom = lenses.find(lens => lens.id === "custom");
+      if (custom && customValues) custom.note = null;
       if (ready && scenario.manyImports === true) {
         // links-many: the class counts come from the tools' answers and the
         // file count the status shows (#587). The other scenarios keep their
@@ -541,6 +549,7 @@ export function createMockBackend(
         levels: LEVELS.slice(LEVELS.indexOf(opening())),
         git: "none" as const,
       };
+      customValues = undefined;
       publish({ type: "repoChanged", repo });
       publish({ type: "indexChanged", index: { ...INDEXING } });
       publish({ type: "indexChanged", index: { ...INDEXING, phase: "ready", stage: null, done: 3 } });

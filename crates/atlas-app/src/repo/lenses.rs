@@ -38,7 +38,7 @@ impl BlockSource {
         git: Option<&GitData>,
     ) -> Vec<atlas_api::frame::NodeRow> {
         use atlas_api::LensId;
-        use atlas_core::{FileKind, MetricKey as Key, NodeKind};
+        use atlas_core::{FileKind, MetricKey as Key, NodeFlags as Flags, NodeKind};
         use atlas_scene::from_graph::{file_class_with, file_value_with};
 
         let g = &self.graph;
@@ -47,27 +47,32 @@ impl BlockSource {
             git: git.map(|g| &g.values),
             custom: self.custom.as_deref(),
         };
+        let incomplete = Flags::NOT_PARSED | Flags::STRUCTURE_ONLY | Flags::PARSE_ERRORS;
         ids.iter()
             .filter_map(|&id| {
                 let ix = g.ix(id)?;
                 self.input.building_of(ix)?;
                 let has = |key| g.metric(key, ix).is_some();
+                // A failed parse can still store an empty symbol list and
+                // zero exports. Neither is evidence of an internal file.
+                // Line counts, language and incoming edges are independent.
+                let parsed = (g.flags(ix) & incomplete).is_empty();
                 // Fan-in, cycle and unused rows are sparse. Reach is
                 // written even for zero on every measured, parsed file.
-                let measured = || has(Key::Reach) || has(Key::FanIn) || has(Key::FanOut);
+                let measured = || parsed && has(Key::Reach);
                 let asset = g.subkind(ix).file_kind(NodeKind::File) == Some(FileKind::Asset);
                 let lines = || !asset && has(Key::Loc);
                 let known = match lens {
-                    LensId::Structure => has(Key::Reach),
+                    LensId::Structure | LensId::Cycles => measured(),
                     LensId::Size | LensId::Language => lines(),
-                    LensId::Dependencies | LensId::Cycles => measured(),
+                    LensId::Dependencies => has(Key::FanIn) || measured(),
                     LensId::Unused => measured() && (!has(Key::Unused) || lines()),
                     LensId::Churn => git.is_some() && has(Key::CommitCount),
                     LensId::Age => git.is_some() && has(Key::FirstCommitTime),
                     LensId::Owners => has(Key::AuthorCount),
                     LensId::KnowledgeRisk => has(Key::TopAuthorLines),
-                    LensId::Complexity => has(Key::MaxComplexity),
-                    LensId::PublicApi => has(Key::ExportedCount),
+                    LensId::Complexity => parsed && has(Key::MaxComplexity),
+                    LensId::PublicApi => parsed && has(Key::ExportedCount),
                     LensId::Custom => extras.custom.is_some_and(|c| c.get(g.path(ix)).is_some()),
                 };
                 let class_known = match lens {

@@ -7,7 +7,7 @@ import { layoutCity } from "../geometry";
 import * as data from "../filterFacts";
 import { LensFilterPanel, useLensFilters } from "./index";
 import { newRule, empty } from "./rules";
-import { keyFor } from "./saved";
+import { keyFor, readSaved } from "./saved";
 
 const repo = { name: "Demo", rootLabel: "demo" };
 const city = layoutCity([{ id: "a", path: "src/main.ts", value: 10 }]);
@@ -28,7 +28,12 @@ test("show selected-file evidence and edit, recall and delete a named expression
     return <LensFilterPanel filters={filters} />;
   }
   render(<Panel />);
-  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const button = (name: string) => screen.getByRole("button", { name });
+  const click = (name: string) => {
+    const target = button(name);
+    target.focus();
+    fireEvent.click(target);
+  };
   click("Filters");
   click("Add rule");
   await screen.findByText("Pass · 120");
@@ -36,16 +41,23 @@ test("show selected-file evidence and edit, recall and delete a named expression
   screen.getByText(/Matches · src\/main.ts/);
   fireEvent.change(screen.getByLabelText("Filter name"), { target: { value: "Big" } });
   click("Save filter");
+  expect(document.activeElement).toBe(button("Update filter"));
   fireEvent.change(screen.getByLabelText("Value"), { target: { value: "121" } });
   screen.getByText("No matching files");
   screen.getByText("Fail · 120");
   click("Update filter");
   click("Clear filter");
+  expect(document.activeElement).toBe(button("Add rule"));
   fireEvent.change(screen.getByLabelText("Saved filters"), { target: { value: "Big" } });
   await screen.findByText("No matching files");
   expect(fetch).toHaveBeenCalledTimes(1);
   click("Delete saved filter");
+  expect(document.activeElement).toBe(button("Cancel"));
+  click("Cancel");
+  expect(document.activeElement).toBe(button("Delete saved filter"));
+  click("Delete saved filter");
   click("Delete");
+  expect(document.activeElement).toBe(screen.getByLabelText("Filter name"));
   expect(screen.queryByLabelText("Saved filters")).toBeNull();
   screen.getByText("No matching files");
 });
@@ -80,4 +92,42 @@ test("an outdated connection cannot pass an exclusion, and fresh values trigger 
   expect(fetch).not.toHaveBeenCalled();
   refresh(true);
   await waitFor(() => expect(result.current.matched?.has("a")).toBe(true));
+});
+
+test("merge independent saves and refuse stale updates and deletes from a second window", () => {
+  const first = renderHook(() => useLensFilters(input)).result;
+  const second = renderHook(() => useLensFilters(input)).result;
+  const path = (value: string) => ({ ...empty(), rules: [{ ...newRule("path"), value }] });
+  const saved = () => readSaved(localStorage, keyFor(repo.name, repo.rootLabel));
+  for (const [view, label] of [[first, "A"], [second, "B"]] as const) {
+    act(() => view.current.edit(path("src")));
+    act(() => view.current.rename(label));
+    act(() => view.current.save());
+  }
+  expect(saved()?.map(item => item.name)).toEqual(["A", "B"]);
+  act(() => second.current.pick("A"));
+  act(() => first.current.edit(path("main.ts")));
+  act(() => first.current.save());
+  act(() => second.current.edit(path("other")));
+  act(() => second.current.save());
+  expect(second.current.message).toContain("another window");
+  expect(second.current.group).toEqual(path("other"));
+  expect(saved()?.[0].group).toEqual(path("main.ts"));
+  act(() => second.current.pick("A"));
+  act(() => first.current.edit(path("latest")));
+  act(() => first.current.save());
+  act(() => second.current.remove());
+  expect(second.current.message).toContain("another window");
+  expect(saved()).toEqual([{ name: "A", group: path("latest") }, { name: "B", group: path("src") }]);
+});
+
+test("a custom lens replacement refreshes the existing expression on the same city", async () => {
+  const fetch = vi.spyOn(data, "loadFilterFacts").mockResolvedValueOnce(column(2)).mockResolvedValue(column(0));
+  const { result } = renderHook(() => useLensFilters(input));
+  act(() => result.current.edit({ ...empty(), rules: [newRule("custom")] }));
+  await waitFor(() => expect(result.current.matched?.size).toBe(1));
+  const history = { ...EMPTY_SNAPSHOT.history, generation: EMPTY_SNAPSHOT.history.generation + 1 };
+  act(() => atlasStore.setState({ mirror: { ...EMPTY_SNAPSHOT, history } }));
+  await waitFor(() => expect(result.current.matched?.size).toBe(0));
+  expect(fetch).toHaveBeenCalledTimes(2);
 });

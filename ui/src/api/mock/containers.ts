@@ -167,6 +167,7 @@ export async function mockBlockMetrics(
   links: LinksApi,
   manyImports = false,
   facts?: Snapshot,
+  custom?: readonly number[],
 ): Promise<NodeListFrame> {
   const files = filesOf(all, SMALL_REGION, true);
   const n = files.length;
@@ -255,20 +256,23 @@ export async function mockBlockMetrics(
         return [i % 8 + 1, 8, ramp(i % 48 + 1, 48, true)];
       case "publicApi":
         return [i % 3, 2, i % 3 ? sampleColours.blue : quiet, i % 3 ? "Exports symbols" : "Internal"];
-      case "custom":
-        return [0, 1, quiet];
+      case "custom": {
+        const value = custom?.[i];
+        return value == null ? [0, 1, quiet] : [value, 100, ramp(value, 100)];
+      }
     }
   }
-  const available = !facts || (
+  const ready = !facts || (
     ["structure", "dependencies", "cycles", "unused"].includes(lens) ? connected && facts.links.measuresCurrent :
     ["churn", "age", "owners"].includes(lens) ? ["ready", "blaming"].includes(facts.history.phase) :
     lens === "knowledgeRisk" ? facts.history.phase === "ready" :
-    lens !== "custom"
+    true
   );
   const rows = ids.flatMap((id) => {
     const i = byId.get(id);
     if (i == null) return [];
     const [raw, max, color, category = ""] = measure(i);
+    const available = ready && (lens !== "custom" || custom?.[i] != null);
     const value = facts ? (available ? raw : 0) : scale(raw, max);
     const name = facts ? (available ? category : "") : color;
     return [{ id, value, name, kind: "file" as const, flags: facts && available ? 1 : 0 }];
