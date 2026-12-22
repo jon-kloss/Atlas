@@ -397,6 +397,43 @@ try { run(); } catch (e) {
 }
 
 #[test]
+fn nested_var_writes_survive_the_block_but_declarations_alone_do_not_write() {
+    let src = r#"try { run(); } catch (e) {
+  { var e; if (first) throw e; }
+  { let e = replacement; if (second) throw e; }
+  if (third) throw e;
+  { var e = replacement; }
+  throw e;
+}
+work().catch(e => {
+  { var e; if (retry) throw e; }
+  { var e = replacement; }
+  throw e;
+});"#;
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    for lang in LANGS {
+        let fp = extract_file(&mut ctx, lang, src.as_bytes());
+        assert_eq!(fp.problem, None, "{lang:?}");
+        let sites: Vec<_> = fp.error_facts.iter().map(|f| (f.line, f.kind)).collect();
+        assert_eq!(
+            sites,
+            [
+                (1, Catch),
+                (2, Rethrow),
+                (3, Throw),
+                (4, Rethrow),
+                (6, Throw),
+                (8, Recovery),
+                (9, Rethrow),
+                (11, Throw),
+            ],
+            "{lang:?}"
+        );
+    }
+}
+
+#[test]
 fn recovery_does_not_invent_sinks() {
     let q = Queries::new().unwrap();
     let mut ctx = ThreadCtx::new(&q);

@@ -311,6 +311,18 @@ impl Targets {
         use BindingState::*;
 
         let (field, state) = match node.kind() {
+            // A nested var shares the binding. Only an initializer writes
+            // to it, and the write survives the end of the block.
+            "variable_declarator"
+                if node
+                    .parent()
+                    .is_some_and(|p| p.kind() == "variable_declaration") =>
+            {
+                if node.child_by_field_name("value").is_none() {
+                    return;
+                }
+                ("name", Reassigned)
+            }
             "variable_declarator" | "class_declaration" | "function_declaration" => {
                 ("name", ShadowedUntil(cx.block_end))
             }
