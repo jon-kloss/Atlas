@@ -390,9 +390,18 @@ impl Store {
 
     /// Symbols owned by `file`, by id (signed).
     pub fn symbols_of(&self, file: NodeId) -> Result<Vec<NodeRow>> {
+        self.owned_nodes(file, NodeKind::Symbol)
+    }
+
+    /// Adapter registrations in this file, separate from lazy symbol groups.
+    pub fn entries_of(&self, file: NodeId) -> Result<Vec<NodeRow>> {
+        self.owned_nodes(file, NodeKind::Entry)
+    }
+
+    fn owned_nodes(&self, file: NodeId, kind: NodeKind) -> Result<Vec<NodeRow>> {
         let mut v = self.nodes_where(
-            "WHERE n.file = (SELECT id FROM node WHERE hash = ?1) AND n.id != n.file",
-            [file.as_i64()],
+            "WHERE n.file = (SELECT id FROM node WHERE hash = ?1) AND n.kind = ?2 AND n.id != n.file",
+            params![file.as_i64(), kind.value()],
         )?;
         v.sort_by_key(|n| n.id.as_i64());
         Ok(v)
