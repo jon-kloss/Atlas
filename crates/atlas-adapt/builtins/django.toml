@@ -1,0 +1,8 @@
+[adapter]
+name = "django"
+language = "python"
+detect = { import = "django.urls" }
+
+[[entry_point]]
+kind = "http_route"
+query = "django.scm"
