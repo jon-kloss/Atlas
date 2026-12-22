@@ -1,12 +1,15 @@
-use std::path::Path;
-
 use atlas_core::Lang;
 use atlas_parse::lang::language;
+use atlas_walk::project as files;
 use serde::Deserialize;
 use tree_sitter::CaptureQuantifier::{One, OneOrMore};
 use tree_sitter::{Language, Query};
 
-use crate::{Adapter, Declaration, Origin, Rule, files};
+use crate::{Adapter, Declaration, Origin, Rule};
+
+pub(super) fn valid_name(value: &str) -> bool {
+    !value.is_empty() && value.trim() == value && !value.chars().any(char::is_control)
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,7 +50,7 @@ struct Edge {
     r#match: String,
 }
 
-pub(super) fn load(origin: Origin, root: &Path, file: &str) -> Result<Adapter, String> {
+pub(super) fn load(origin: Origin, root: &files::Directory, file: &str) -> Result<Adapter, String> {
     let text = files::manifest(root, file)?;
     parse(origin, file, &text, |path| files::query(root, path))
 }
@@ -72,7 +75,7 @@ pub(super) fn parse(
     let header = manifest.adapter;
     let import = header.detect.import;
     for (field, value) in [("adapter.name", &header.name), ("detect.import", &import)] {
-        if value.is_empty() || value.trim() != value || value.chars().any(char::is_control) {
+        if !valid_name(value) {
             return Err(format!("expected a nonblank, unpadded {field}"));
         }
     }
@@ -129,6 +132,7 @@ fn compile(
         declaration,
         file,
         query,
+        source,
     })
 }
 

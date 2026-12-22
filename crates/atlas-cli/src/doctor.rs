@@ -502,17 +502,55 @@ pub fn layout_from(file: &Path) -> Section {
     }
 }
 
+fn framework_adapters(path: &Path) -> Section {
+    // Resolve the user-selected root just as the index does. The loader
+    // still opens each project-supplied child without following links.
+    let Ok(root) = path.canonicalize() else {
+        return Section::unavailable("cannot resolve repository root");
+    };
+    let catalogue = atlas_adapt::builtin_catalogue().with_project(&root);
+    let warnings = catalogue.project_http_warnings();
+    let mut lines = Vec::new();
+    let mut enabled = Vec::new();
+    let mut diagnostics = Vec::new();
+    let origin = |source| match source {
+        atlas_adapt::Origin::BuiltIn => "built-in",
+        atlas_adapt::Origin::Project => "project",
+    };
+    for adapter in catalogue.adapters {
+        let source = origin(adapter.origin);
+        let file = adapter.manifest.escape_default().to_string();
+        lines.push(format!("{source} {file} enabled"));
+        enabled.push(json!({ "origin": source, "file": file }));
+    }
+    if enabled.is_empty() {
+        lines.push("no enabled adapters".into());
+    }
+    for issue in catalogue.diagnostics.into_iter().chain(warnings) {
+        let source = origin(issue.origin);
+        lines.push(format!("{source} {}: {}", issue.file, issue.message));
+        diagnostics.push(json!({
+            "origin": source, "file": issue.file, "message": issue.message,
+        }));
+    }
+    Section {
+        json: json!({ "available": true, "enabled": enabled, "diagnostics": diagnostics }),
+        lines,
+    }
+}
+
 // ---- the report ---------------------------------------------------------
 
 pub fn run(args: &DoctorArgs) -> ExitCode {
     let path = args.path.clone().unwrap_or_else(|| PathBuf::from("."));
     let cache = args.cache_dir.as_deref();
-    let sections: [(&str, Section); 5] = [
+    let sections = [
         ("gpu", gpu()),
         ("index", index(&path, cache)),
         ("grammars", grammars()),
         ("editors", editors()),
         ("layout", layout(cache)),
+        ("framework_adapters", framework_adapters(&path)),
     ];
     let mut out = String::new();
     if args.json {
@@ -530,7 +568,14 @@ pub fn run(args: &DoctorArgs) -> ExitCode {
             atlas_core::VERSION,
             std::env::consts::OS
         ));
-        let titles = ["Graphics", "Index", "Grammars", "Editors", "Window layout"];
+        let titles = [
+            "Graphics",
+            "Index",
+            "Grammars",
+            "Editors",
+            "Window layout",
+            "Framework adapters",
+        ];
         for ((_, s), title) in sections.iter().zip(titles) {
             out.push_str(&format!("\n{title}\n"));
             for l in &s.lines {

@@ -17,6 +17,7 @@ default = ["gpu"]
 gpu = ["dep:atlas-render"]
 
 [dependencies]
+atlas-adapt = { path = "../atlas-adapt" }
 atlas-bridge = { path = "../atlas-bridge" }
 atlas-core = { path = "../atlas-core" }
 atlas-git = { path = "../atlas-git" }

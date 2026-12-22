@@ -11,6 +11,7 @@ pub mod detect;
 pub mod gitattributes;
 pub mod kinds;
 pub mod lfs;
+pub mod project;
 pub mod rules;
 pub mod scan;
 pub mod tree;

@@ -35,6 +35,27 @@ use crate::rules::WalkRules;
 /// The repository's Atlas settings, relative to the root.
 const CONFIG_PATH: &str = ".atlas/atlas.toml";
 
+// Native event spelling can differ from lookup spelling. Only broaden
+// the rescan signal on platforms with case-insensitive volumes. Keep
+// every actual path (including manifest and query names) untouched.
+fn project_path(rel: &Path, fixed: &str, descendants: bool) -> bool {
+    let mut components = rel.iter();
+    for expected in Path::new(fixed).iter() {
+        let Some(actual) = components.next() else {
+            return false;
+        };
+        let matches = if cfg!(any(windows, target_os = "macos")) {
+            actual.eq_ignore_ascii_case(expected)
+        } else {
+            actual == expected
+        };
+        if !matches {
+            return false;
+        }
+    }
+    descendants || components.next().is_none()
+}
+
 /// Changes are collected for this long after the first one (SDD 18.2).
 pub const BATCH_WINDOW: Duration = Duration::from_millis(50);
 
@@ -447,6 +468,11 @@ impl Window {
                 }
                 Place::Repo(rel) => {
                     self.any = true;
+                    // Windows can report a moved-out directory as an
+                    // untyped removal, with no child events.
+                    let structural = structural
+                        || (matches!(ev.kind, EventKind::Remove(_))
+                            && project_path(&rel, ".atlas", false));
                     if rename(RenameMode::From) {
                         self.rename_from = Some(rel.clone());
                     }
@@ -479,6 +505,30 @@ impl Window {
         for rel in self.touched.keys() {
             filter.invalidate(rel);
         }
+        let mut b = ChangeBatch {
+            git_changed: self.git,
+            problems: self.problems,
+            ..ChangeBatch::default()
+        };
+        // Resolve a project change through the guarded reader. Probing
+        // individual paths could follow a newly substituted parent link.
+        let reload = self.touched.iter().any(|(rel, touch)| {
+            project_path(rel, CONFIG_PATH, false)
+                || ((touch.structural || touch.dir_hint) && project_path(rel, ".atlas", false))
+        });
+        if reload {
+            filter.rules = Arc::new(filter.rules.reloaded());
+        }
+        if self.root_rescan
+            || reload
+            || self
+                .touched
+                .keys()
+                .any(|rel| project_path(rel, ".atlas/adapters", true))
+        {
+            b.rescan = vec![RepoPath::root()];
+            return Some(b);
+        }
         let mut changed = BTreeSet::new();
         let mut removed = BTreeSet::new();
         let mut rescan = BTreeSet::new();
@@ -493,14 +543,6 @@ impl Window {
         }
         let mut paths: Vec<_> = self.touched.into_iter().collect();
         paths.sort_by(|a, b| a.0.cmp(&b.0));
-        // `.atlas/atlas.toml` sits in a pruned folder but decides what the
-        // walk lists everywhere: its change re-walks everything, under the
-        // new rules.
-        let mut root_rescan = self.root_rescan;
-        if paths.iter().any(|(rel, _)| rel == Path::new(CONFIG_PATH)) {
-            filter.rules = Arc::new(filter.rules.reloaded());
-            root_rescan = true;
-        }
         for (rel, t) in paths {
             let Ok(rp) = RepoPath::from_rel_os(&rel) else {
                 continue;
@@ -536,24 +578,15 @@ impl Window {
                 }
             }
         }
-        let mut b = ChangeBatch {
-            git_changed: self.git,
-            problems: self.problems,
-            ..ChangeBatch::default()
+        // A folder to re-walk covers what is under it, and under a folder
+        // already listed.
+        let all: Vec<RepoPath> = rescan.iter().cloned().collect();
+        let covered = |p: &RepoPath, strict: bool| {
+            all.iter().any(|r| p.starts_with(r) && (!strict || p != r))
         };
-        if root_rescan {
-            b.rescan = vec![RepoPath::root()];
-        } else {
-            // A folder to re-walk covers what is under it, and under a folder
-            // already listed.
-            let all: Vec<RepoPath> = rescan.iter().cloned().collect();
-            let covered = |p: &RepoPath, strict: bool| {
-                all.iter().any(|r| p.starts_with(r) && (!strict || p != r))
-            };
-            b.rescan = all.iter().filter(|p| !covered(p, true)).cloned().collect();
-            b.changed = changed.into_iter().filter(|p| !covered(p, false)).collect();
-            b.removed = removed.into_iter().filter(|p| !covered(p, false)).collect();
-        }
+        b.rescan = all.iter().filter(|p| !covered(p, true)).cloned().collect();
+        b.changed = changed.into_iter().filter(|p| !covered(p, false)).collect();
+        b.removed = removed.into_iter().filter(|p| !covered(p, false)).collect();
         if b.is_empty() { None } else { Some(b) }
     }
 }
@@ -587,6 +620,45 @@ impl Feed for mpsc::Receiver<Raw> {
     }
     fn recv_timeout(&mut self, d: Duration) -> Result<Raw, RecvTimeoutError> {
         mpsc::Receiver::recv_timeout(self, d)
+    }
+}
+
+/// The poll fallback can miss replacements with equal or older mtimes.
+/// Keep the extra content check on the same loop and the same batch path.
+struct PollFeed {
+    rx: mpsc::Receiver<Raw>,
+    root: PathBuf,
+    every: Duration,
+    last: Instant,
+    hash: blake3::Hash,
+}
+
+impl Feed for PollFeed {
+    fn recv(&mut self) -> Option<Raw> {
+        loop {
+            if self.last.elapsed() >= self.every {
+                let hash = crate::project::poll_hash(&self.root);
+                self.last = Instant::now();
+                if hash != self.hash {
+                    self.hash = hash;
+                    let event =
+                        notify::Event::new(EventKind::Any).add_path(self.root.join(CONFIG_PATH));
+                    return Some(Raw::Event(event));
+                }
+            }
+            match self
+                .rx
+                .recv_timeout(self.every.saturating_sub(self.last.elapsed()))
+            {
+                Ok(raw) => return Some(raw),
+                Err(RecvTimeoutError::Disconnected) => return None,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+    }
+
+    fn recv_timeout(&mut self, d: Duration) -> Result<Raw, RecvTimeoutError> {
+        self.rx.recv_timeout(d)
     }
 }
 
@@ -696,14 +768,29 @@ impl Watcher {
                 Backend::Poll(w)
             }
         };
+        let mut feed: Box<dyn Feed + Send> = match mode {
+            WatchMode::Native => Box::new(rx),
+            WatchMode::Poll(every) => Box::new(PollFeed {
+                rx,
+                root: filter.roots[0].clone(),
+                every: every.max(Duration::from_millis(1)),
+                hash: crate::project::poll_hash(&filter.roots[0]),
+                last: Instant::now(),
+            }),
+        };
         let on_batch = Mutex::new(on_batch);
         let thread = std::thread::Builder::new()
             .name("atlas-watch".into())
             .spawn(move || {
-                let mut rx = rx;
                 let mut cb =
                     |b: ChangeBatch| (on_batch.lock().unwrap_or_else(|e| e.into_inner()))(b);
-                run_loop(&mut rx, &mut SystemClock, &DiskProbe, &mut filter, &mut cb);
+                run_loop(
+                    feed.as_mut(),
+                    &mut SystemClock,
+                    &DiskProbe,
+                    &mut filter,
+                    &mut cb,
+                );
             })
             .map_err(|e| WatchError::Backend(e.to_string()))?;
         Ok(Watcher {
@@ -966,6 +1053,102 @@ mod tests {
         let b = run(evs, &p, &mut f).unwrap();
         assert_eq!(b.changed, rps(&["keep.rs"]));
         assert_eq!(b.removed, vec![]);
+    }
+
+    #[test]
+    fn mixed_case_configuration_events_only_broaden_the_rescan_signal() {
+        let mut filter = filter_with(&[], &[]);
+        for path in [
+            ".atlas/ATLAS.TOML",
+            ".atlas/Adapters/board.scm",
+            ".ATLAS/adapters/board.toml",
+        ] {
+            let batch = run(
+                vec![modify(path)],
+                &probe(&[(path, Entry::File)]),
+                &mut filter,
+            );
+            let rescanned = batch.is_some_and(|b| b.rescan == [RepoPath::root()]);
+            assert_eq!(rescanned, cfg!(any(windows, target_os = "macos")), "{path}");
+        }
+        assert!(!project_path(
+            Path::new(".atlas/Adapters-other/q.scm"),
+            ".atlas/adapters",
+            true
+        ));
+    }
+
+    #[test]
+    fn untyped_removal_of_the_atlas_parent_invalidates_rules() {
+        let mut filter = filter_with(&[], &[]);
+        let event = ev(EventKind::Remove(RemoveKind::Any), &[".atlas"]);
+        let batch = run(vec![event], &probe(&[]), &mut filter).unwrap();
+        assert_eq!(batch.rescan, vec![RepoPath::root()]);
+    }
+
+    #[test]
+    fn adapter_events_rescan_the_root_even_under_pruned_directories() {
+        let mut filter = filter_with(&[], &[]);
+        let query = ".atlas/adapters/queries/register.scm";
+        for event in [
+            create(".atlas/adapters/board.toml"),
+            modify(query),
+            remove(query),
+            rename(query, ".atlas/old.scm"),
+            rename(".atlas/new.scm", query),
+            rename(".atlas/adapters", ".atlas/backup"),
+        ] {
+            let b = run(vec![event], &probe(&[]), &mut filter).unwrap();
+            assert_eq!(b.rescan, vec![RepoPath::root()]);
+            assert!(b.changed.is_empty() && b.removed.is_empty());
+        }
+        let events = vec![modify(".atlas/adapters-old/x.scm"), modify("main.ts")];
+        let b = run(events, &probe(&[("main.ts", Entry::File)]), &mut filter).unwrap();
+        assert!(b.rescan.is_empty());
+        assert_eq!(b.changed, rps(&["main.ts"]));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn replacing_atlas_with_an_outside_link_cannot_import_ignore_rules() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let atlas = root.path().join(".atlas");
+        std::fs::create_dir(&atlas).unwrap();
+        std::fs::write(root.path().join("keep.rs"), "x").unwrap();
+        std::fs::write(
+            outside.path().join("atlas.toml"),
+            "[index]\nignore = ['keep.rs']",
+        )
+        .unwrap();
+        let (rules, _) = WalkRules::new(root.path(), &[], &RepoConfig::default());
+        let mut filter = Filter::new(root.path(), Arc::new(rules));
+        std::fs::remove_dir(&atlas).unwrap();
+        std::os::unix::fs::symlink(outside.path(), &atlas).unwrap();
+        let event = notify::Event::new(EventKind::Create(CreateKind::Folder)).add_path(atlas);
+        let mut window = Window::default();
+        window.push(Raw::Event(event), &filter);
+        struct NoProbe;
+        impl Probe for NoProbe {
+            fn entry(&self, _: &Path) -> Option<Entry> {
+                panic!("root rescan must not probe a substituted path")
+            }
+        }
+        for child in [CONFIG_PATH, ".atlas/adapters/bad.toml"] {
+            let event = notify::Event::new(EventKind::Any).add_path(root.path().join(child));
+            window.push(Raw::Event(event), &filter);
+        }
+        let batch = window.finish(&mut filter, &NoProbe).unwrap();
+        assert_eq!(batch.rescan, vec![RepoPath::root()]);
+        assert!(!filter.is_excluded(Path::new("keep.rs"), false));
+        let walked = crate::walk(&crate::WalkOptions::new(root.path()));
+        assert!(
+            walked
+                .files
+                .iter()
+                .any(|f| f.rel_path == Path::new("keep.rs"))
+        );
+        assert!(!walked.config_problems.is_empty());
     }
 
     #[test]

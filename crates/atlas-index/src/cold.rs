@@ -555,6 +555,9 @@ fn run(
         tx.set_metrics(&metrics)?;
         tx.set_meta(meta_key::REPO_ID, &repo_id)?;
         tx.set_meta(meta_key::ROOT, &root_text)?;
+        // Cold writes span batches. An interrupted run must never leave
+        // the previous catalogue marked current for a partially changed graph.
+        tx.set_meta(crate::adapters::FINGERPRINT, "")?;
         tx.set_meta(meta_key::ATLAS_VERSION, atlas_core::VERSION)
     })?;
     drop((
@@ -597,7 +600,9 @@ fn run(
 
     let cache = opts.parse_cache.then(|| StoreCache::open(store));
     // Stages 2 (its data) and 3, side by side.
+    let adapters = crate::adapters::Adapters::load(&root);
     let stages = Stages {
+        catalogue: &adapters.catalogue,
         root: &root,
         listing: &listing,
         queries: &queries,
@@ -620,9 +625,12 @@ fn run(
         cancel,
     )?;
 
-    if let Some(head) = head {
-        store.write(|tx| tx.set_meta(meta_key::LAST_INDEXED_COMMIT, &hex(&head)))?;
-    }
+    store.write(|tx| {
+        if let Some(head) = head {
+            tx.set_meta(meta_key::LAST_INDEXED_COMMIT, &hex(&head))?;
+        }
+        tx.set_meta(crate::adapters::FINGERPRINT, &adapters.fingerprint)
+    })?;
     text::finish(store, text_mode)?;
     if opts.parse_cache {
         // Housekeeping: a failure here must not fail a finished index.
@@ -661,6 +669,7 @@ pub(crate) fn worth_vacuum(store: &Store, fresh: bool) -> bool {
 }
 
 struct Stages<'a> {
+    catalogue: &'a atlas_adapt::Catalogue,
     root: &'a Path,
     listing: &'a Listing,
     queries: &'a Queries,
@@ -820,7 +829,7 @@ impl Stages<'_> {
             self.cache,
             ctx,
             &l.files[i],
-            crate::entries::Location::new(&l.tree, &l.paths, i),
+            crate::entries::Location::new(self.catalogue, &l.tree, &l.paths, i),
         )
     }
 

@@ -2,7 +2,7 @@
 //! (SDD 20): it is size-capped, never followed through a symlink, and a bad
 //! part costs only that part, never the walk.
 
-use std::io::Read;
+use crate::project;
 use std::path::Path;
 
 use atlas_core::{FileKind, IndexConfig, KindOverride, RepoConfig};
@@ -46,51 +46,20 @@ fn note(line: Option<u32>, message: impl Into<String>) -> ConfigProblem {
 /// Load `<root>/.atlas/atlas.toml`. A missing file is the default config.
 /// Never panics.
 pub fn load_config(root: &Path) -> (RepoConfig, Vec<ConfigProblem>) {
-    let path = root.join(".atlas").join("atlas.toml");
-    let meta = match std::fs::symlink_metadata(&path) {
-        Ok(m) => m,
-        Err(e)
-            if matches!(
-                e.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-            ) =>
-        {
-            return (RepoConfig::default(), Vec::new());
-        }
-        Err(e) => {
+    let bytes = project::atlas(root).and_then(|dir| match dir {
+        Some(atlas) => project::config_bytes(&atlas),
+        None => Ok(None),
+    });
+    let buf = match bytes {
+        Ok(Some(data)) => data,
+        Ok(None) => return (RepoConfig::default(), Vec::new()),
+        Err(message) => {
             return (
                 RepoConfig::default(),
-                vec![problem(None, format!("cannot read atlas.toml: {e}"))],
+                vec![problem(None, format!("cannot read atlas.toml: {message}"))],
             );
         }
     };
-    if !meta.is_file() {
-        return (
-            RepoConfig::default(),
-            vec![problem(
-                None,
-                "atlas.toml is not a regular file (symlinks are not followed); ignored",
-            )],
-        );
-    }
-    let mut buf = Vec::new();
-    let read =
-        std::fs::File::open(&path).and_then(|f| f.take(MAX_CONFIG_BYTES + 1).read_to_end(&mut buf));
-    if let Err(e) = read {
-        return (
-            RepoConfig::default(),
-            vec![problem(None, format!("cannot read atlas.toml: {e}"))],
-        );
-    }
-    if buf.len() as u64 > MAX_CONFIG_BYTES {
-        return (
-            RepoConfig::default(),
-            vec![problem(
-                None,
-                format!("atlas.toml is larger than {MAX_CONFIG_BYTES} bytes; ignored"),
-            )],
-        );
-    }
     match String::from_utf8(buf) {
         Ok(text) => parse_config(&text),
         Err(e) => {
@@ -166,6 +135,8 @@ pub fn parse_config(text: &str) -> (RepoConfig, Vec<ConfigProblem>) {
         let span = sv.span();
         let line = Some(line_at(text, span.start));
         match (key.as_str(), sv.as_ref()) {
+            // atlas-adapt validates this section when loading the catalogue.
+            ("adapters", _) => {}
             ("id", Value::String(s)) => out.id = Some(s.clone()),
             ("id", _) => probs.push(problem(line, "`id` must be a string")),
             ("index", Value::Table(t)) => {

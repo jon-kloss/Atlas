@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 atlas-core = { path = "../atlas-core" }
 atlas-parse = { path = "../atlas-parse" }
+atlas-walk = { path = "../atlas-walk" }
 serde = { version = "1.0.230", features = ["derive"] }
 toml = "1.2.3"
 tree-sitter = "0.27.2"

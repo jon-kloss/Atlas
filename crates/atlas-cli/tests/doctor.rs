@@ -360,3 +360,117 @@ fn index_size_leaves_out_the_parse_cache_and_shows_it_apart() {
     );
     assert!(text.contains("the budget is"), "{text}");
 }
+
+#[test]
+fn adapter_validation_identifies_the_rule_without_host_paths_or_source() {
+    let e = env();
+    let dir = e.repo.join(".atlas/adapters");
+    fs::create_dir_all(&dir).unwrap();
+    let manifest = r#"
+        [adapter]
+        name = "board"
+        language = "typescript"
+        detect = { import = "board" }
+        [[entry_point]]
+        kind = "http_route"
+        query = "routes.scm"
+    "#;
+    fs::write(dir.join("board.toml"), manifest).unwrap();
+    fs::write(dir.join("routes.scm"), "(PRIVATE").unwrap();
+    let report = doctor_json(&e);
+    let section = &report["framework_adapters"];
+    let issues = section["diagnostics"].as_array().unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0]["origin"], "project");
+    assert_eq!(issues[0]["file"], "board.toml");
+    let message = issues[0]["message"].as_str().unwrap();
+    assert!(message.starts_with("entry_point[0] routes.scm:1:"));
+    assert!(!message.contains("PRIVATE"));
+    assert!(!message.contains(e.repo.to_str().unwrap()));
+    assert!(
+        section["enabled"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| { a["origin"] == "built-in" && a["file"] == "express.toml" })
+    );
+    let text = String::from_utf8(doctor(&e, &[]).stdout).unwrap();
+    assert!(text.contains(&format!("project board.toml: {message}")));
+    assert!(!text.contains("PRIVATE"));
+    assert!(!e.cache.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn framework_validation_follows_the_selected_root_only() {
+    let mut e = env();
+    let rules = e.repo.join(".atlas/adapters");
+    fs::create_dir_all(&rules).unwrap();
+    fs::write(rules.join("broken.toml"), "[").unwrap();
+    let direct = doctor_json(&e);
+    let alias = e._tmp.path().join("alias");
+    std::os::unix::fs::symlink(&e.repo, &alias).unwrap();
+    e.repo = alias;
+    let via_alias = doctor_json(&e);
+    assert_eq!(
+        via_alias["framework_adapters"],
+        direct["framework_adapters"]
+    );
+    assert_eq!(
+        via_alias["framework_adapters"]["diagnostics"][0]["file"],
+        "broken.toml"
+    );
+}
+
+#[test]
+fn doctor_identifies_missing_http_bindings_without_disabling_siblings() {
+    let e = env();
+    let dir = e.repo.join(".atlas/adapters");
+    fs::create_dir_all(&dir).unwrap();
+    let manifest = r#"
+        [adapter]
+        name = "board"
+        language = "typescript"
+        detect = { import = "board" }
+        [[entry_point]]
+        kind = "http_route"
+        query = "valid.scm"
+        [[entry_point]]
+        kind = "http_route"
+        query = "partial.scm"
+    "#;
+    fs::write(dir.join("board.toml"), manifest).unwrap();
+    let query = include_str!("../../../docs/project-adapters.md")
+        .split_once("```scheme\n")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0;
+    fs::write(dir.join("valid.scm"), query).unwrap();
+    let partial = format!(
+        "{}\n{}",
+        query.replace("@name", ""),
+        query.replace("@target", "")
+    );
+    fs::write(dir.join("partial.scm"), partial).unwrap();
+    let report = doctor_json(&e);
+    let section = &report["framework_adapters"];
+    assert!(
+        section["enabled"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["file"] == "board.toml")
+    );
+    let issues = section["diagnostics"].as_array().unwrap();
+    assert_eq!(issues.len(), 2);
+    let text = String::from_utf8(doctor(&e, &[]).stdout).unwrap();
+    for (i, capture) in ["@name", "@target"].into_iter().enumerate() {
+        let message = issues[i]["message"].as_str().unwrap();
+        assert_eq!(issues[i]["file"], "board.toml");
+        assert!(message.starts_with(&format!("entry_point[1] partial.scm pattern {i} ")));
+        assert!(message.ends_with(capture));
+        assert!(text.contains(&format!("project board.toml: {message}")));
+    }
+}

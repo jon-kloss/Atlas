@@ -33,6 +33,14 @@ fn tree(root: &Path) {
 }
 
 #[test]
+fn adapter_settings_do_not_hide_walk_settings_or_raise_unknown_section_notes() {
+    let text = "[adapters]\ndisabled = ['board']\n[index]\nignore = ['skip']";
+    let (config, problems) = parse_config(text);
+    assert!(problems.is_empty());
+    assert_eq!(config.index.ignore, ["skip"]);
+}
+
+#[test]
 fn ignore_patterns_remove_files_and_folders_at_any_depth() {
     for with_git in [false, true] {
         let d = tempfile::tempdir().unwrap();
@@ -269,8 +277,10 @@ fn anchored_pattern_with_relative_root_named_like_a_subfolder() {
 fn single_file_root_has_no_config_problem() {
     let d = tempfile::tempdir().unwrap();
     put(d.path(), "one.rs", b"");
+    put(d.path(), ".atlas", b"not a directory");
     let r = walk(&WalkOptions::new(d.path().join("one.rs")));
     assert!(r.config_problems.is_empty(), "{:?}", r.config_problems);
+    assert!(!load_config(d.path()).1.is_empty());
 }
 
 #[test]

@@ -103,8 +103,10 @@ fn deterministic_catalogue_keeps_valid_siblings_and_reports_all_conflicts() {
         assert!(issue.message.contains("duplicate"));
     }
     let names: Vec<_> = result.adapters.iter().map(|a| a.name.as_str()).collect();
-    assert_eq!(names, ["alpha", "omega"]);
+    assert_eq!(names, ["alpha", "board", "omega"]);
     assert_eq!(result.adapters[0].origin, Origin::Project);
+    assert_eq!(result.adapters[1].origin, Origin::BuiltIn);
+    assert_eq!(captures(&result.adapters[1].rules[0])[3].1, "listCards");
     assert_eq!(captures(&result.adapters[0].rules[0])[3].1, "listCards");
 }
 
@@ -160,6 +162,9 @@ fn rejects_escapes_and_never_runs_scripts() {
         r"..\PRIVATE.scm",
         "../PRIVATE.scm",
         "queries/../../PRIVATE.scm",
+        "NUL.scm",
+        "queries/COM1.scm",
+        "LPT².scm",
     ] {
         let literal = format!("'{path}'");
         let text = MANIFEST.replace("\"queries/register.scm\"", &literal);
@@ -239,4 +244,168 @@ fn refuses_links_in_manifest_query_and_project_directory() {
     assert!(result.adapters.is_empty());
     assert_eq!(result.diagnostics.len(), 1);
     assert!(result.diagnostics[0].message.contains("links"));
+}
+
+#[test]
+fn ambiguous_names_never_fall_back_to_another_origin() {
+    let repo = tempdir().unwrap();
+    let builtins = tempdir().unwrap();
+    let project_dir = project(repo.path());
+    let builtin_dir = project(builtins.path());
+    for dir in [&project_dir, &builtin_dir] {
+        fs::write(dir.join("first.toml"), MANIFEST).unwrap();
+        fs::write(dir.join("second.toml"), MANIFEST).unwrap();
+    }
+    let projects = load(None, Some(repo.path()));
+    assert!(projects.adapters.is_empty());
+    assert_eq!(projects.diagnostics.len(), 2);
+
+    fs::remove_file(project_dir.join("second.toml")).unwrap();
+    let all = load(Some(&builtin_dir), Some(repo.path()));
+    assert!(all.adapters.is_empty());
+    assert_eq!(all.diagnostics.len(), 3);
+    assert_eq!(all.diagnostics[2].origin, Origin::Project);
+
+    fs::remove_file(builtin_dir.join("second.toml")).unwrap();
+    let all = load(Some(&builtin_dir), Some(repo.path()));
+    assert_eq!(all.adapters.len(), 1);
+    assert_eq!(all.adapters[0].origin, Origin::BuiltIn);
+    assert_eq!(all.diagnostics.len(), 2);
+    assert!(
+        all.diagnostics[1]
+            .message
+            .contains("built-in takes precedence")
+    );
+}
+
+#[test]
+fn settings_disable_names_across_languages_and_origins_only_when_explicit() {
+    let repo = tempdir().unwrap();
+    let dir = project(repo.path());
+    let settings = repo.path().join(".atlas/atlas.toml");
+    let scan = || load(Some(&fixtures()), Some(repo.path()));
+    let js = MANIFEST.replace("typescript", "javascript");
+    fs::write(dir.join("js.toml"), js).unwrap();
+    let other = MANIFEST.replace("board", "other");
+    fs::write(dir.join("other.toml"), other).unwrap();
+    assert_eq!(scan().adapters.len(), 3);
+    let config = "[teams]\ncore = ['me']\n[adapters]\ndisabled = ['board']";
+    fs::write(&settings, config).unwrap();
+    let result = scan();
+    assert_eq!(result.diagnostics, []);
+    assert_eq!(result.adapters.len(), 1);
+    assert_eq!(result.adapters[0].name, "other");
+
+    for bad in [
+        "disabled = 'PRIVATE'",
+        "disabled = [' ']",
+        "disable = ['board']",
+        "disabled = [",
+    ] {
+        fs::write(&settings, format!("[adapters]\n{bad}")).unwrap();
+        let result = scan();
+        assert_eq!(result.adapters.len(), 1);
+        assert_eq!(result.adapters[0].origin, Origin::BuiltIn);
+        assert_eq!(result.diagnostics.len(), 1);
+        assert_eq!(result.diagnostics[0].file, ".atlas/atlas.toml");
+        assert!(!result.diagnostics[0].message.contains("PRIVATE"));
+    }
+    fs::write(&settings, "adapters = [['board']]").unwrap();
+    let result = scan();
+    assert_eq!(result.diagnostics[0].file, ".atlas/atlas.toml");
+    assert_eq!(result.adapters.len(), 1);
+    assert_eq!(result.adapters[0].origin, Origin::BuiltIn);
+    fs::remove_file(settings).unwrap();
+    assert_eq!(scan().adapters.len(), 3);
+}
+
+#[test]
+fn oversized_files_reject_only_their_own_adapter() {
+    let repo = tempdir().unwrap();
+    let dir = project(repo.path());
+    let large = MANIFEST.replace("queries/register.scm", "large.scm");
+    let small = MANIFEST.replace("board", "small");
+    fs::write(dir.join("ok.toml"), small).unwrap();
+    fs::write(dir.join("bad.toml"), &large).unwrap();
+    let query = dir.join("large.scm");
+    let manifest = dir.join("big.toml");
+    let padded = |s: &str, size: usize| format!("{s}{}", " ".repeat(size - s.len()));
+    fs::write(&query, padded(ENTRY, 8193)).unwrap();
+    fs::write(&manifest, padded(&large, 65537)).unwrap();
+    let result = load(Some(&fixtures()), Some(repo.path()));
+    assert_eq!(result.adapters.len(), 2);
+    assert_eq!(result.diagnostics.len(), 2);
+    let [bad, big] = &result.diagnostics[..] else {
+        unreachable!()
+    };
+    assert_eq!(bad.file, "bad.toml");
+    assert_eq!(bad.message, "entry_point[0] large.scm exceeds 8192 bytes");
+    assert_eq!(big.file, "big.toml");
+    assert_eq!(big.message, "exceeds 65536 bytes");
+
+    fs::write(query, padded(ENTRY, 8192)).unwrap();
+    fs::write(manifest, padded(&large.replace("board", "big"), 65536)).unwrap();
+    let result = load(None, Some(repo.path()));
+    assert_eq!(result.diagnostics, []);
+    assert_eq!(result.adapters.len(), 3);
+}
+
+#[test]
+fn excessive_recursion_is_rejected_before_compiling_the_query() {
+    let repo = tempdir().unwrap();
+    let dir = project(repo.path());
+    fs::write(dir.join("queries/register.scm"), "(".repeat(4096)).unwrap();
+    rejected(&dir, MANIFEST, "query is too complex");
+}
+
+#[test]
+fn oversized_settings_preserve_builtins_and_skip_project_rules() {
+    let repo = tempdir().unwrap();
+    let dir = project(repo.path());
+    fs::write(dir.join("board.toml"), MANIFEST).unwrap();
+    let config = repo.path().join(".atlas/atlas.toml");
+    fs::write(config, vec![b' '; 1024 * 1024 + 1]).unwrap();
+    let result = load(Some(&fixtures()), Some(repo.path()));
+    assert_eq!(result.adapters.len(), 1);
+    assert_eq!(result.adapters[0].origin, Origin::BuiltIn);
+    assert_eq!(result.diagnostics.len(), 1);
+    assert_eq!(result.diagnostics[0].file, ".atlas/atlas.toml");
+    assert!(result.diagnostics[0].message.contains("1048576 bytes"));
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_settings_or_query_never_load_outside_rules() {
+    use std::os::unix::fs::symlink;
+
+    let repo = tempdir().unwrap();
+    let dir = project(repo.path());
+    let config = repo.path().join(".atlas/atlas.toml");
+    let outside = tempdir().unwrap();
+    let target = outside.path().join("PRIVATE");
+    fs::write(&target, "[adapters]\ndisabled = ['board']").unwrap();
+    symlink(&target, &config).unwrap();
+    fs::write(dir.join("custom.toml"), MANIFEST.replace("board", "custom")).unwrap();
+    let scan = || load(Some(&fixtures()), Some(repo.path()));
+    let settings = scan();
+    assert_eq!(settings.adapters.len(), 1);
+    assert_eq!(settings.adapters[0].origin, Origin::BuiltIn);
+    assert_eq!(settings.diagnostics[0].file, ".atlas/atlas.toml");
+    fs::remove_file(config).unwrap();
+    let query = dir.join("queries/register.scm");
+    fs::remove_file(&query).unwrap();
+    fs::write(&target, ENTRY).unwrap();
+    symlink(&target, query).unwrap();
+    let result = scan();
+    assert_eq!(result.adapters.len(), 1);
+    assert_eq!(result.adapters[0].origin, Origin::BuiltIn);
+    assert_eq!(result.diagnostics.len(), 1);
+    let issue = &result.diagnostics[0];
+    assert_eq!(issue.file, "custom.toml");
+    assert!(
+        issue
+            .message
+            .contains("entry_point[0] queries/register.scm")
+    );
+    assert!(!issue.message.contains("PRIVATE"));
 }

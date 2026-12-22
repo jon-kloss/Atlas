@@ -1,4 +1,4 @@
-//! Built-in HTTP registrations. A pack supplies the declaration pattern,
+//! HTTP registrations. A pack supplies the declaration pattern,
 //! method allow-list and receiver equality. The shared binder checks the
 //! captured factory against a value import and the handler against a
 //! module-level definition. Unproven bindings do not create entries.
@@ -14,7 +14,7 @@ use crate::{Catalogue, Declaration, Origin, manifest};
 
 /// Embedded so installed binaries do not depend on a source checkout.
 /// Add one invocation per pack and list its query files by manifest path.
-pub fn builtins() -> &'static Catalogue {
+pub fn builtin_catalogue() -> Catalogue {
     macro_rules! pack {
         ($file:literal, $($query:literal),+) => {
             manifest::parse(
@@ -28,10 +28,15 @@ pub fn builtins() -> &'static Catalogue {
             ).expect(concat!("invalid built-in adapter ", $file))
         };
     }
-    static PACKS: LazyLock<Catalogue> = LazyLock::new(|| Catalogue {
+    Catalogue {
         adapters: vec![pack!("express.toml", "express.scm")],
         diagnostics: Vec::new(),
-    });
+    }
+}
+
+/// Shared built-ins for callers without a project.
+pub fn builtins() -> &'static Catalogue {
+    static PACKS: LazyLock<Catalogue> = LazyLock::new(builtin_catalogue);
     &PACKS
 }
 
@@ -183,7 +188,7 @@ fn intact(mut n: Node<'_>) -> bool {
     false
 }
 
-/// Run the embedded rules on the exact bytes being indexed (also on a
+/// Run the enabled rules on the exact bytes being indexed (also on a
 /// parse-cache hit). @target names the imported factory, @handler a local
 /// function, @method a verb and @path a quoted literal. @name and @resource
 /// are available for query-local binding checks. No project file reads.

@@ -11,13 +11,20 @@ use atlas_graph::{EdgeRow, NodeRow, Store, WriteTx};
 use atlas_walk::{ManifestKind, Tree};
 
 pub(crate) struct Location<'a> {
+    catalogue: &'a atlas_adapt::Catalogue,
     path: &'a atlas_core::RepoPath,
     unit: Option<&'a atlas_walk::Unit>,
 }
 
 impl<'a> Location<'a> {
-    pub fn new(tree: &'a Tree, paths: &'a [atlas_core::RepoPath], i: usize) -> Self {
+    pub fn new(
+        catalogue: &'a atlas_adapt::Catalogue,
+        tree: &'a Tree,
+        paths: &'a [atlas_core::RepoPath],
+        i: usize,
+    ) -> Self {
         Self {
+            catalogue,
             path: &paths[i],
             unit: tree.file_unit[i].map(|u| &tree.units[u]),
         }
@@ -48,7 +55,7 @@ impl<'a> Location<'a> {
             ManifestKind::Submodule => "submodule",
         });
         atlas_adapt::routes(
-            atlas_adapt::builtins(),
+            self.catalogue,
             atlas_adapt::RouteSource {
                 lang,
                 bytes,

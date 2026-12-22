@@ -97,6 +97,8 @@ pub(crate) struct Outcome {
 /// with the rows the store holds for it.
 pub(crate) struct Updater {
     root: PathBuf,
+    // Populated by the initial root rescan. Ordinary saves reuse it.
+    adapters: crate::adapters::Adapters,
     repo_name: String,
     threads: usize,
     parse_cache: bool,
@@ -266,6 +268,7 @@ impl Updater {
             .unwrap_or_else(|| "repository".into());
         Ok(Updater {
             root: root.to_path_buf(),
+            adapters: crate::adapters::Adapters::default(),
             repo_name,
             threads,
             parse_cache,
@@ -387,9 +390,12 @@ impl Updater {
         targets.dedup();
         let mut full = old_files.is_empty()
             || targets.len() > FULL_WALK_PATHS
-            || targets
-                .iter()
-                .any(|t| t.is_root() || t.as_bytes() == CONFIG_PATH)
+            || targets.iter().any(|t| {
+                t.is_root()
+                    || t.as_bytes() == CONFIG_PATH
+                    || t.as_bytes() == b".atlas/adapters"
+                    || t.as_bytes().starts_with(b".atlas/adapters/")
+            })
             || self.links_involved(&targets);
         let mut walked = None;
         if !full && !targets.is_empty() {
@@ -561,6 +567,12 @@ impl Updater {
             mut stats,
             started,
         } = step;
+        if full {
+            self.adapters = crate::adapters::Adapters::load(&self.root);
+        }
+        let rules_changed = full
+            && store.meta(crate::adapters::FINGERPRINT)?.as_deref()
+                != Some(self.adapters.fingerprint.as_str());
         // Units, tree and identity, when the set of paths or a manifest
         // changed.
         let same_paths = dirty_hint.is_some();
@@ -691,7 +703,11 @@ impl Updater {
         // Which files to look at again: those whose entry changed and, when
         // the tree changed, those with a new id, path or parent. Any other
         // file's walk row is the one already stored.
-        let dirty: Vec<usize> = if tree_changed {
+        let dirty: Vec<usize> = if rules_changed {
+            // A deleted or disabled rule can leave evidence on an otherwise
+            // unchanged file. Rebind from cached parses even on warm open.
+            (0..files.len()).collect()
+        } else if tree_changed {
             let mut is_changed = vec![false; files.len()];
             for &i in &changed {
                 is_changed[i] = true;
@@ -732,7 +748,7 @@ impl Updater {
                 let same = stored.is_some_and(|s| {
                     walk_fields_equal(&row, s) && !s.flags.contains(NodeFlags::NOT_PARSED)
                 });
-                if !same {
+                if !same || rules_changed {
                     to_parse.push((i, row));
                 }
                 continue;
@@ -786,6 +802,7 @@ impl Updater {
                 (&self.root, self.max_parse, &self.queries, cache.as_ref());
             let files = &files;
             let text_on = self.text;
+            let catalogue = &self.adapters.catalogue;
             let refs = self.link_state.is_some();
             self.pool.install(|| {
                 to_parse
@@ -805,7 +822,7 @@ impl Updater {
                                 cache,
                                 ctx,
                                 &files[*i],
-                                crate::entries::Location::new(tree_ref, &paths, *i),
+                                crate::entries::Location::new(catalogue, tree_ref, &paths, *i),
                             )
                         },
                     )
@@ -958,6 +975,12 @@ impl Updater {
 
         // Meta.
         let mut meta: Vec<(&str, String)> = Vec::new();
+        if rules_changed {
+            meta.push((
+                crate::adapters::FINGERPRINT,
+                self.adapters.fingerprint.clone(),
+            ));
+        }
         if full || git_changed {
             let (config, _) = atlas_walk::load_config(&self.root);
             let info = info.or_else(|| self.git.as_ref().and_then(|g| g.info().ok()));

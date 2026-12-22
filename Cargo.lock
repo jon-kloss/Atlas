@@ -244,6 +244,7 @@ version = "0.0.0"
 dependencies = [
  "atlas-core",
  "atlas-parse",
+ "atlas-walk",
  "serde",
  "tempfile",
  "toml",
@@ -347,6 +348,7 @@ dependencies = [
 name = "atlas-cli"
 version = "0.0.0"
 dependencies = [
+ "atlas-adapt",
  "atlas-bridge",
  "atlas-core",
  "atlas-git",
@@ -524,6 +526,7 @@ dependencies = [
  "ignore",
  "memchr",
  "notify",
+ "rustix 1.1.6",
  "serde_json",
  "tempfile",
  "toml",
