@@ -9,8 +9,10 @@ mod script;
 mod sql;
 
 use atlas_core::{Confidence, EdgeKind, Lang, NodeId, NodeKind, RepoPath};
+use tree_sitter::Point;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Kind {
     Table,
     Topic,
@@ -89,7 +91,7 @@ pub fn extract(context: &RepoPath, file: NodeId, path: &RepoPath, source: &str) 
         sites: Vec::new(),
     };
     if name.ends_with(".sql") {
-        sql::scan(source, 1, 0, &mut out);
+        sql::scan(source, Point::default(), &mut out);
     } else {
         let lang = Lang::from_path(name.as_ref());
         if matches!(lang, Lang::TypeScript | Lang::Tsx | Lang::JavaScript) {
@@ -108,7 +110,7 @@ struct Evidence<'a> {
 }
 
 impl Evidence<'_> {
-    fn push(&mut self, kind: Kind, name: &str, effect: EdgeKind, line: u32, column: u32) {
+    fn push(&mut self, kind: Kind, name: &str, effect: EdgeKind, position: Point) {
         // Admit entire literal names only. Never salvage a prefix of a URL,
         // assignment, template or other expression for display.
         let valid = match kind {
@@ -126,8 +128,8 @@ impl Evidence<'_> {
         if valid {
             self.sites.push(Site {
                 file: self.file,
-                line,
-                column,
+                line: position.row as u32 + 1,
+                column: position.column as u32,
                 resource: Resource {
                     context: self.context.clone(),
                     kind,

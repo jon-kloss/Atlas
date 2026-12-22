@@ -89,6 +89,58 @@ fn schema_migration_and_client_share_a_table_and_retain_every_site() {
 }
 
 #[test]
+fn each_client_is_detected_by_its_own_bindings() {
+    check(
+        "pg/index.ts",
+        include_str!("fixtures/resources/pg/index.ts"),
+        &[
+            (3, 22, Writes, "table:orders"),
+            (4, 22, Writes, "table:orders"),
+        ],
+    );
+    check(
+        "bullmq/index.ts",
+        include_str!("fixtures/resources/bullmq/index.ts"),
+        &[
+            (3, 0, Sends, "queue:events"),
+            (4, 0, Receives, "queue:events"),
+        ],
+    );
+    check(
+        "mqtt/index.ts",
+        include_str!("fixtures/resources/mqtt/index.ts"),
+        &[
+            (3, 0, Sends, "topic:sales/events"),
+            (4, 0, Receives, "topic:sales/events"),
+        ],
+    );
+    check(
+        "config/index.ts",
+        include_str!("fixtures/resources/config/index.ts"),
+        &[(2, 0, ConfiguredBy, "config:app.port")],
+    );
+}
+
+#[test]
+fn default_arguments_read_keys_without_shadowing_the_global() {
+    for path in ["start.js", "start.ts", "start.tsx"] {
+        check(
+            path,
+            "function start(port = process.env.PORT) {}\nprocess.env.HOST;",
+            &[
+                (1, 34, ConfiguredBy, "env:PORT"),
+                (2, 12, ConfiguredBy, "env:HOST"),
+            ],
+        );
+    }
+    check(
+        "start.ts",
+        "function f({key: process}) { return process.env.PORT; }",
+        &[],
+    );
+}
+
+#[test]
 fn read_after_parentheses_and_preserve_same_line_sites() {
     check(
         "report.sql",

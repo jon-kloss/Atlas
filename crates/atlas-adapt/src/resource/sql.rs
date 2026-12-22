@@ -3,14 +3,14 @@
 //! statements as a unit so text in comments, defaults and bodies is inert.
 
 use atlas_core::EdgeKind::{Reads, Writes};
+use tree_sitter::Point;
 
 use super::{Evidence, Kind};
 
-pub(super) fn scan(source: &str, line: u32, column: u32, out: &mut Evidence<'_>) {
+pub(super) fn scan(source: &str, position: Point, out: &mut Evidence<'_>) {
     let mut sql = Sql {
         rest: source,
-        line,
-        column,
+        position,
     };
     while let Some(head) = sql.token() {
         if head == ";" {
@@ -45,7 +45,7 @@ pub(super) fn scan(source: &str, line: u32, column: u32, out: &mut Evidence<'_>)
             }
         };
         sql.trivia();
-        let (line, column) = (sql.line, sql.column);
+        let position = sql.position;
         if let Some(name) = sql.token() {
             if name == ";" {
                 continue;
@@ -57,12 +57,16 @@ pub(super) fn scan(source: &str, line: u32, column: u32, out: &mut Evidence<'_>)
                 .as_bytes()
                 .first()
                 .is_none_or(|b| b.is_ascii_whitespace() || matches!(b, b'(' | b';' | b','));
+            sql.trivia();
+            let function = effect == Reads && sql.rest.starts_with('(');
             if boundary
-                && !["only", "if", "select", "set", "where", "values"]
+                && !function
+                && !sql.rest.starts_with('.')
+                && !["only", "if", "select", "set", "where", "values", "lateral"]
                     .iter()
                     .any(|word| name.eq_ignore_ascii_case(word))
             {
-                out.push(Kind::Table, name, effect, line, column);
+                out.push(Kind::Table, name, effect, position);
             }
         }
         sql.skip_statement();
@@ -72,8 +76,7 @@ pub(super) fn scan(source: &str, line: u32, column: u32, out: &mut Evidence<'_>)
 #[derive(Clone, Copy)]
 struct Sql<'a> {
     rest: &'a str,
-    line: u32,
-    column: u32,
+    position: Point,
 }
 
 impl<'a> Sql<'a> {
@@ -82,10 +85,10 @@ impl<'a> Sql<'a> {
         self.rest = rest;
         for b in text.bytes() {
             if b == b'\n' {
-                self.line += 1;
-                self.column = 0;
+                self.position.row += 1;
+                self.position.column = 0;
             } else {
-                self.column += 1;
+                self.position.column += 1;
             }
         }
         text

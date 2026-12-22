@@ -1,0 +1,26 @@
+[adapter]
+name = "BullMQ"
+detect = { import = "bullmq" }
+
+[[edge]]
+exports = ["Queue"]
+binding = "constructed"
+resource_from_constructor = true
+kind = "sends"
+match = "queue"
+query = '''
+((call_expression
+  function: (member_expression object: (identifier) @target property: (property_identifier) @method)
+  arguments: (arguments . (_))) @name
+ (#eq? @method "add"))
+'''
+
+[[edge]]
+exports = ["Worker"]
+binding = "direct"
+kind = "receives"
+match = "queue"
+query = '''
+(new_expression constructor: (identifier) @target
+  arguments: (arguments . (string) @resource . [(identifier) (arrow_function) (function_expression)])) @name
+'''

@@ -13,10 +13,6 @@
 (for_in_statement left: (_) @name)
 (assignment_expression left: (identifier) @name)
 
-(new_expression constructor: (identifier)) @target
-(call_expression function: (member_expression
-  object: (identifier) property: (property_identifier))) @target
-
 ((member_expression
   object: (member_expression) @target
   property: (property_identifier) @resource)

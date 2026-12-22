@@ -1,0 +1,27 @@
+[adapter]
+name = "MQTT"
+detect = { import = "mqtt" }
+
+[[edge]]
+exports = ["connect"]
+binding = "factory"
+kind = "sends"
+match = "topic"
+query = '''
+((call_expression
+  function: (member_expression object: (identifier) @target property: (property_identifier) @method)
+  arguments: (arguments . (string) @resource)) @name
+ (#eq? @method "publish"))
+'''
+
+[[edge]]
+exports = ["connect"]
+binding = "factory"
+kind = "receives"
+match = "topic"
+query = '''
+((call_expression
+  function: (member_expression object: (identifier) @target property: (property_identifier) @method)
+  arguments: (arguments . (string) @resource)) @name
+ (#eq? @method "subscribe"))
+'''

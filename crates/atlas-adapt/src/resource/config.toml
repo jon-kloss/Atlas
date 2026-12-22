@@ -1,0 +1,15 @@
+[adapter]
+name = "node-config"
+detect = { import = "config" }
+
+[[edge]]
+exports = ["default"]
+binding = "direct"
+kind = "configured_by"
+match = "config"
+query = '''
+((call_expression
+  function: (member_expression object: (identifier) @target property: (property_identifier) @method)
+  arguments: (arguments . (string) @resource)) @name
+ (#eq? @method "get"))
+'''
