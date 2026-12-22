@@ -30,6 +30,7 @@ mod cache;
 mod change;
 mod cold;
 mod dump;
+mod entries;
 mod events;
 mod golden;
 mod history;
