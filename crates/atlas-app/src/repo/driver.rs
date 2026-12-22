@@ -901,6 +901,9 @@ impl State {
             self.scene(SceneMsg::Lens(values));
         }
         self.emit(RepoUpdate::Lenses(infos));
+        // Notify only after publishing the new block source and catalogue.
+        // Replacing a CSV need not switch lenses or change the legend.
+        self.emit(RepoUpdate::CustomValues);
     }
 
     /// The values of `lens` over `input`, with the Custom lens's file and

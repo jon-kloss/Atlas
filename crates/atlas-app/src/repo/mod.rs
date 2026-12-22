@@ -252,6 +252,9 @@ pub enum RepoUpdate {
     /// New Git lens values are in the legends sent just before (#558):
     /// the history generation moves so the page fetches them.
     GitValues,
+    /// Custom values and their legend have been replaced, even if the
+    /// displayed lens and the range of its values are unchanged (#772).
+    CustomValues,
     /// What is lit on the map now (#348); its scene diff went out just
     /// before.
     Highlight(Option<crate::session::HighlightShown>),

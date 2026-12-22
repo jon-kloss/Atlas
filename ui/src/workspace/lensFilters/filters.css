@@ -1,0 +1,153 @@
+/* Inside the same scroll surface as the lens picker. Keep the switch in
+   reach when the editor grows, leaving room for tabbed controls to scroll. */
+.bw .region-tool-panel:has(.lf-switch) {
+  scroll-padding-top: 62px;
+}
+.lf-switch {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  gap: 4px;
+  padding: 10px 14px;
+  background: var(--sheet);
+  border-bottom: 1px solid var(--line);
+}
+.lf-switch button {
+  flex: 1;
+  font-weight: 500;
+}
+.lf-panel {
+  padding: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  caret-color: var(--mint);
+}
+.lf-panel p,
+.lf-panel small {
+  display: block;
+  color: var(--soft);
+  font-size: 13px;
+  margin: 6px 0 0;
+}
+.lf-panel button {
+  color: var(--mint);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 6px 8px;
+}
+.lf-panel :is(input:not([type="checkbox"]), select) {
+  min-width: 0;
+  width: 100%;
+  color: var(--text);
+  background: var(--deck);
+  border-color: var(--line);
+  padding: 6px 7px;
+  height: 34px;
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+.lf-panel :is(input, select, button):focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 1px;
+}
+.lf-panel input[type="checkbox"] {
+  padding: 0;
+  margin: 0;
+}
+.lf-panel input[aria-invalid="true"] {
+  border-color: var(--soft);
+}
+.lf-row,
+.lf-add,
+.lf-exclude {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.lf-row > :is(select, input) {
+  flex: 1;
+}
+.lf-exclude {
+  color: var(--soft);
+  font-size: 13px;
+  cursor: pointer;
+  padding: 6px 2px;
+}
+.lf-exclude:has(:checked),
+.lf-panel .lf-evidence[data-match="true"] {
+  color: var(--mint);
+}
+.lf-panel .lf-remove {
+  display: grid;
+  place-items: center;
+  color: var(--soft);
+  padding: 5px;
+}
+.lf-summary,
+.lf-save {
+  padding: 12px 0;
+}
+.lf-summary .lf-row {
+  justify-content: space-between;
+}
+.lf-summary strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--mint);
+}
+.lf-summary > p:first-of-type {
+  color: var(--text);
+}
+.lf-summary .lf-file {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.lf-save label {
+  display: block;
+  font-weight: 500;
+  margin-bottom: 6px;
+}
+.lf-panel .lf-save-action:enabled {
+  background: var(--mint);
+  color: var(--deck);
+}
+.lf-panel .lf-save-action:enabled:hover {
+  background: var(--current);
+  color: var(--mint);
+}
+.lf-group {
+  padding-top: 12px;
+}
+.lf-group :is(.lf-condition, .lf-group),
+.lf-save,
+.lf-summary + .lf-group {
+  border-top: 1px solid var(--line);
+}
+.lf-group > .lf-group {
+  margin: 6px 0;
+  padding: 8px;
+  background: color-mix(in srgb, var(--mint) 5%, transparent);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.lf-match {
+  margin-bottom: 10px;
+}
+.lf-match select {
+  font-weight: 600;
+}
+.lf-condition {
+  padding: 10px 0;
+}
+.lf-condition > .lf-row + .lf-row {
+  margin-top: 6px;
+}
+.lf-add {
+  padding: 6px 0 12px;
+}
+.lf-add button {
+  flex: 1;
+  border-color: var(--line);
+}

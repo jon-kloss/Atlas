@@ -1,0 +1,134 @@
+import { expect, test } from "./fixtures";
+
+test("a selected file explains how it passes each lens rule", async ({ page, shot }) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.goto("/?mock=small&blocks");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const panel = page.locator(".bw-pane");
+  await page.locator(".block-labels").getByRole("button", { name: "main.rs", exact: true }).click();
+  await expect(panel).toContainText("src/main.rs");
+  await button("Lenses").click();
+  await button("Filters").click();
+  await button("Add rule").click();
+  await panel.getByLabel("Measure", { exact: true }).selectOption("language");
+  await button("Add rule").click();
+  await expect(panel).toContainText("Matches · src/main.rs");
+  await expect(panel.locator(".lf-evidence")).toHaveText(["Pass · Rust", "Pass · 180"]);
+  await expect(page.locator(".bw-map-filter")).toContainText("2 of 3 mapped");
+  await expect(page.getByLabel("Interactive file blocks")).toHaveAttribute("data-buildings", "2");
+  await shot("blocks-filter-evidence");
+});
+
+test("replacing the open Custom lens refreshes rules and visual heights", async ({ page }) => {
+  await page.goto("/?mock=small&blocks");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const canvas = page.getByLabel("Interactive file blocks");
+  await expect(canvas).toHaveAttribute("data-buildings", "3");
+  await button("Lenses").click();
+  await button("Filters").click();
+  await button("Add rule").click();
+  await page.getByLabel("Measure", { exact: true }).selectOption("custom");
+  await page.getByLabel("Value", { exact: true }).fill("50");
+  await expect(page.locator(".bw-map-filter")).toContainText("Missing data for 3 files");
+  await button("Close panel").click();
+  async function load(path: string) {
+    await page.keyboard.press("Control+k");
+    await page.getByRole("combobox", { name: /Search files/ }).fill(path);
+    await page.getByRole("option", { name: "Load custom lens file: " + path }).click();
+    await expect(page.getByRole("listbox", { name: "Search results" })).toHaveCount(0);
+  }
+  await load("/data/scores.csv");
+  await expect(canvas).toHaveAttribute("data-buildings", "1");
+  await expect(page.locator(".bw-legend summary")).toContainText("Custom");
+  await load("/data/updated.json");
+  await expect(canvas).toHaveAttribute("data-buildings", "2");
+  await button("Outline").click();
+  // lib.rs moved from 25 to 75, or 94% on the mock's logarithmic scale.
+  const library = page.locator(".bw-outline tbody tr").filter({ hasText: "src/lib.rs" });
+  await expect(library.locator("td").last()).toHaveText("94%");
+});
+
+test("grouped lens rules update blocks, survive reload by name and clear without moving the camera", async ({ page, shot }) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?mock=small&blocks");
+  const canvas = page.getByLabel("Interactive file blocks");
+  const camera = () => canvas.evaluate(({ dataset: d }) => [d.x, d.z, d.zoom]);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const panel = page.locator(".bw-pane");
+  const status = page.locator(".bw-map-filter");
+  const measure = panel.getByLabel("Measure", { exact: true });
+  const value = panel.getByLabel("Value", { exact: true });
+  const addRule = button("Add rule");
+
+  await expect(canvas).toHaveAttribute("data-buildings", "3");
+  const home = await camera();
+  await button("Lenses").press("Enter");
+  await button("Filters").press("Enter");
+  await addRule.press("Enter");
+  await value.first().fill("1");
+  await expect(status).toContainText("3 of 3 mapped");
+  await button("Add group").press("Enter");
+  await expect(panel.getByLabel("Match rules", { exact: true }).last()).toHaveValue("any");
+  await measure.nth(1).selectOption("path");
+  await value.nth(1).fill("main.rs");
+  await addRule.first().press("Enter");
+  // The three indexed files have maximum function complexities 1, 2, 3.
+  await measure.nth(2).selectOption("complexity");
+  await panel.getByLabel("Comparison", { exact: true }).nth(2).selectOption("eq");
+  await value.nth(2).fill("2");
+  await expect(status).toContainText("2 of 3 mapped");
+  await expect(canvas).toHaveAttribute("data-buildings", "2");
+  await addRule.last().press("Enter");
+  await measure.nth(3).selectOption("path");
+  await value.nth(3).fill("main.rs");
+  await panel.getByLabel("Exclude rule", { exact: true }).last().press("Space");
+  await expect(status).toContainText("1 of 3 mapped");
+  await expect(status).toContainText(/AND .* OR .* AND NOT/);
+  await expect(canvas).toHaveAttribute("data-buildings", "1");
+  await panel.getByLabel("Filter name", { exact: true }).fill("Library only");
+  await button("Save filter").click();
+  await expect(panel.getByLabel("Saved filters", { exact: true })).toContainText("Library only");
+  await panel.getByLabel("Saved filters", { exact: true }).focus();
+  await shot("blocks-filter-grouped");
+  await button("Close panel").click();
+  await expect(page.locator(".block-labels button")).toHaveText(["lib.rs"]);
+  await button("Outline").click();
+  await expect(panel.locator("tbody tr")).toHaveCount(1);
+  await expect(panel.locator("tbody")).toContainText("src/lib.rs");
+  await button("Close panel").click();
+  await page.keyboard.press("Control+f");
+  await expect(panel.locator(".bw-row")).toHaveCount(1);
+  await expect(panel.locator(".bw-row")).toContainText("lib.rs");
+  await button("Close panel").click();
+  await button("2D").click();
+  await expect(button("3D")).toBeVisible();
+  await expect(canvas).toHaveAttribute("data-buildings", "1");
+  await button("Clear map filter").press("Enter");
+  await expect(canvas).toHaveAttribute("data-buildings", "3");
+  expect(await camera()).toEqual(home);
+
+  await page.setViewportSize({ width: 800, height: 640 });
+  await page.reload();
+  await expect(canvas).toHaveAttribute("data-buildings", "3");
+  await button("Light").click();
+  await button("Lenses").click();
+  await button("Filters").click();
+  await panel.getByLabel("Saved filters", { exact: true }).selectOption({ label: "Library only" });
+  await expect(canvas).toHaveAttribute("data-buildings", "1");
+  await expect(status).toContainText("1 of 3 mapped");
+  await expect(measure).toHaveCount(4);
+  await value.first().fill("9999");
+  await expect(canvas).toHaveAttribute("data-buildings", "0");
+  await expect(canvas).toHaveAttribute("data-labels", "0");
+  await expect(status).toContainText("No matches");
+  const bounds = (await panel.boundingBox())!;
+  expect((await status.boundingBox())!.x).toBeGreaterThanOrEqual(bounds.x + bounds.width);
+  await shot("blocks-filter-empty-narrow");
+  await button("Close panel").click();
+  await button("Edit map filter").press("Enter");
+  await expect(value.first()).toHaveValue("9999");
+  await button("Clear map filter").click();
+  await expect(canvas).toHaveAttribute("data-buildings", "3");
+  await expect(status).toHaveCount(0);
+});

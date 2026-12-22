@@ -129,6 +129,10 @@ export function createScene(
     }
   }
   function paint(next: Display) {
+    if (options.matched !== next.matched) {
+      tooltip.hidden = true;
+      entered = undefined;
+    }
     options = next;
     if (tree) styleTree(tree, next, new Set(next.route));
     lines = ribbons(city, options);
@@ -183,6 +187,7 @@ export function createScene(
     return t.children ? strings.zoomGroup(groupName(t)) : strings.file(t.sample.path, t.sample.value);
   }
   function activate(t: Tile) {
+    if (!t.count) return;
     if (!t.children) return pick(t.sample.id);
     center(t, Math.min(size / (goal.zoom * 1.5), Math.max(t.width, t.depth) + 2));
   }
@@ -231,6 +236,7 @@ export function createScene(
       });
     }
     function fileLabel(b: Block, text: string, active: boolean, showHub = true) {
+      if (options.matched && !options.matched.has(b.id)) return;
       const metric = options.metrics?.get(b.id);
       const title = metric?.landmark ? strings.landmark(b.path) : b.path;
       label(b.id, b, heightOf(b, options), showHub && metric?.hub ? strings.hub(text) : text,
@@ -346,7 +352,7 @@ export function createScene(
     pointer.set(((e.clientX - r.left) / width) * 2 - 1, 1 - ((e.clientY - r.top) / height) * 2);
     ray.setFromCamera(pointer, camera);
     const i = ray.intersectObject(buildings, false)[0]?.instanceId;
-    return i == null ? undefined : tiles[i];
+    return i == null || !tiles[i]?.count ? undefined : tiles[i];
   }
   function tip(text: string, x: number, y: number) {
     tooltip.textContent = text;

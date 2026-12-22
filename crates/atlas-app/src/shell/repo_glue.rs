@@ -356,8 +356,8 @@ impl MainThreadState {
             RepoUpdate::History(history) => {
                 self.session.history_changed(&history);
             }
-            RepoUpdate::GitValues => {
-                self.session.git_values_changed();
+            RepoUpdate::GitValues | RepoUpdate::CustomValues => {
+                self.session.lens_values_changed();
             }
             RepoUpdate::Highlight(shown) => {
                 if let Some(map) = self.map.as_mut() {

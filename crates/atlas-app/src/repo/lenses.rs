@@ -29,6 +29,77 @@ pub(super) struct BlockSource {
 }
 
 impl BlockSource {
+    /// Read only the requested ids. Rendering maps absent measurements to
+    /// zero, but a filter (especially NOT) must distinguish those states.
+    pub(super) fn filter_rows(
+        &self,
+        ids: &[NodeId],
+        lens: atlas_api::LensId,
+        git: Option<&GitData>,
+    ) -> Vec<atlas_api::frame::NodeRow> {
+        use atlas_api::LensId;
+        use atlas_core::{FileKind, MetricKey as Key, NodeFlags as Flags, NodeKind};
+        use atlas_scene::from_graph::{file_class_with, file_value_with};
+
+        let g = &self.graph;
+        let scene = scene_lens(lens);
+        let extras = LensExtras {
+            git: git.map(|g| &g.values),
+            custom: self.custom.as_deref(),
+        };
+        let incomplete = Flags::NOT_PARSED | Flags::STRUCTURE_ONLY | Flags::PARSE_ERRORS;
+        ids.iter()
+            .filter_map(|&id| {
+                let ix = g.ix(id)?;
+                self.input.building_of(ix)?;
+                let has = |key| g.metric(key, ix).is_some();
+                // A failed parse can still store an empty symbol list and
+                // zero exports. Neither is evidence of an internal file.
+                // Line counts, language and incoming edges are independent.
+                let parsed = (g.flags(ix) & incomplete).is_empty();
+                // Fan-in, cycle and unused rows are sparse. Reach is
+                // written even for zero on every measured, parsed file.
+                let measured = || parsed && has(Key::Reach);
+                let asset = g.subkind(ix).file_kind(NodeKind::File) == Some(FileKind::Asset);
+                let lines = || !asset && has(Key::Loc);
+                let known = match lens {
+                    LensId::Structure | LensId::Cycles => measured(),
+                    LensId::Size | LensId::Language => lines(),
+                    LensId::Dependencies => has(Key::FanIn) || measured(),
+                    LensId::Unused => measured() && (!has(Key::Unused) || lines()),
+                    LensId::Churn => git.is_some() && has(Key::CommitCount),
+                    LensId::Age => git.is_some() && has(Key::FirstCommitTime),
+                    LensId::Owners => has(Key::AuthorCount),
+                    LensId::KnowledgeRisk => has(Key::TopAuthorLines),
+                    LensId::Complexity => parsed && has(Key::MaxComplexity),
+                    LensId::PublicApi => parsed && has(Key::ExportedCount),
+                    LensId::Custom => extras.custom.is_some_and(|c| c.get(g.path(ix)).is_some()),
+                };
+                let class_known = match lens {
+                    LensId::Language => true,
+                    LensId::Cycles | LensId::Unused => measured(),
+                    LensId::PublicApi => known,
+                    // Owner names stay in the legend, never in saved rules.
+                    _ => false,
+                };
+                let mut name = String::new();
+                if class_known
+                    && let atlas_scene::ColourDef::Classes { classes, .. } = scene.def().colour
+                    && let Some(k) = file_class_with(g, ix, scene, extras)
+                {
+                    name = classes[usize::from(k)].name.to_owned();
+                }
+                Some(atlas_api::frame::NodeRow {
+                    id: id.0,
+                    kind: atlas_api::NodeKind::File,
+                    flags: u8::from(known),
+                    value: file_value_with(g, ix, scene, extras),
+                    name,
+                })
+            })
+            .collect()
+    }
+
     pub(super) fn rows(
         &self,
         ids: &[NodeId],

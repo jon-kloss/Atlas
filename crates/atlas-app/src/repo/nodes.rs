@@ -446,6 +446,7 @@ impl NodePaths for SharedPaths {
         ids: &[atlas_core::NodeId],
         lens: atlas_api::LensId,
         theme: atlas_api::Theme,
+        facts: bool,
     ) -> Result<Vec<atlas_api::frame::NodeRow>, ApiError> {
         let nodes = self.nodes()?;
         let source = nodes
@@ -456,7 +457,11 @@ impl NodePaths for SharedPaths {
             .clone()
             .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "the map is not ready"))?;
         let git = nodes.git.as_ref().and_then(super::windows::current);
-        source.rows(ids, lens, theme, git.as_deref())
+        if facts {
+            Ok(source.filter_rows(ids, lens, git.as_deref()))
+        } else {
+            source.rows(ids, lens, theme, git.as_deref())
+        }
     }
 
     fn link_query(

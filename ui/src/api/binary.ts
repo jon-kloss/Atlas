@@ -87,10 +87,13 @@ export const listSymbols = (file: NodeId) =>
 export const listRankedFiles = (container: NodeId | null, lens: LensId, blockMap = false) =>
   call("list_ranked_files", blockMap ? { container, lens, blockMap } : { container, lens }, undefined, decodeNodeList) as Promise<Result<NodeListFrame>>;
 
-/** Values for a fixed subset of ids. The row name is its #RRGGBB label,
- * value is the calibrated height from zero to one. Missing ids are omitted. */
-export const getBlockMetrics = (ids: NodeId[], lens: LensId, theme: Theme) =>
-  call("get_block_metrics", encodeNodeIds(ids), { "x-atlas-view": JSON.stringify([lens, theme]) }, decodeNodeList) as Promise<Result<NodeListFrame>>;
+/** Missing ids are omitted. Style rows have #RRGGBB and normalized height.
+ * Fact rows have a class label and raw measure, with flag 1 when known. */
+export const getBlockMetrics = (ids: NodeId[], lens: LensId, theme: Theme, facts = false) => {
+  const headers: Record<string, string> = { "x-atlas-view": JSON.stringify([lens, theme]) };
+  if (facts) headers["x-atlas-facts"] = "1";
+  return call("get_block_metrics", encodeNodeIds(ids), headers, decodeNodeList) as Promise<Result<NodeListFrame>>;
+};
 
 /** Debug builds only: a `nodeList` frame of `count` made-up rows. */
 export const debugNodeListFrame = (count: number) =>

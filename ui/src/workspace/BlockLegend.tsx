@@ -2,17 +2,19 @@ import { api, type LensInfo } from "../api/client";
 import { ScaleView } from "../regions/legend/Scale";
 import { LegendView } from "../regions/legend/Legend";
 import { blockMap as text } from "../strings/blockMap";
+import { blocks } from "../strings/blocks";
 import { MAX_RIBBONS } from "./scenePlan";
 import {
   useFocusLinks, useHighlight, useHistory, useIndex, useLens, useLinks, useRepo, useTimeWindow,
 } from "../state/selectors";
 import "./blockLegend.css";
 
-export function BlockLegend({ info, files, failed, busy }: {
+export function BlockLegend({ info, files, failed, busy, filtered }: {
   info?: LensInfo;
   files?: { incoming: Set<string>; outgoing: Set<string> };
   failed: boolean;
   busy: boolean;
+  filtered?: boolean;
 }) {
   const active = useLens();
   const phase = useIndex().phase;
@@ -36,6 +38,7 @@ export function BlockLegend({ info, files, failed, busy }: {
             </span>
           )}
         </summary>
+        {filtered && <p className="bw-shortcuts">{blocks.scaleScope}</p>}
         <LegendView
           lens={info}
           active={active}
@@ -69,7 +72,7 @@ export function BlockLegend({ info, files, failed, busy }: {
         <div className="bw-scale">
           <p>{info.heightMeans}</p>
           <ScaleView scale={info.scale} lens={info} phase={phase}
-            showCounts={!info.usesConnections || links.measuresCurrent} />
+            showCounts={!filtered && (!info.usesConnections || links.measuresCurrent)} />
         </div>
       )}
     </div>

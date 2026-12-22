@@ -265,8 +265,8 @@ export interface Api extends LinksApi, BriefingApi, IntrosApi {
   getRepoOverview(): Promise<Overview>;
   /** The files below a container ranked for `lens` (#139); see `rankedRowsOf`. */
   listRankedFiles(container: NodeId | null, lens: LensId, blockMap?: boolean): Promise<NodeListFrame>;
-  /** Calibrated lens height and sRGB label for each requested block. */
-  getBlockMetrics(ids: NodeId[], lens: LensId, theme: Theme): Promise<NodeListFrame>;
+  /** Block styles by default. Facts mode returns raw heights and classes. */
+  getBlockMetrics(ids: NodeId[], lens: LensId, theme: Theme, facts?: boolean): Promise<NodeListFrame>;
   /**
    * Search (#424): names on every keystroke; text and topics after a 150 ms
    * pause. A newer request of a kind answers instead of the older one, which
