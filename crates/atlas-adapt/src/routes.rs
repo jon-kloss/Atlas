@@ -3,6 +3,8 @@
 //! captured factory against a value import and the handler against a
 //! module-level definition. Unproven bindings do not create entries.
 
+mod axum_actix;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
@@ -29,7 +31,11 @@ pub fn builtins() -> &'static Catalogue {
         };
     }
     static PACKS: LazyLock<Catalogue> = LazyLock::new(|| Catalogue {
-        adapters: vec![pack!("express.toml", "express.scm")],
+        adapters: vec![
+            pack!("actix.toml", "actix.scm"),
+            pack!("axum.toml", "axum.scm"),
+            pack!("express.toml", "express.scm"),
+        ],
         diagnostics: Vec::new(),
     });
     &PACKS
@@ -184,9 +190,9 @@ fn intact(mut n: Node<'_>) -> bool {
 }
 
 /// Run the embedded rules on the exact bytes being indexed (also on a
-/// parse-cache hit). @target names the imported factory, @handler a local
-/// function, @method a verb and @path a quoted literal. @name and @resource
-/// are available for query-local binding checks. No project file reads.
+/// parse-cache hit). The standard binder expects @target to name the
+/// imported factory, @handler a local function, @method a verb and @path
+/// a quoted literal. No project file reads.
 pub fn routes(catalogue: &Catalogue, input: RouteSource<'_>) -> Vec<Route> {
     let lang = input.lang;
     let source = input.bytes;
@@ -210,6 +216,15 @@ pub fn routes(catalogue: &Catalogue, input: RouteSource<'_>) -> Vec<Route> {
             continue;
         };
         let root = tree.root_node();
+        // Only the enabled Rust built-ins own the router and attribute
+        // capture shapes. Project rules keep the standard contract.
+        if adapter.origin == Origin::BuiltIn
+            && lang == Lang::Rust
+            && matches!(adapter.name.as_str(), "axum" | "actix")
+        {
+            axum_actix::collect(adapter, root, source, &mut out);
+            continue;
+        }
         let bindings = Bindings::read(root, source, &adapter.import);
         if bindings.factories.is_empty() {
             continue;
