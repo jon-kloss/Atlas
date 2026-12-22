@@ -139,6 +139,89 @@ fn compare(root: &Path, session: &IndexSession, expected: &str) {
 }
 
 #[test]
+fn adding_an_entry_without_a_resolver_updates_the_in_memory_graph() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("orders.ts"), "function save() {}").unwrap();
+    let opts = SessionOptions {
+        cache_root: Some(tmp.path().join("cache")),
+        watch: false,
+        threads: 1,
+        links: false,
+        ..SessionOptions::new(&root)
+    };
+    let mut session = IndexSession::open(&opts, Box::new(|_| {})).unwrap();
+    fs::write(root.join("orders.ts"), "import make from 'express'; const app = make(); function save() {} app.post('/orders', save);").unwrap();
+    session
+        .apply_batch(ChangeBatch {
+            changed: vec![path()],
+            ..ChangeBatch::default()
+        })
+        .unwrap();
+    let graph = session.snapshot();
+    let entry = graph
+        .nodes()
+        .find(|&i| graph.kind(i) == NodeKind::Entry)
+        .unwrap();
+    let file = graph.file(entry).unwrap();
+    assert!(
+        graph
+            .inc
+            .row(entry)
+            .any(|i| graph.inc.kind[i] == EdgeKind::Receives && graph.inc.target[i] == file)
+    );
+}
+
+#[test]
+fn same_line_same_path_registrations_keep_their_own_handlers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prelude = "import make from 'express'; const app = make(); function a() {} function b() {}";
+    let calls = "app.post('/same', a); app.post('/same', b);";
+    fs::write(root.join("orders.ts"), format!("{prelude}\n{calls}")).unwrap();
+    let mut store = Store::in_memory().unwrap();
+    cold(root, &mut store);
+    let first = dump_string(&store).unwrap();
+    let file = store
+        .node_by_path(&path(), NodeKind::File)
+        .unwrap()
+        .unwrap();
+    let handlers = |s: &Store| {
+        let mut pairs = s
+            .entries_of(file.id)
+            .unwrap()
+            .into_iter()
+            .map(|n| {
+                assert_eq!(n.name, "POST /same");
+                let edges = s.edges_to(n.id).unwrap();
+                assert_eq!(edges.len(), 1);
+                (s.node(edges[0].src).unwrap().unwrap().name, n.id)
+            })
+            .collect::<Vec<_>>();
+        pairs.sort();
+        pairs
+    };
+    let old = handlers(&store);
+    assert_eq!(
+        old.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(),
+        ["a", "b"]
+    );
+    cold(root, &mut store);
+    assert_eq!(first, dump_string(&store).unwrap());
+    fs::write(
+        root.join("orders.ts"),
+        format!("{prelude}\napp.post('/same', b); app.post('/same', a);"),
+    )
+    .unwrap();
+    cold(root, &mut store);
+    assert_eq!(handlers(&store), old);
+    let mut fresh = Store::in_memory().unwrap();
+    cold(root, &mut fresh);
+    assert_eq!(dump_string(&store).unwrap(), dump_string(&fresh).unwrap());
+}
+
+#[test]
 fn express_entries_follow_registrations_and_preserve_ordered_calls() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("orders");

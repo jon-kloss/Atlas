@@ -89,6 +89,8 @@ pub(crate) struct Outcome {
     pub head_moved: bool,
     /// What re-resolution wrote, when links are kept (story #306).
     pub links: Option<crate::links_update::LinkOutcome>,
+    /// Registrations also have a file projection in sessions without a resolver.
+    pub entry_files: Vec<NodeId>,
 }
 
 /// The incremental state of one repository: the listing as last written,
@@ -813,15 +815,13 @@ impl Updater {
         for ((i, mut row), result) in to_parse.into_iter().zip(parsed) {
             let id = ids[i];
             let known = self.stored.contains_key(&id);
-            let previous = if self
+            if self
                 .stored
                 .get(&id)
                 .is_some_and(|s| s.flags.contains(NodeFlags::ENTRY_POINT))
             {
-                entries.forget(store, id)?
-            } else {
-                Vec::new()
-            };
+                entries.forget(store, id)?;
+            }
             let mut metrics = Vec::with_capacity(6);
             if known {
                 words.forget.push(id);
@@ -879,7 +879,7 @@ impl Updater {
                     words.add(id, &fp, &sa.ids);
                     let mut rows = Vec::with_capacity(fp.symbols.len());
                     symbol_rows(&row, &fp, &sa.ids, &mut rows);
-                    entries.bind(&mut row, &mut rows, routes, previous, &mut self.taken);
+                    entries.bind(&mut row, &mut rows, routes, &mut self.taken);
                     parse_metrics(id, &fp, &sa.ids, len, &mut metrics);
                     let mut a = old.clone();
                     let mut b = rows.clone();
@@ -1225,7 +1225,7 @@ impl Updater {
         let links = link_plan.map(|p| {
             let mut outcome = p.outcome(self.link_state.as_ref().map_or(0, |l| l.pending_work()));
             if !entries.files.is_empty() {
-                outcome.written.extend(entries.files);
+                outcome.written.append(&mut entries.files);
                 outcome.written.sort_unstable();
                 outcome.written.dedup();
                 outcome.stats.files_written = outcome.written.len() as u64;
@@ -1238,6 +1238,7 @@ impl Updater {
             stats,
             head_moved: false,
             links,
+            entry_files: entries.files,
         })
     }
 

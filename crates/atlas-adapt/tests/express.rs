@@ -37,6 +37,9 @@ fn factory_alias_and_multiline_site() {
         ("api.post", "other.post"),
         ("api.post", "api.use"),
         ("api.post", "save = replacement; api.post"),
+        ("api.post", "api . post = decoy.post; api.post"),
+        ("api.post", "api['post'] = decoy.post; api.post"),
+        ("api.post", "api[verb] = decoy.post; api.post"),
         (
             "api.post",
             "function nested(api) { api.post('/orders', save); } other.post",
@@ -53,4 +56,15 @@ fn factory_alias_and_multiline_site() {
         let negative = source.replace(from, to);
         assert!(inspect(&negative).is_empty(), "{negative}");
     }
+}
+
+#[test]
+fn only_damage_to_the_evidence_invalidates_a_route() {
+    let valid =
+        "import make from 'express'; const api = make(); function save() {} api.post('/ok', save);";
+    let entries = inspect(valid);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(inspect(&format!("{valid}\nconst broken = ;")), entries);
+    assert!(inspect(&valid.replace("save);", "save;")).is_empty());
+    assert!(inspect(&valid.replace("{}", "{ const broken = ; }")).is_empty());
 }

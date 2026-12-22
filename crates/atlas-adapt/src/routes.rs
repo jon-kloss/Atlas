@@ -82,12 +82,43 @@ struct Bindings<'a> {
     factories: HashSet<&'a str>,
     handlers: HashMap<&'a str, u32>,
     assigned: HashSet<&'a str>,
+    replaced: HashSet<(&'a str, &'a str)>,
 }
 
 impl<'a> Bindings<'a> {
+    fn assignment(&mut self, left: Node<'_>, source: &'a [u8]) {
+        let Some(object) = left.child_by_field_name("object") else {
+            if let Ok(name) = left.utf8_text(source) {
+                self.assigned.insert(name);
+            }
+            return;
+        };
+        let Ok(receiver) = object.utf8_text(source) else {
+            return;
+        };
+        let property = left
+            .child_by_field_name("property")
+            .and_then(|n| n.utf8_text(source).ok())
+            .or_else(|| {
+                left.child_by_field_name("index")?
+                    .utf8_text(source)
+                    .ok()
+                    .and_then(literal)
+            });
+        if let Some(property) = property {
+            self.replaced.insert((receiver, property));
+        } else {
+            // A computed write could have replaced any verb.
+            self.assigned.insert(receiver);
+        }
+    }
+
     fn read(root: Node<'_>, source: &'a [u8], module: &str) -> Self {
         let mut bindings = Self::default();
         for statement in root.named_children(&mut root.walk()) {
+            if statement.has_error() {
+                continue;
+            }
             if statement.kind() == "import_statement"
                 && statement
                     .child_by_field_name("source")
@@ -126,9 +157,8 @@ impl<'a> Bindings<'a> {
                 n.kind(),
                 "assignment_expression" | "augmented_assignment_expression"
             ) && let Some(left) = n.child_by_field_name("left")
-                && let Ok(name) = left.utf8_text(source)
             {
-                bindings.assigned.insert(name);
+                bindings.assignment(left, source);
             }
             if !cursor.goto_first_child() {
                 while !cursor.goto_next_sibling() {
@@ -139,6 +169,18 @@ impl<'a> Bindings<'a> {
             }
         }
     }
+}
+
+// Only the statements supplying evidence must be intact. A syntax error
+// in a sibling must not hide the rest of the file (SDD 21).
+fn intact(mut n: Node<'_>) -> bool {
+    while let Some(parent) = n.parent() {
+        if parent.kind() == "program" {
+            return !n.has_error();
+        }
+        n = parent;
+    }
+    false
 }
 
 /// Run the embedded rules on the exact bytes being indexed (also on a
@@ -168,9 +210,6 @@ pub fn routes(catalogue: &Catalogue, input: RouteSource<'_>) -> Vec<Route> {
             continue;
         };
         let root = tree.root_node();
-        if root.has_error() {
-            continue;
-        }
         let bindings = Bindings::read(root, source, &adapter.import);
         if bindings.factories.is_empty() {
             continue;
@@ -182,6 +221,9 @@ pub fn routes(catalogue: &Catalogue, input: RouteSource<'_>) -> Vec<Route> {
             let mut cursor = QueryCursor::new();
             let mut matches = cursor.matches(&rule.query, root, source);
             while let Some(m) = matches.next() {
+                if root.has_error() && !m.captures.iter().all(|c| intact(c.node)) {
+                    continue;
+                }
                 let capture = |key: &str| {
                     let id = rule.query.capture_index_for_name(key)?;
                     let mut nodes = m.nodes_for_capture_index(id);
@@ -200,9 +242,7 @@ pub fn routes(catalogue: &Catalogue, input: RouteSource<'_>) -> Vec<Route> {
                     && let Some(method) = text("method")
                     && let Some(receiver) = text("name")
                     && !bindings.assigned.contains(receiver)
-                    && !bindings
-                        .assigned
-                        .contains(format!("{receiver}.{method}").as_str())
+                    && !bindings.replaced.contains(&(receiver, method))
                     && let Some(call) = capture("method").and_then(|n| n.parent()?.parent())
                 {
                     out.push(Route {

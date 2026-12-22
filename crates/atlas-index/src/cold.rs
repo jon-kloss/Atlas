@@ -982,11 +982,9 @@ impl Stages<'_> {
                 clear.push(id);
             }
             clear_problems.push(id);
-            let previous = if l.entry_files.contains(&id) {
-                entries.forget(store, id)?
-            } else {
-                Vec::new()
-            };
+            if l.entry_files.contains(&id) {
+                entries.forget(store, id)?;
+            }
             let (fp, hash, len, cached, routes) = match p.result {
                 Ok(r) => r,
                 Err(problem) => {
@@ -1021,7 +1019,7 @@ impl Stages<'_> {
             words.add(id, &fp, &sa.ids);
             let first = symbols.len();
             symbol_rows(&row, &fp, &sa.ids, &mut symbols);
-            entries.bind(&mut row, &mut symbols[first..], routes, previous, taken);
+            entries.bind(&mut row, &mut symbols[first..], routes, taken);
             parse_metrics(id, &fp, &sa.ids, len, &mut metrics);
             sum.symbols += fp.symbols.len() as u64;
             file_rows.push(row);
@@ -1102,18 +1100,19 @@ pub(crate) fn parse_one(
     };
     // Fingerprint 0: no grammar, nothing worth caching.
     let cache = cache.filter(|_| key.fingerprint != 0);
-    if let Some(mut fp) = cache.and_then(|c| c.get(&key)) {
+    let (fp, cached) = if let Some(mut fp) = cache.and_then(|c| c.get(&key)) {
         // The cache keeps no words (story #315): parse again for them.
         if ctx.text {
             fp.text = atlas_parse::extract_text(ctx, f.lang, &bytes, &fp.symbols);
         }
-        let routes = location.routes(f.lang, &bytes, &fp);
-        return Ok((fp, hash, len, true, routes));
-    }
-    let fp = extract_file(ctx, f.lang, &bytes);
-    if let Some(c) = cache {
-        c.put(&key, &fp);
-    }
+        (fp, true)
+    } else {
+        let fp = extract_file(ctx, f.lang, &bytes);
+        if let Some(c) = cache {
+            c.put(&key, &fp);
+        }
+        (fp, false)
+    };
     let routes = location.routes(f.lang, &bytes, &fp);
-    Ok((fp, hash, len, false, routes))
+    Ok((fp, hash, len, cached, routes))
 }

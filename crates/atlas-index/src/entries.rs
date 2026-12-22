@@ -68,17 +68,23 @@ pub(crate) struct Entries {
     pub removed: Vec<NodeId>,
     edges: Vec<EdgeRow>,
     old_edges: Vec<(NodeId, NodeId, EdgeKind)>,
+    previous: HashMap<(NodeId, String, NodeId), Vec<NodeId>>,
 }
 
 impl Entries {
-    /// Read only files previously marked as entry points. Group old ids
-    /// by label so a registration follows its file across a rename.
-    pub fn forget(&mut self, store: &Store, file: NodeId) -> Result<Vec<NodeRow>> {
-        let old = store.entries_of(file)?;
+    /// Include the handler in the key. Two registrations on one line
+    /// can have the same method and path but different handlers.
+    pub fn forget(&mut self, store: &Store, file: NodeId) -> Result<()> {
+        let mut old = store.entries_of(file)?;
+        old.sort_by_key(|n| std::cmp::Reverse((n.start_line, n.end_line, n.id)));
         for n in &old {
             for e in store.edges_to(n.id)? {
                 if e.kind == EdgeKind::Receives {
                     self.old_edges.push((e.src, e.dst, e.kind));
+                    self.previous
+                        .entry((file, n.name.clone(), e.src))
+                        .or_default()
+                        .push(n.id);
                 }
             }
             self.removed.push(n.id);
@@ -86,7 +92,7 @@ impl Entries {
         if !old.is_empty() {
             self.files.push(file);
         }
-        Ok(old)
+        Ok(())
     }
 
     pub fn bind(
@@ -94,18 +100,12 @@ impl Entries {
         file: &mut NodeRow,
         symbols: &mut [NodeRow],
         routes: Vec<Route>,
-        mut old: Vec<NodeRow>,
         taken: &mut HashSet<NodeId>,
     ) {
         if routes.is_empty() {
             return;
         }
         let before = self.nodes.len();
-        let mut by_name = HashMap::<String, Vec<NodeId>>::new();
-        old.sort_by_key(|n| std::cmp::Reverse((n.start_line, n.id)));
-        for n in old {
-            by_name.entry(n.name).or_default().push(n.id);
-        }
         let mut ordinals = HashMap::new();
         for route in routes {
             let mut candidates = symbols.iter_mut().filter(|s| {
@@ -120,12 +120,14 @@ impl Entries {
                 continue;
             }
             let name = format!("{} {}", route.method, route.path);
-            let ordinal = ordinals.entry(name.clone()).or_insert(0u32);
-            let id = by_name
-                .get_mut(&name)
+            let key = (file.id, name.clone(), handler.id);
+            let ordinal = ordinals.entry(key.clone()).or_insert(0u32);
+            let id = self
+                .previous
+                .get_mut(&key)
                 .and_then(Vec::pop)
                 .unwrap_or_else(|| {
-                    let key = format!("http_route:{ordinal}:{name}");
+                    let key = format!("http_route:{ordinal}:{}:{name}", handler.name);
                     let mut id = NodeId::derive(&file.path, &key, NodeKind::Entry);
                     let mut salt = 0;
                     while !taken.insert(id) {
