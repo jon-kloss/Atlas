@@ -702,6 +702,9 @@ impl Shared {
             let applied = (|| {
                 let delta = match &links {
                     Some(l) => Some(edge_delta(store, &l.written)?),
+                    None if !outcome.entry_files.is_empty() => {
+                        Some(edge_delta(store, &outcome.entry_files)?)
+                    }
                     None => None,
                 };
                 apply_or_reload(
