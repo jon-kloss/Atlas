@@ -1,20 +1,21 @@
-//! Graph queries as array walks over the in-memory [`Graph`](crate::Graph)
-//! (SDD 6.5, 18.4).
+//! Graph queries over the in-memory [`Graph`](crate::Graph) and symbol
+//! evidence in the store (SDD 6.5, 7.3, 18.4).
 //!
-//! No clock, thread or file access in here: it runs in the browser too.
+//! No clock or threads in here: it runs in the browser too.
 //! Timing lives in `atlas-bench`.
 //!
 //! Whole-graph measures (components, reach and landmarks, fan-in and
 //! fan-out, hubs, cycles) work on a dense copy of the file graph made per
 //! call ([`scc`]); they return plain vectors indexed by structure index.
 //!
-//! Queries answer at file level: edges in memory join structure nodes, and a
-//! symbol index is not a valid start (open question Q17). A start index that
-//! is a symbol, removed or out of range is ignored.
+//! [`flow`] reads symbol Calls from the store. Array walks use edges
+//! between structure nodes and ignore a start index that is a symbol,
+//! removed or out of range (open question Q17).
 
 pub mod blast;
 pub mod cycles;
 pub mod fan;
+pub mod flow;
 pub mod overview;
 pub mod path;
 pub mod reach;
