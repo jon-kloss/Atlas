@@ -55,6 +55,7 @@ pub const VERY_LARGE_FILES: u64 = 200_000;
 /// Flags only the parse stage sets.
 pub(crate) const PARSE_FLAGS: NodeFlags = NodeFlags(
     NodeFlags::TEST.0
+        | NodeFlags::ENTRY_POINT.0
         | NodeFlags::PARSE_ERRORS.0
         | NodeFlags::VERY_LARGE.0
         | NodeFlags::NOT_PARSED.0,
@@ -260,23 +261,28 @@ pub fn index_cold(
     }
 }
 
+pub(crate) type ParseResult =
+    std::result::Result<(FileParse, [u8; 32], u64, bool, Vec<atlas_adapt::Route>), ParseProblem>;
+
 /// Result of reading one file for the parse stage.
 struct Parsed {
     index: usize,
     /// The problem when the file could not be read, changed into a link or
     /// grew past the size limit since the walk. The flag is true when the
     /// parse came from the cache.
-    result: std::result::Result<(FileParse, [u8; 32], u64, bool), ParseProblem>,
+    result: ParseResult,
 }
 
 /// Everything the writer knows about the files.
 struct Listing {
+    tree: atlas_walk::Tree,
     files: Vec<FileEntry>,
     paths: Vec<RepoPath>,
     ids: Vec<NodeId>,
     rows: Vec<NodeRow>,
     /// Ids the store held before this run.
     known: HashSet<NodeId>,
+    entry_files: HashSet<NodeId>,
     /// File indexes sorted by repository path, for lookups by path.
     by_path: Vec<usize>,
 }
@@ -523,7 +529,19 @@ fn run(
         .collect();
     aliases.sort();
     let root_text = root.to_string_lossy().into_owned();
+    let entry_files: HashSet<_> = stored_files
+        .iter()
+        .filter(|(_, (_, flags))| flags.contains(NodeFlags::ENTRY_POINT))
+        .map(|(&id, _)| id)
+        .collect();
+    let mut stale_entries = crate::entries::Entries::default();
+    for id in fa.removed.iter().chain(&stale_symbols) {
+        if entry_files.contains(id) {
+            stale_entries.forget(store, *id)?;
+        }
+    }
     store.write(|tx| {
+        stale_entries.clear(tx)?;
         text::begin(tx, text_mode, text_before, &[&fa.removed, &stale_symbols])?;
         tx.delete_nodes(&fa.removed)?;
         tx.delete_nodes(&ca.removed)?;
@@ -563,11 +581,13 @@ fn run(
     let mut by_path: Vec<usize> = (0..paths.len()).collect();
     by_path.sort_by(|&a, &b| paths[a].cmp(&paths[b]));
     let listing = Listing {
+        tree,
         files,
         paths,
         ids: fa.ids,
         rows: file_rows,
         known: known_set,
+        entry_files,
         by_path,
     };
     let to_parse: Vec<usize> = (0..listing.files.len())
@@ -779,7 +799,7 @@ impl Stages<'_> {
                         },
                         |ctx, &i| Parsed {
                             index: i,
-                            result: self.parse_one(ctx, &self.listing.files[i]),
+                            result: self.parse_one(ctx, i),
                         },
                     )
                     .collect()
@@ -791,12 +811,17 @@ impl Stages<'_> {
         Ok(())
     }
 
-    fn parse_one(
-        &self,
-        ctx: &mut ThreadCtx<'_>,
-        f: &FileEntry,
-    ) -> std::result::Result<(FileParse, [u8; 32], u64, bool), ParseProblem> {
-        parse_one(self.root, self.max_parse, self.queries, self.cache, ctx, f)
+    fn parse_one(&self, ctx: &mut ThreadCtx<'_>, i: usize) -> ParseResult {
+        let l = self.listing;
+        parse_one(
+            self.root,
+            self.max_parse,
+            self.queries,
+            self.cache,
+            ctx,
+            &l.files[i],
+            crate::entries::Location::new(&l.tree, &l.paths, i),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -943,6 +968,7 @@ impl Stages<'_> {
     ) -> Result<()> {
         let l = self.listing;
         let mut file_rows = Vec::with_capacity(batch.len());
+        let mut entries = crate::entries::Entries::default();
         let mut symbols = Vec::new();
         let mut metrics = Vec::with_capacity(batch.len() * 4);
         let mut clear = Vec::new();
@@ -956,7 +982,10 @@ impl Stages<'_> {
                 clear.push(id);
             }
             clear_problems.push(id);
-            let (fp, hash, len, cached) = match p.result {
+            if l.entry_files.contains(&id) {
+                entries.forget(store, id)?;
+            }
+            let (fp, hash, len, cached, routes) = match p.result {
                 Ok(r) => r,
                 Err(problem) => {
                     sum.read_errors += 1;
@@ -988,7 +1017,9 @@ impl Stages<'_> {
             let sa = assign_symbols(id, &l.paths[i], &known, &parsed, &|x| taken.contains(&x));
             taken.extend(sa.ids.iter().copied());
             words.add(id, &fp, &sa.ids);
+            let first = symbols.len();
             symbol_rows(&row, &fp, &sa.ids, &mut symbols);
+            entries.bind(&mut row, &mut symbols[first..], routes, taken);
             parse_metrics(id, &fp, &sa.ids, len, &mut metrics);
             sum.symbols += fp.symbols.len() as u64;
             file_rows.push(row);
@@ -1002,17 +1033,20 @@ impl Stages<'_> {
         // Each known file's new symbols: kept with their numbers, the
         // file's other symbols deleted once the new ones are written.
         let mut kept: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
-        for s in &symbols {
+        entries.finish();
+        for s in symbols.iter().chain(&entries.nodes) {
             if let Some(f) = s.file {
                 kept.entry(f).or_default().push(s.id);
             }
         }
         store.write(|tx| {
+            entries.clear(tx)?;
             flush(tx, &new_entries, &hit_keys, now)?;
             text::forget(tx, &words)?;
             tx.delete_metrics(&clear_problems, PROBLEM_METRICS)?;
             tx.upsert_nodes(&file_rows)?;
             tx.upsert_nodes(&symbols)?;
+            entries.insert(tx)?;
             for id in &clear {
                 tx.retain_symbols_of(*id, kept.get(id).map_or(&[], Vec::as_slice))?;
             }
@@ -1034,7 +1068,8 @@ pub(crate) fn parse_one(
     cache: Option<&StoreCache>,
     ctx: &mut ThreadCtx<'_>,
     f: &FileEntry,
-) -> std::result::Result<(FileParse, [u8; 32], u64, bool), ParseProblem> {
+    location: crate::entries::Location<'_>,
+) -> ParseResult {
     let path = root.join(&f.rel_path);
     let unreadable = |_| ParseProblem::Unreadable;
     let meta = std::fs::symlink_metadata(&path).map_err(unreadable)?;
@@ -1065,16 +1100,19 @@ pub(crate) fn parse_one(
     };
     // Fingerprint 0: no grammar, nothing worth caching.
     let cache = cache.filter(|_| key.fingerprint != 0);
-    if let Some(mut fp) = cache.and_then(|c| c.get(&key)) {
+    let (fp, cached) = if let Some(mut fp) = cache.and_then(|c| c.get(&key)) {
         // The cache keeps no words (story #315): parse again for them.
         if ctx.text {
             fp.text = atlas_parse::extract_text(ctx, f.lang, &bytes, &fp.symbols);
         }
-        return Ok((fp, hash, len, true));
-    }
-    let fp = extract_file(ctx, f.lang, &bytes);
-    if let Some(c) = cache {
-        c.put(&key, &fp);
-    }
-    Ok((fp, hash, len, false))
+        (fp, true)
+    } else {
+        let fp = extract_file(ctx, f.lang, &bytes);
+        if let Some(c) = cache {
+            c.put(&key, &fp);
+        }
+        (fp, false)
+    };
+    let routes = location.routes(f.lang, &bytes, &fp);
+    Ok((fp, hash, len, cached, routes))
 }

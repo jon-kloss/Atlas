@@ -146,6 +146,20 @@ fn a_covered_file_keeps_no_lower_confidence_import_call_or_type_edge() {
         assert!(!before.iter().any(|e| e.3 == Confidence::Exact));
         let s = links(&mut store, 2, Some(&fixture(name).join("index.scip"))).unwrap();
         assert!(s.scip.unwrap().used > 0);
+        store
+            .for_each_edge(|e| {
+                if e.kind == EdgeKind::Calls {
+                    let calls = store.calls_to(e.dst, Confidence::Possible, 100).unwrap();
+                    assert!(calls.ordered.is_empty());
+                    assert!(calls.unordered.iter().any(|site| {
+                        site.column.is_none()
+                            && site.line.is_some()
+                            && site.candidates[0].dst == e.dst
+                            && site.candidates[0].confidence == Confidence::Exact
+                    }));
+                }
+            })
+            .unwrap();
         for (src, dst, kind, conf) in edges(&store) {
             if matches!(
                 kind,

@@ -16,6 +16,7 @@
 //! it.
 
 pub mod blobcache;
+pub mod calls;
 pub mod edges;
 pub mod history;
 pub mod memory;

@@ -50,6 +50,7 @@ use atlas_core::{
     SymbolKind,
 };
 use atlas_graph::SiteRow;
+use atlas_graph::calls::FileCalls;
 use atlas_graph::schema::meta_key;
 use atlas_graph::{EdgeRow, NodeRow, Store};
 use atlas_parse::{CacheKey, FileParse, ParseCache, Queries, ThreadCtx, extract_file};
@@ -601,7 +602,21 @@ pub(crate) fn owners(store: &Store, table: &str) -> Result<Vec<NodeId>> {
 }
 
 /// What a file owns in the store, as [`stored_rows`] reads it.
-pub(crate) type StoredRows = (Vec<EdgeRow>, Vec<SiteRow>, Vec<i64>);
+pub(crate) type StoredRows = (LinkRows, Vec<i64>);
+
+/// The projections replaced together whenever any of them changes.
+#[derive(Default, PartialEq, Eq)]
+pub(crate) struct LinkRows {
+    pub edges: Vec<EdgeRow>,
+    pub sites: Vec<SiteRow>,
+    pub calls: FileCalls,
+}
+
+impl LinkRows {
+    pub(crate) fn write(&self, tx: &mut atlas_graph::WriteTx<'_>, file: NodeId) -> Result<()> {
+        tx.replace_file_links(file, &self.edges, &self.sites, &self.calls)
+    }
+}
 
 /// The rows `file` owns now: edges, sites and names (sorted as
 /// [`FileEdges`] sorts them, names ascending as `i64`). Edges and sites
@@ -696,7 +711,12 @@ pub(crate) fn stored_rows(store: &Store, file: NodeId) -> Result<StoredRows> {
         .map_err(db)?
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(db)?;
-    Ok((edges_out, sites_out, names))
+    let links = LinkRows {
+        edges: edges_out,
+        sites: sites_out,
+        calls: store.file_calls(file)?,
+    };
+    Ok((links, names))
 }
 
 /// Whether `file` owns a site (and so an edge) with an end whose node
@@ -735,8 +755,7 @@ pub(crate) fn ref_names(refs: &FileRefs) -> Vec<i64> {
 
 /// One file's output of pass 2.
 struct Resolved {
-    edges: Vec<EdgeRow>,
-    sites: Vec<SiteRow>,
+    links: LinkRows,
     names: Vec<i64>,
     stats: ResolveStats,
     hit: Option<bool>,
@@ -745,7 +764,7 @@ struct Resolved {
     lost: bool,
 }
 
-pub(crate) fn rows_of(fe: FileEdges) -> (Vec<EdgeRow>, Vec<SiteRow>, ResolveStats) {
+pub(crate) fn rows_of(fe: FileEdges, hash: Option<[u8; 32]>) -> (LinkRows, ResolveStats) {
     let edges = fe
         .edges
         .iter()
@@ -768,7 +787,15 @@ pub(crate) fn rows_of(fe: FileEdges) -> (Vec<EdgeRow>, Vec<SiteRow>, ResolveStat
             line: s.line,
         })
         .collect();
-    (edges, sites, fe.stats)
+    let calls = FileCalls::new(fe.calls, hash);
+    (
+        LinkRows {
+            edges,
+            sites,
+            calls,
+        },
+        fe.stats,
+    )
 }
 
 fn run(
@@ -962,8 +989,7 @@ fn run(
                     let idx = first + k;
                     let h = &held[idx];
                     let mut out = Resolved {
-                        edges: Vec::new(),
-                        sites: Vec::new(),
+                        links: LinkRows::default(),
                         names: Vec::new(),
                         stats: ResolveStats::default(),
                         hit: None,
@@ -990,10 +1016,7 @@ fn run(
                     {
                         fe = merge_file_edges(fe, sf.edges.clone());
                     }
-                    let (edges, sites, st) = rows_of(fe);
-                    out.edges = edges;
-                    out.sites = sites;
-                    out.stats = st;
+                    (out.links, out.stats) = rows_of(fe, f.hash);
                     out
                 })
                 .collect()
@@ -1014,12 +1037,11 @@ fn run(
             }
             sum.imports += r.imports;
             stats.merge(&r.stats);
-            sum.edges += r.edges.len() as u64;
-            sum.sites += r.sites.len() as u64;
+            sum.edges += r.links.edges.len() as u64;
+            sum.sites += r.links.sites.len() as u64;
             sum.ref_names += r.names.len() as u64;
-            let (old_edges, old_sites, old_names) = stored_rows(store, f.id)?;
-            let same_edges =
-                old_edges == r.edges && old_sites == r.sites && !has_dangling_rows(store, f.id)?;
+            let (old_links, old_names) = stored_rows(store, f.id)?;
+            let same_edges = old_links == r.links && !has_dangling_rows(store, f.id)?;
             let same_names = old_names == r.names;
             if !(same_edges && same_names) {
                 writes.push((f.id, r, same_edges, same_names, old_names));
@@ -1032,7 +1054,7 @@ fn run(
             flush(tx, &new_entries, &hit_keys, now)?;
             for (id, r, same_edges, same_names, old_names) in &writes {
                 if !same_edges {
-                    tx.replace_file_edges(*id, &r.edges, &r.sites)?;
+                    r.links.write(tx, *id)?;
                 }
                 if !same_names {
                     let old: Vec<u64> = old_names.iter().map(|&n| n as u64).collect();

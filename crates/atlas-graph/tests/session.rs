@@ -492,6 +492,20 @@ fn version_2_store_is_rebuilt_not_migrated() {
 }
 
 #[test]
+fn version_5_store_is_rebuilt_with_call_evidence() {
+    let t = tempfile::tempdir().unwrap();
+    make_store(&t.path().join(INDEX_FILE), "5");
+    let mut s = Session::open(t.path()).unwrap();
+    assert_eq!(s.state, IndexState::WrongVersion { found: Some(5) });
+    build_new(&mut s);
+    assert_eq!(marker(&s).as_deref(), Some("new"));
+    let tables = s.current().unwrap().table_bytes().unwrap();
+    for name in ["call_site", "call_dst", "call_revision"] {
+        assert!(tables.iter().any(|(table, _)| table == name));
+    }
+}
+
+#[test]
 fn version_4_store_is_rebuilt_not_migrated() {
     // Schema 5 numbered nodes and dropped `text_row` and `node_parent`
     // (story #385).

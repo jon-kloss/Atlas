@@ -4,6 +4,7 @@
 
 use std::cmp::Reverse;
 
+use atlas_core::edge::CallRow;
 use atlas_core::{Confidence, EdgeKind, NodeId};
 
 use super::stats::ResolveStats;
@@ -41,12 +42,15 @@ pub struct FileEdges {
     pub file: NodeId,
     pub edges: Vec<EdgeOut>,
     pub sites: Vec<SiteOut>,
+    /// Candidates before distinct-line aggregation, sorted by CallRow.
+    pub calls: Vec<CallRow>,
     pub stats: ResolveStats,
 }
 
 /// Collects sites for one file, then sorts and groups them.
 pub(crate) struct Collector {
     file: NodeId,
+    calls: Vec<CallRow>,
     raw: Vec<(i64, i64, u8, u32, Confidence)>,
 }
 
@@ -54,6 +58,7 @@ impl Collector {
     pub(crate) fn new(file: NodeId) -> Self {
         Collector {
             file,
+            calls: Vec::new(),
             raw: Vec::new(),
         }
     }
@@ -65,7 +70,18 @@ impl Collector {
         kind: EdgeKind,
         line: u32,
         c: Confidence,
+        column: Option<u32>,
     ) {
+        if kind == EdgeKind::Calls {
+            self.calls.push(CallRow {
+                src,
+                line,
+                column: column.filter(|_| line != 0),
+                dst,
+                confidence: c,
+                projected_src: None,
+            });
+        }
         self.raw
             .push((src.as_i64(), dst.as_i64(), kind.value(), line, c));
     }
@@ -109,8 +125,15 @@ impl Collector {
                 line: l,
             })
             .collect();
+        // Keep the strongest evidence for a repeated candidate at the
+        // same address. Distinct targets at that address are alternatives.
+        self.calls
+            .sort_unstable_by_key(|r| (r.src, r.line, r.column, r.dst, Reverse(r.confidence)));
+        self.calls
+            .dedup_by_key(|r| (r.src, r.line, r.column, r.dst));
         FileEdges {
             file,
+            calls: self.calls,
             edges,
             sites,
             stats,

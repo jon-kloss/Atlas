@@ -239,6 +239,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "atlas-adapt"
+version = "0.0.0"
+dependencies = [
+ "atlas-core",
+ "atlas-parse",
+ "serde",
+ "tempfile",
+ "toml",
+ "tree-sitter",
+]
+
+[[package]]
 name = "atlas-api"
 version = "0.0.0"
 dependencies = [
@@ -396,6 +408,7 @@ dependencies = [
 name = "atlas-index"
 version = "0.0.0"
 dependencies = [
+ "atlas-adapt",
  "atlas-core",
  "atlas-git",
  "atlas-graph",

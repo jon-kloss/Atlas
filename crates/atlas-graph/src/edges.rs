@@ -62,6 +62,15 @@ impl WriteTx<'_> {
             .prepare_cached("DELETE FROM edge_site WHERE file = ?1")
             .and_then(|mut s| s.execute([f]))
             .map_err(db_err)?;
+        for sql in [
+            "DELETE FROM call_site WHERE file = ?1",
+            "DELETE FROM call_revision WHERE file = ?1",
+        ] {
+            self.tx
+                .prepare_cached(sql)
+                .and_then(|mut s| s.execute([f]))
+                .map_err(db_err)?;
+        }
         self.upsert_edges(edges)?;
         let tx = self.tx;
         let mut st = tx
@@ -85,6 +94,11 @@ impl WriteTx<'_> {
     /// such as `ChangesWith`, which are rewritten as a whole. Scans `edge`
     /// and `edge_site` (no index on kind).
     pub fn delete_edges_of_kind(&mut self, kind: EdgeKind) -> Result<()> {
+        if kind == EdgeKind::Calls {
+            self.tx
+                .execute_batch("DELETE FROM call_site; DELETE FROM call_revision")
+                .map_err(db_err)?;
+        }
         for sql in [
             "DELETE FROM edge WHERE kind = ?1",
             "DELETE FROM edge_site WHERE kind = ?1",
@@ -110,6 +124,12 @@ impl WriteTx<'_> {
             let (Some(s), Some(d)) = (self.num_opt(src)?, self.num_opt(dst)?) else {
                 continue;
             };
+            if kind == EdgeKind::Calls {
+                self.tx
+                    .prepare_cached("DELETE FROM call_site WHERE dst = ?1 AND coalesce(projected_src, src) = ?2")
+                    .and_then(|mut st| st.execute(params![d, s]))
+                    .map_err(db_err)?;
+            }
             for sql in [
                 "DELETE FROM edge WHERE src = ?1 AND dst = ?2 AND kind = ?3",
                 "DELETE FROM edge_site WHERE file = \
