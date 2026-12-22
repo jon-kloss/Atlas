@@ -30,8 +30,14 @@ fn open(path: &Path, directory: bool) -> io::Result<File> {
         .security_qos_flags(0)
         .open(path)?;
     let meta = handle.metadata()?;
-    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 || meta.is_dir() != directory {
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(io::ErrorKind::InvalidInput.into());
+    }
+    if directory && !meta.is_dir() {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    if !directory && meta.is_dir() {
+        return Err(io::ErrorKind::IsADirectory.into());
     }
     Ok(handle)
 }

@@ -24,7 +24,15 @@ pub fn builtins(root: &Path) -> Result<Directory, String> {
 }
 
 pub fn atlas(root: &Path) -> Result<Option<Directory>, String> {
-    let root = Directory::open(root).map_err(open_error)?;
+    // A walk can start at one file. Only the selected root gets this
+    // exception. A malformed .atlas child still produces a diagnostic.
+    let root = match Directory::open(root) {
+        Ok(dir) => dir,
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(None);
+        }
+        Err(e) => return Err(open_error(e)),
+    };
     optional(root.child(".atlas"))
 }
 
