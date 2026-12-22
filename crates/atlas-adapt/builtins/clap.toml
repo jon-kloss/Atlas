@@ -1,0 +1,8 @@
+[adapter]
+name = "clap"
+language = "rust"
+detect = { import = "clap" }
+
+[[entry_point]]
+kind = "command"
+query = "clap.scm"

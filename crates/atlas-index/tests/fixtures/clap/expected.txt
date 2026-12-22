@@ -1,0 +1,5 @@
+main.rs:10-10 tool <- Receives Likely main.rs:3 help
+main.rs:11-11 tool user <- Receives Likely main.rs:4 accounts
+main.rs:12-12 tool user create <- Receives Likely main.rs:5 create_user
+main.rs:13-13 tool user add <- Receives Likely main.rs:5 create_user
+main.rs:14-14 tool user new <- Receives Likely main.rs:5 create_user

@@ -1,0 +1,8 @@
+[adapter]
+name = "click"
+language = "python"
+detect = { import = "click" }
+
+[[entry_point]]
+kind = "command"
+query = "click.scm"

@@ -1,0 +1,5 @@
+cli.py:4-4 tool <- Receives Likely cli.py:4 root
+cli.py:8-8 tool user <- Receives Likely cli.py:8 user_group
+cli.py:12-14 tool user create <- Receives Likely cli.py:12 create_user
+cli.py:19-19 tool user add <- Receives Likely cli.py:12 create_user
+cli.py:21-21 show-version <- Receives Likely cli.py:21 show_version_cmd
