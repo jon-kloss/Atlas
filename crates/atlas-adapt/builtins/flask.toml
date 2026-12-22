@@ -1,0 +1,8 @@
+[adapter]
+name = "flask"
+language = "python"
+detect = { import = "flask" }
+
+[[entry_point]]
+kind = "http_route"
+query = "flask.scm"

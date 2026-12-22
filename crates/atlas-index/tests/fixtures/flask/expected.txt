@@ -1,0 +1,6 @@
+service.py:7-7 GET /health <- Receives Likely 1 health:7
+service.py:11-11 GET /v1/ <- Receives Likely 1 index:11
+service.py:15-18 POST /v1/<int:order_id> <- Receives Likely 1 update:15
+service.py:22-22 GET /v1/status <- Receives Likely 1 lookup:22
+service.py:23-23 GET /v1/search <- Receives Likely 1 lookup:22
+service.py:23-23 POST /v1/search <- Receives Likely 1 lookup:22
