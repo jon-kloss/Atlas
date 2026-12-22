@@ -1,18 +1,22 @@
 //! Exercise the installed packs through the same entry point as the index.
 use std::sync::LazyLock;
 
-use atlas_adapt::{Route, RouteSource, builtins, routes};
+use atlas_adapt::{Catalogue, Route, RouteSource, builtins, load, routes};
 use atlas_core::Lang;
 use atlas_parse::{Queries, ThreadCtx, extract_file};
 
 fn find(lang: Lang, source: &str) -> Vec<Route> {
+    inspect(builtins(), lang, source)
+}
+
+fn inspect(catalogue: &Catalogue, lang: Lang, source: &str) -> Vec<Route> {
     static QUERIES: LazyLock<Queries> = LazyLock::new(|| Queries::new().unwrap());
     let mut context = ThreadCtx::new(&QUERIES);
     context.refs = true;
     let bytes = source.as_bytes();
     let parsed = extract_file(&mut context, lang, bytes);
     routes(
-        builtins(),
+        catalogue,
         RouteSource {
             lang,
             bytes,
@@ -26,6 +30,48 @@ fn find(lang: Lang, source: &str) -> Vec<Route> {
             imports: &parsed.refs.imports,
         },
     )
+}
+
+#[test]
+fn only_enabled_builtins_get_the_fastify_binder() {
+    let source = "import make from 'fastify'; const app = make(); function h() {} app.get('/x', h)";
+    let lang = Lang::TypeScript;
+    assert_eq!(find(lang, source).len(), 1);
+    assert!(inspect(&Catalogue::default(), lang, source).is_empty());
+
+    let repo = tempfile::tempdir().unwrap();
+    let dir = repo.path().join(".atlas/adapters");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("fastify.toml"),
+        r#"
+[adapter]
+name = "fastify"
+language = "typescript"
+detect = { import = "fastify" }
+[[entry_point]]
+kind = "http_route"
+query = "custom.scm"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("custom.scm"),
+        r#"
+(program
+  (lexical_declaration (variable_declarator
+    value: (call_expression function: (identifier) @target)))
+  (expression_statement (call_expression
+    function: (member_expression object: (identifier) @name property: (property_identifier) @method)
+    arguments: (arguments (string) @path (identifier) @handler))))
+"#,
+    )
+    .unwrap();
+    let project = load(None, Some(repo.path()));
+    assert!(project.diagnostics.is_empty());
+    let found = inspect(&project, lang, source);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].path, "/x");
 }
 
 #[test]

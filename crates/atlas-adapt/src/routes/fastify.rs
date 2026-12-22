@@ -2,7 +2,7 @@
 //! of an inline plugin mounted on one. Walk outwards from the actual call.
 //! Missing evidence at any level invalidates the entire path.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use atlas_core::Lang;
@@ -114,147 +114,155 @@ fn mount<'a>(lang: Lang, call: Node<'_>, source: &'a [u8]) -> Option<&'a str> {
     }
 }
 
-fn instance(
-    program: Node<'_>,
-    before: usize,
-    receiver: &str,
-    source: &[u8],
-    bindings: &Bindings<'_>,
-) -> bool {
-    for stmt in program.named_children(&mut program.walk()) {
-        if stmt.end_byte() > before {
-            break;
-        }
-        let decl = stmt.child_by_field_name("declaration").unwrap_or(stmt);
-        if stmt.has_error()
-            || decl.kind() != "lexical_declaration"
-            || decl
-                .child_by_field_name("kind")
-                .is_none_or(|n| n.kind() != "const")
-        {
-            continue;
-        }
-        for item in decl.named_children(&mut decl.walk()) {
-            if let Some(name) = item.child_by_field_name("name")
-                && name.kind() == "identifier"
-                && name.utf8_text(source) == Ok(receiver)
-                && let Some(init) = item.child_by_field_name("value")
-                && init.kind() == "call_expression"
-                && let Some(factory) = init.child_by_field_name("function")
-                && factory.kind() == "identifier"
-                && let Ok(factory) = factory.utf8_text(source)
-            {
-                return bindings.factories.contains(factory)
-                    && !bindings.assigned.contains(factory);
-            }
-        }
-    }
-    false
+pub(super) struct Context<'a> {
+    lang: Lang,
+    source: &'a [u8],
+    bindings: &'a Bindings<'a>,
+    instances: HashMap<&'a str, usize>,
 }
 
-fn full_path(
-    lang: Lang,
-    mut call: Node<'_>,
-    source: &[u8],
-    bindings: &Bindings<'_>,
-    handler: &str,
-    path: &str,
-) -> Option<String> {
-    let mut parts = vec![path];
-    loop {
-        let member = call.child_by_field_name("function")?;
-        let receiver = member
-            .child_by_field_name("object")?
-            .utf8_text(source)
-            .ok()?;
-        let property = member
-            .child_by_field_name("property")?
-            .utf8_text(source)
-            .ok()?;
-        if bindings.assigned.contains(receiver) || bindings.replaced.contains(&(receiver, property))
-        {
-            return None;
+impl<'a> Context<'a> {
+    pub(super) fn new(
+        lang: Lang,
+        program: Node<'_>,
+        source: &'a [u8],
+        bindings: &'a Bindings<'a>,
+    ) -> Self {
+        let mut instances = HashMap::new();
+        for stmt in program.named_children(&mut program.walk()) {
+            let decl = stmt.child_by_field_name("declaration").unwrap_or(stmt);
+            if stmt.has_error()
+                || decl.kind() != "lexical_declaration"
+                || decl
+                    .child_by_field_name("kind")
+                    .is_none_or(|n| n.kind() != "const")
+            {
+                continue;
+            }
+            for item in decl.named_children(&mut decl.walk()) {
+                if let Some(name) = item.child_by_field_name("name")
+                    && name.kind() == "identifier"
+                    && let Ok(receiver) = name.utf8_text(source)
+                    && let Some(init) = item.child_by_field_name("value")
+                    && init.kind() == "call_expression"
+                    && let Some(factory) = init.child_by_field_name("function")
+                    && factory.kind() == "identifier"
+                    && let Ok(factory) = factory.utf8_text(source)
+                    && bindings.factories.contains(factory)
+                    && !bindings.assigned.contains(factory)
+                {
+                    instances.insert(receiver, stmt.end_byte());
+                }
+            }
         }
-        let mut statement = call.parent()?;
-        if statement.kind() == "await_expression" {
-            statement = statement.parent()?;
+        Self {
+            lang,
+            source,
+            bindings,
+            instances,
         }
-        if statement.kind() != "expression_statement" {
-            return None;
-        }
-        let scope = statement.parent()?;
-        if scope.kind() == "program" {
-            if !instance(scope, statement.start_byte(), receiver, source, bindings) {
+    }
+
+    fn full_path(&self, mut call: Node<'_>, handler: &str, path: &str) -> Option<String> {
+        let source = self.source;
+        let bindings = self.bindings;
+        let mut parts = vec![path];
+        loop {
+            let member = call.child_by_field_name("function")?;
+            let receiver = member
+                .child_by_field_name("object")?
+                .utf8_text(source)
+                .ok()?;
+            let property = member
+                .child_by_field_name("property")?
+                .utf8_text(source)
+                .ok()?;
+            if bindings.assigned.contains(receiver)
+                || bindings.replaced.contains(&(receiver, property))
+            {
                 return None;
             }
-            break;
+            let mut statement = call.parent()?;
+            if statement.kind() == "await_expression" {
+                statement = statement.parent()?;
+            }
+            if statement.kind() != "expression_statement" {
+                return None;
+            }
+            let scope = statement.parent()?;
+            if scope.kind() == "program" {
+                if *self.instances.get(receiver)? > statement.start_byte() {
+                    return None;
+                }
+                break;
+            }
+            plugin_scope(scope, source, receiver, handler)?;
+            let callback = scope.parent()?;
+            let args = callback.parent()?;
+            if args.kind() != "arguments" || args.named_child(0)? != callback {
+                return None;
+            }
+            call = args.parent()?;
+            let prefix = mount(self.lang, call, source)?;
+            if !prefix.is_empty() {
+                parts.push(prefix.strip_suffix('/').unwrap_or(prefix));
+            }
         }
-        plugin_scope(scope, source, receiver, handler)?;
-        let callback = scope.parent()?;
-        let args = callback.parent()?;
-        if args.kind() != "arguments" || args.named_child(0)? != callback {
-            return None;
-        }
-        call = args.parent()?;
-        let prefix = mount(lang, call, source)?;
-        if !prefix.is_empty() {
-            parts.push(prefix.strip_suffix('/').unwrap_or(prefix));
-        }
+        parts.reverse();
+        Some(parts.concat())
     }
-    parts.reverse();
-    Some(parts.concat())
-}
 
-pub(super) fn bind<'tree>(
-    lang: Lang,
-    source: &[u8],
-    bindings: &Bindings<'_>,
-    capture: impl Fn(&str) -> Option<Node<'tree>>,
-) -> Option<Route> {
-    let handler = capture("handler")?.utf8_text(source).ok()?;
-    if bindings.assigned.contains(handler) {
-        return None;
-    }
-    let handler_line = *bindings.handlers.get(handler)?;
-    let path = literal(capture("path")?.utf8_text(source).ok()?)?;
-    if !path.starts_with('/') {
-        return None;
-    }
-    let verb = capture("method")?;
-    let text = verb.utf8_text(source).ok()?;
-    // The member property is the verb in shorthand and "route" otherwise.
-    let property = capture("target").unwrap_or(verb);
-    let call = property.parent()?.parent()?;
-    let args = call.child_by_field_name("arguments")?;
-    let options = args
-        .named_children(&mut args.walk())
-        .find(|n| n.kind() == "object");
-    if options.is_some_and(|opts| !plain_options(opts, source)) {
-        return None;
-    }
-    let method = if verb.kind() == "string" {
-        let key = capture("handler")?.parent()?.child_by_field_name("key")?;
-        if key.utf8_text(source).ok()? != "handler" {
+    pub(super) fn bind<'tree>(
+        &self,
+        capture: impl Fn(&str) -> Option<Node<'tree>>,
+    ) -> Option<Route> {
+        let source = self.source;
+        let bindings = self.bindings;
+        let handler = capture("handler")?.utf8_text(source).ok()?;
+        if bindings.assigned.contains(handler) {
             return None;
         }
-        literal(text)?
-    } else {
-        if let Some(opts) = options
-            && opts.named_children(&mut opts.walk()).any(|n| {
-                n.child_by_field_name("key")
-                    .is_some_and(|key| key.utf8_text(source) == Ok("handler"))
-            })
-        {
+        let handler_line = *bindings.handlers.get(handler)?;
+        let path = literal(capture("path")?.utf8_text(source).ok()?)?;
+        if !path.starts_with('/') {
             return None;
         }
-        text
-    };
-    Some(Route {
-        method: method.to_ascii_uppercase(),
-        path: full_path(lang, call, source, bindings, handler, path)?,
-        handler: handler.to_owned(),
-        handler_line,
-        start_line: call.start_position().row as u32 + 1,
-        end_line: call.end_position().row as u32 + 1,
-    })
+        let verb = capture("method")?;
+        let text = verb.utf8_text(source).ok()?;
+        // The member property is the verb in shorthand and "route" otherwise.
+        let property = capture("target").unwrap_or(verb);
+        let call = property.parent()?.parent()?;
+        let args = call.child_by_field_name("arguments")?;
+        let options = args
+            .named_children(&mut args.walk())
+            .find(|n| n.kind() == "object");
+        if options.is_some_and(|opts| !plain_options(opts, source)) {
+            return None;
+        }
+        let method = if verb.kind() == "string" {
+            let key = capture("handler")?.parent()?.child_by_field_name("key")?;
+            if key.utf8_text(source).ok()? != "handler" {
+                return None;
+            }
+            literal(text)?
+        } else {
+            if let Some(opts) = options
+                && opts.named_children(&mut opts.walk()).any(|n| {
+                    n.child_by_field_name("key")
+                        .is_some_and(|key| key.utf8_text(source) == Ok("handler"))
+                })
+            {
+                return None;
+            }
+            text
+        };
+        Some(Route {
+            method: method.to_ascii_uppercase(),
+            path: self.full_path(call, handler, path)?,
+            handler: handler.to_owned(),
+            handler_line,
+            start_line: call.start_position().row as u32 + 1,
+            end_line: call.end_position().row as u32 + 1,
+        })
+    }
 }
