@@ -179,7 +179,13 @@ pub(crate) fn poll_hash(root: &Path) -> blake3::Hash {
                 for key in ["entry_point", "edge"] {
                     if let Some(rules) = table.get(key).and_then(toml::Value::as_array) {
                         for rule in rules {
-                            if let Some(file) = rule.get("query").and_then(toml::Value::as_str) {
+                            // Serde also decodes positional declarations.
+                            // Both Entry and Edge have query as field two.
+                            if let Some(file) = rule
+                                .get("query")
+                                .or_else(|| rule.get(1))
+                                .and_then(toml::Value::as_str)
+                            {
                                 paths.insert(file.to_owned());
                             }
                         }
@@ -204,6 +210,23 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
+
+    #[test]
+    fn polling_includes_query_paths_from_positional_rules() {
+        let repo = tempdir().unwrap();
+        let dir = repo.path().join(".atlas/adapters");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("routes.toml"),
+            "entry_point = [['http_route', 'board.scm']]",
+        )
+        .unwrap();
+        let query = dir.join("board.scm");
+        fs::write(&query, "(identifier)").unwrap();
+        let before = poll_hash(repo.path());
+        fs::write(&query, "(expression)").unwrap();
+        assert_ne!(before, poll_hash(repo.path()));
+    }
 
     #[cfg(unix)]
     #[test]

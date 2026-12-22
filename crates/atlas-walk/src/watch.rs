@@ -447,6 +447,10 @@ impl Window {
                 }
                 Place::Repo(rel) => {
                     self.any = true;
+                    // Windows can report a moved-out directory as an
+                    // untyped removal, with no child events.
+                    let structural = structural
+                        || (rel == Path::new(".atlas") && matches!(ev.kind, EventKind::Remove(_)));
                     if rename(RenameMode::From) {
                         self.rename_from = Some(rel.clone());
                     }
@@ -479,6 +483,30 @@ impl Window {
         for rel in self.touched.keys() {
             filter.invalidate(rel);
         }
+        let mut b = ChangeBatch {
+            git_changed: self.git,
+            problems: self.problems,
+            ..ChangeBatch::default()
+        };
+        // Resolve a project change through the guarded reader. Probing
+        // individual paths could follow a newly substituted parent link.
+        let reload = self.touched.iter().any(|(rel, touch)| {
+            rel == Path::new(CONFIG_PATH)
+                || (rel == Path::new(".atlas") && (touch.structural || touch.dir_hint))
+        });
+        if reload {
+            filter.rules = Arc::new(filter.rules.reloaded());
+        }
+        if self.root_rescan
+            || reload
+            || self
+                .touched
+                .keys()
+                .any(|rel| rel.starts_with(".atlas/adapters"))
+        {
+            b.rescan = vec![RepoPath::root()];
+            return Some(b);
+        }
         let mut changed = BTreeSet::new();
         let mut removed = BTreeSet::new();
         let mut rescan = BTreeSet::new();
@@ -493,19 +521,6 @@ impl Window {
         }
         let mut paths: Vec<_> = self.touched.into_iter().collect();
         paths.sort_by(|a, b| a.0.cmp(&b.0));
-        // These inputs live in a pruned folder but can change the index
-        // for unchanged source files. Include either end of a rename.
-        let mut root_rescan = self.root_rescan;
-        if paths.iter().any(|(rel, touch)| {
-            rel == Path::new(CONFIG_PATH)
-                || (rel == Path::new(".atlas") && (touch.structural || touch.dir_hint))
-        }) {
-            filter.rules = Arc::new(filter.rules.reloaded());
-            root_rescan = true;
-        }
-        root_rescan |= paths
-            .iter()
-            .any(|(rel, _)| rel.starts_with(".atlas/adapters"));
         for (rel, t) in paths {
             let Ok(rp) = RepoPath::from_rel_os(&rel) else {
                 continue;
@@ -541,24 +556,15 @@ impl Window {
                 }
             }
         }
-        let mut b = ChangeBatch {
-            git_changed: self.git,
-            problems: self.problems,
-            ..ChangeBatch::default()
+        // A folder to re-walk covers what is under it, and under a folder
+        // already listed.
+        let all: Vec<RepoPath> = rescan.iter().cloned().collect();
+        let covered = |p: &RepoPath, strict: bool| {
+            all.iter().any(|r| p.starts_with(r) && (!strict || p != r))
         };
-        if root_rescan {
-            b.rescan = vec![RepoPath::root()];
-        } else {
-            // A folder to re-walk covers what is under it, and under a folder
-            // already listed.
-            let all: Vec<RepoPath> = rescan.iter().cloned().collect();
-            let covered = |p: &RepoPath, strict: bool| {
-                all.iter().any(|r| p.starts_with(r) && (!strict || p != r))
-            };
-            b.rescan = all.iter().filter(|p| !covered(p, true)).cloned().collect();
-            b.changed = changed.into_iter().filter(|p| !covered(p, false)).collect();
-            b.removed = removed.into_iter().filter(|p| !covered(p, false)).collect();
-        }
+        b.rescan = all.iter().filter(|p| !covered(p, true)).cloned().collect();
+        b.changed = changed.into_iter().filter(|p| !covered(p, false)).collect();
+        b.removed = removed.into_iter().filter(|p| !covered(p, false)).collect();
         if b.is_empty() { None } else { Some(b) }
     }
 }
@@ -1028,6 +1034,14 @@ mod tests {
     }
 
     #[test]
+    fn untyped_removal_of_the_atlas_parent_invalidates_rules() {
+        let mut filter = filter_with(&[], &[]);
+        let event = ev(EventKind::Remove(RemoveKind::Any), &[".atlas"]);
+        let batch = run(vec![event], &probe(&[]), &mut filter).unwrap();
+        assert_eq!(batch.rescan, vec![RepoPath::root()]);
+    }
+
+    #[test]
     fn adapter_events_rescan_the_root_even_under_pruned_directories() {
         let mut filter = filter_with(&[], &[]);
         let query = ".atlas/adapters/queries/register.scm";
@@ -1069,7 +1083,17 @@ mod tests {
         let event = notify::Event::new(EventKind::Create(CreateKind::Folder)).add_path(atlas);
         let mut window = Window::default();
         window.push(Raw::Event(event), &filter);
-        let batch = window.finish(&mut filter, &DiskProbe).unwrap();
+        struct NoProbe;
+        impl Probe for NoProbe {
+            fn entry(&self, _: &Path) -> Option<Entry> {
+                panic!("root rescan must not probe a substituted path")
+            }
+        }
+        for child in [CONFIG_PATH, ".atlas/adapters/bad.toml"] {
+            let event = notify::Event::new(EventKind::Any).add_path(root.path().join(child));
+            window.push(Raw::Event(event), &filter);
+        }
+        let batch = window.finish(&mut filter, &NoProbe).unwrap();
         assert_eq!(batch.rescan, vec![RepoPath::root()]);
         assert!(!filter.is_excluded(Path::new("keep.rs"), false));
         let walked = crate::walk(&crate::WalkOptions::new(root.path()));
