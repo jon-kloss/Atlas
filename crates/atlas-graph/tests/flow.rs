@@ -157,6 +157,18 @@ fn folds_keep_evidence_and_only_calls_advance() {
 }
 
 #[test]
+fn body_lines_exclude_multiline_signatures() {
+    let rows = [call(1, 2, 0), call(1, 3, 4)];
+    let store = fixture(3, &[(2, FILE, 9), (3, FILE, 9)], &rows);
+    let mut query = FlowQuery::new(1);
+    query.body_lines.insert(NodeId(2), 5);
+    query.body_lines.insert(NodeId(3), 6);
+    let flow = query.derive(&store, NodeId(1)).unwrap();
+    assert_eq!(route(&flow), [1, 3]);
+    assert_eq!(flow.steps[0].folded, [(NodeId(2), Fold::ShortLocal)]);
+}
+
+#[test]
 fn ambiguous_candidates_and_unknown_positions_keep_their_evidence() {
     let mut possible = call(1, 2, 9);
     possible.confidence = Confidence::Possible;
@@ -273,6 +285,14 @@ fn a_capped_subtree_cannot_silently_decide_a_fork() {
     let mut rows = vec![call(1, 2, 1), call(1, 3, 2)];
     rows.extend((0..=MAX_CALL_ROWS).map(|i| call(2, 4, i as u32)));
     let store = fixture(4, &[], &rows);
+    let flow = FlowQuery::new(1).derive(&store, NodeId(1)).unwrap();
+    assert_eq!(route(&flow), [1]);
+    assert_eq!(flow.stop, Stop::Truncated(NodeId(2)));
+
+    // Even without a contest, locality is unknown when only the first
+    // MAX_CALL_ROWS calls of a short callee are known to stay in its file.
+    rows.remove(1);
+    let store = fixture(4, &[(2, FILE, 5)], &rows);
     let flow = FlowQuery::new(1).derive(&store, NodeId(1)).unwrap();
     assert_eq!(route(&flow), [1]);
     assert_eq!(flow.stop, Stop::Truncated(NodeId(2)));

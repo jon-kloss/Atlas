@@ -21,6 +21,10 @@ pub struct FlowQuery {
     pub min_confidence: Confidence,
     pub hub_files: HashSet<NodeId>,
     pub logging: HashSet<NodeId>,
+    /// Known body lengths in lines, excluding the signature. The store
+    /// has only the whole definition, which can prove a body is short
+    /// but cannot rule it out when the signature spans several lines.
+    pub body_lines: HashMap<NodeId, u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +74,7 @@ impl FlowQuery {
             min_confidence: Confidence::Likely,
             hub_files: HashSet::new(),
             logging: HashSet::new(),
+            body_lines: HashMap::new(),
         }
     }
 
@@ -139,12 +144,18 @@ impl<'a> Walk<'a> {
             .store
             .node(id)?
             .ok_or_else(|| crate::write::not_stored("flow node", id))?;
+        let short = match self.query.body_lines.get(&id) {
+            Some(&lines) => lines <= 5,
+            None => {
+                row.start_line > 0
+                    && row.end_line >= row.start_line
+                    && row.end_line - row.start_line < 5
+            }
+        };
         let node = Node {
             kind: row.kind,
             file: row.file,
-            short: row.start_line > 0
-                && row.end_line >= row.start_line
-                && row.end_line - row.start_line < 5,
+            short: short && row.kind == NodeKind::Symbol,
         };
         self.nodes.insert(id, node);
         Ok(node)
@@ -214,13 +225,15 @@ impl<'a> Walk<'a> {
                 step.folded.push((id, Fold::Logging));
                 continue;
             }
-            if node.short
-                && node.kind == NodeKind::Symbol
-                && let Some(file) = node.file
-                && self.local_only(id, file)?
-            {
-                step.folded.push((id, Fold::ShortLocal));
-                continue;
+            if node.short && let Some(file) = node.file {
+                let outgoing = self.calls(id)?;
+                if self.local_only(&outgoing, file)? {
+                    if outgoing.truncated {
+                        return Ok(Some(Stop::Truncated(id)));
+                    }
+                    step.folded.push((id, Fold::ShortLocal));
+                    continue;
+                }
             }
             step.branches.push(id);
             if !node.file.is_some_and(|f| self.query.hub_files.contains(&f)) {
@@ -253,12 +266,8 @@ impl<'a> Walk<'a> {
         Ok(None)
     }
 
-    fn local_only(&mut self, id: NodeId, file: NodeId) -> Result<bool> {
-        let calls = self.calls(id)?;
-        if calls.truncated {
-            return Ok(false);
-        }
-        for target in targets(&calls) {
+    fn local_only(&mut self, calls: &Calls, file: NodeId) -> Result<bool> {
+        for target in targets(calls) {
             if self.node(target)?.file != Some(file) {
                 return Ok(false);
             }
@@ -311,6 +320,6 @@ fn targets_in_order(calls: &Calls) -> impl Iterator<Item = NodeId> {
     keys.sort_unstable();
     let mut seen = HashSet::new();
     keys.into_iter()
-        .map(|k| k.4)
+        .map(|(.., dst)| dst)
         .filter(move |id| seen.insert(*id))
 }
