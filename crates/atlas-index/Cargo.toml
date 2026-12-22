@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+atlas-adapt = { path = "../atlas-adapt" }
 atlas-core = { path = "../atlas-core" }
 atlas-git = { path = "../atlas-git" }
 atlas-graph = { path = "../atlas-graph" }
