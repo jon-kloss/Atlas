@@ -6,7 +6,7 @@ use std::fs;
 
 use atlas_adapt::{Adapter, Declaration, Origin, load};
 use atlas_core::Lang;
-use atlas_parse::{Queries, ThreadCtx, extract_file};
+use atlas_parse::{ParseProblem, Queries, ThreadCtx, extract_file};
 
 #[path = "../src/django.rs"]
 mod django;
@@ -59,15 +59,19 @@ impl Fixture {
     }
 
     fn put(&mut self, file: &str, source: &str) {
+        assert_eq!(self.parse(file, source), None, "{file}");
+    }
+
+    fn parse(&mut self, file: &str, source: &str) -> Option<ParseProblem> {
         let mut ctx = ThreadCtx::new(&self.queries);
         ctx.refs = true;
         let bytes = source.as_bytes();
         let parsed = extract_file(&mut ctx, Lang::Python, bytes);
-        assert_eq!(parsed.problem, None, "{file}");
         self.files.remove(file);
         if let Some(module) = Module::read(&self.adapter, file, bytes, &parsed) {
             self.files.insert(file.to_owned(), module);
         }
+        parsed.problem
     }
 
     fn evidence(&self) -> String {
@@ -194,7 +198,8 @@ urlpatterns = [
 from django.urls import path, include
 
 def local(request):
-    pass
+    path = request.path
+    return path
 
 urlpatterns = [path("", local), path("loop/", include("project.urls"))]
 "#,
@@ -206,4 +211,71 @@ urlpatterns = [path("", local), path("loop/", include("project.urls"))]
     assert_eq!(views[0].definition, views[1].definition);
     assert_eq!(views[0].via[1].start_line, 4);
     assert_eq!(views[1].via[1].start_line, 5);
+}
+
+#[test]
+fn require_the_imported_module_and_an_unchanged_attribute() {
+    let mut f = Fixture::new();
+    let qualified = ROOT
+        .replace("from audit import views", "import audit.views")
+        .replace("views.detail", "audit.views.detail");
+    f.put("project/urls.py", &qualified);
+    assert_eq!(f.evidence(), EXPECTED);
+    let nested = &EXPECTED[..EXPECTED.find("Entry None /audit").unwrap()];
+    f.put(
+        "project/urls.py",
+        &qualified.replace("import audit.views", "import audit.other"),
+    );
+    assert_eq!(f.evidence(), nested);
+    for change in [
+        "views.detail = replacement",
+        "del views.detail",
+        "del views",
+        "del views.detail, other",
+    ] {
+        f.put(
+            "project/urls.py",
+            &ROOT.replace("urlpatterns", &format!("{change}\nurlpatterns")),
+        );
+        assert_eq!(
+            f.evidence(),
+            nested.replace("project/urls.py:5-5", "project/urls.py:6-6")
+        );
+    }
+}
+
+#[test]
+fn keep_clean_declarations_when_an_unrelated_statement_is_broken() {
+    let mut f = Fixture::new();
+    assert!(matches!(
+        f.parse("project/urls.py", &format!("{ROOT}\nbroken = ")),
+        Some(ParseProblem::SyntaxErrors { .. })
+    ));
+    assert_eq!(f.evidence(), EXPECTED);
+    let broken = ROOT.replace("views.detail,", "views.detail +,");
+    assert!(matches!(
+        f.parse("project/urls.py", &broken),
+        Some(ParseProblem::SyntaxErrors { .. })
+    ));
+    assert!(!f.evidence().contains("/audit/"));
+}
+
+#[test]
+fn expansion_charges_the_entire_path_for_each_leaf() {
+    let mut f = Fixture::new();
+    f.put(
+        "project/urls.py",
+        "from django.urls import include, path\n\
+        urlpatterns = [path('root/', include('shop.urls'))]",
+    );
+    f.put(
+        "shop/urls.py",
+        "from django.urls import path\n\
+        from audit.views import detail\n\
+        urlpatterns = [path('a', detail), path('b', detail)]",
+    );
+    // The prefix costs six bytes and each leaf costs seven more.
+    assert_eq!(django::mounts_with_budget(&f.files, 12).len(), 0);
+    assert_eq!(django::mounts_with_budget(&f.files, 19).len(), 1);
+    assert_eq!(django::mounts_with_budget(&f.files, 20).len(), 2);
 }

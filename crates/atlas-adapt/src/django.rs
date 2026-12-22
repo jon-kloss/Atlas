@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use atlas_core::{BindingKind, Confidence, EdgeKind, ImportForm, Lang, SymbolKind};
-use atlas_parse::FileParse;
 use atlas_parse::lang::language;
+use atlas_parse::{FileParse, ParseProblem};
 use tree_sitter::{Node, Parser, Query, QueryCursor, QueryMatch, StreamingIterator};
 
 use crate::{Adapter, Declaration, Origin};
@@ -113,20 +113,54 @@ fn import_base(file: &str, module: &str, level: u8) -> Option<String> {
 
 // Missing or multiply bound names cannot identify a view or a factory.
 #[derive(Default)]
-struct Names(BTreeMap<String, Option<(String, u32)>>);
+struct Names {
+    bindings: BTreeMap<String, Option<Binding>>,
+    changed: BTreeSet<String>,
+}
+
+struct Binding {
+    spelling: String,
+    qualified: String,
+    line: u32,
+    namespace: bool,
+}
 
 impl Names {
-    fn add(&mut self, local: &str, target: Option<String>, line: u32) {
-        self.0
-            .entry(local.to_owned())
+    fn add(&mut self, local: &str, target: Option<String>, line: u32, namespace: bool) {
+        let first = local.split('.').next().unwrap_or(local);
+        self.bindings
+            .entry(first.to_owned())
             .and_modify(|v| *v = None)
-            .or_insert_with(|| target.map(|t| (t, line)));
+            .or_insert_with(|| {
+                target.map(|qualified| Binding {
+                    spelling: local.to_owned(),
+                    qualified,
+                    line,
+                    namespace,
+                })
+            });
+    }
+
+    fn unique(&self, local: &str) -> Option<&Binding> {
+        self.bindings.get(local)?.as_ref()
     }
 
     fn resolve(&self, expr: &str, at: u32) -> Option<String> {
         let base = expr.split('.').next()?;
-        let (target, line) = self.0.get(base)?.as_ref()?;
-        (dotted(expr) && *line < at).then(|| format!("{target}{}", &expr[base.len()..]))
+        let binding = self.unique(base)?;
+        if binding.line >= at
+            || self.changed.contains(base)
+            || self.changed.contains(&binding.spelling)
+            || self.changed.contains(expr)
+        {
+            return None;
+        }
+        // An import of audit.other is not evidence for audit.views.
+        let suffix = expr.strip_prefix(&binding.spelling)?;
+        if suffix.is_empty() {
+            return (!binding.namespace).then(|| binding.qualified.clone());
+        }
+        identifier(suffix.strip_prefix('.')?).then(|| format!("{}{suffix}", binding.qualified))
     }
 
     fn read(file: &str, parsed: &FileParse, top: &BTreeSet<u32>) -> Option<Self> {
@@ -137,8 +171,8 @@ impl Names {
             }
             let base = import_base(file, &i.module, i.level).filter(|_| top.contains(&i.line));
             if i.form == ImportForm::Namespace && i.names.is_empty() {
-                let first = i.module.split('.').next()?;
-                names.add(first, base.map(|_| first.to_owned()), i.line);
+                names.add(&i.module, base, i.line, true);
+                continue;
             }
             for item in &i.names {
                 let local = item.alias.as_deref().unwrap_or(&item.name);
@@ -149,13 +183,13 @@ impl Names {
                         format!("{base}.{}", item.name)
                     }
                 });
-                names.add(local, target, i.line);
+                names.add(local, target, i.line, i.form == ImportForm::Namespace);
             }
         }
         for b in &parsed.refs.bindings {
             if b.scope.is_none() && matches!(b.kind, BindingKind::Local | BindingKind::Constructed)
             {
-                names.add(&b.name, None, b.line);
+                names.add(&b.name, None, b.line, false);
             }
         }
         for s in parsed.symbols.iter().filter(|s| s.parent.is_none()) {
@@ -164,31 +198,60 @@ impl Names {
             let target = top
                 .contains(&s.start_line)
                 .then(|| format!("{}.{}", module.replace('/', "."), s.name));
-            names.add(&s.name, target, s.start_line);
+            names.add(&s.name, target, s.start_line, false);
         }
         Some(names)
     }
 }
 
-/// Only a single, unconditional top-level assignment can supply the root
-/// or pattern sequence. Reject additional uses such as += and .append().
-fn assignment<'t>(root: Node<'t>, src: &[u8], key: &[u8]) -> Option<Node<'t>> {
+/// Keep a single unconditional assignment. Any additional use (including
+/// append, += or a conditional override) invalidates this evidence.
+#[derive(Default)]
+struct Assignments<'t> {
+    root: Option<Node<'t>>,
+    patterns: Option<Node<'t>>,
+}
+
+fn assignments<'t>(root: Node<'t>, src: &[u8], names: &mut Names) -> Assignments<'t> {
     let mut cursor = root.walk();
-    let mut found = None;
+    let mut found = Assignments::default();
+    let mut seen = BTreeSet::new();
     loop {
         let node = cursor.node();
-        if node.kind() == "identifier" && &src[node.byte_range()] == key {
-            let parent = node.parent()?;
-            if found.is_some()
-                || parent.kind() != "assignment"
-                || parent.child_by_field_name("left") != Some(node)
-                || parent.parent()?.parent()? != root
-            {
-                return None;
+        if node.kind() == "identifier" {
+            let key = &src[node.byte_range()];
+            let slot = match key {
+                b"ROOT_URLCONF" => Some(&mut found.root),
+                b"urlpatterns" => Some(&mut found.patterns),
+                _ => None,
+            };
+            if let Some(slot) = slot {
+                *slot = node
+                    .parent()
+                    .filter(|parent| {
+                        seen.insert(key)
+                            && parent.kind() == "assignment"
+                            && !parent.has_error()
+                            && parent.child_by_field_name("left") == Some(node)
+                            && parent.parent().and_then(|p| p.parent()) == Some(root)
+                    })
+                    .and_then(|p| p.child_by_field_name("right"));
             }
-            found = Some(parent.child_by_field_name("right")?);
         }
-        if !cursor.goto_first_child() {
+        // The Python binding table deliberately skips attribute writes
+        // and del. Reject affected references, including qualified ones.
+        if matches!(node.kind(), "identifier" | "attribute")
+            && written(node)
+            && let Ok(text) = node.utf8_text(src)
+        {
+            names.changed.insert(text.split_whitespace().collect());
+        }
+        // Local variables in a view are not module bindings.
+        if matches!(
+            node.kind(),
+            "function_definition" | "class_definition" | "lambda"
+        ) || !cursor.goto_first_child()
+        {
             while !cursor.goto_next_sibling() {
                 if !cursor.goto_parent() {
                     return found;
@@ -198,13 +261,34 @@ fn assignment<'t>(root: Node<'t>, src: &[u8], key: &[u8]) -> Option<Node<'t>> {
     }
 }
 
+fn written(mut node: Node<'_>) -> bool {
+    while let Some(parent) = node.parent() {
+        match parent.kind() {
+            "assignment" | "augmented_assignment" => {
+                return parent.child_by_field_name("left") == Some(node);
+            }
+            "delete_statement" => return true,
+            "expression_list"
+            | "pattern_list"
+            | "tuple_pattern"
+            | "list_pattern"
+            | "parenthesized_expression" => node = parent,
+            _ => break,
+        }
+    }
+    false
+}
+
 impl Module {
     pub fn read(adapter: &Adapter, file: &str, src: &[u8], parsed: &FileParse) -> Option<Self> {
         if adapter.origin != Origin::BuiltIn
             || adapter.name != "django"
             || !adapter.detects(Lang::Python, "django.urls")
             || !file.ends_with(".py")
-            || parsed.problem.is_some()
+            || !matches!(
+                parsed.problem,
+                None | Some(ParseProblem::SyntaxErrors { .. })
+            )
         {
             return None;
         }
@@ -212,11 +296,9 @@ impl Module {
         parser.set_language(&language(Lang::Python)?).ok()?;
         let tree = parser.parse(src, None)?;
         let root = tree.root_node();
-        if root.has_error() {
-            return None;
-        }
         let top = root
             .named_children(&mut root.walk())
+            .filter(|n| !n.has_error())
             .filter(|n| {
                 matches!(
                     n.kind(),
@@ -229,24 +311,26 @@ impl Module {
             })
             .map(|n| lines(n).0)
             .collect();
-        let names = Names::read(file, parsed, &top)?;
+        let mut names = Names::read(file, parsed, &top)?;
+        let assigned = assignments(root, src, &mut names);
         let mut facts = Self::default();
         for s in parsed.symbols.iter().filter(|s| s.parent.is_none()) {
             if matches!(s.kind, SymbolKind::Class | SymbolKind::Function)
-                && matches!(names.0.get(&s.name), Some(Some(_)))
+                && names.unique(&s.name).is_some()
+                && !names.changed.contains(&s.name)
             {
                 facts
                     .definitions
                     .insert(s.name.clone(), (s.kind, (s.start_line, s.end_line)));
             }
         }
-        if let Some(value) = assignment(root, src, b"ROOT_URLCONF")
+        if let Some(value) = assigned.root
             && value.kind() == "string"
             && let Some(module) = literal(value.utf8_text(src).ok()?).filter(|m| dotted(m))
         {
             facts.root = Some((module.to_owned(), lines(value)));
         }
-        if let Some(list) = assignment(root, src, b"urlpatterns")
+        if let Some(list) = assigned.patterns
             && parsed
                 .refs
                 .imports
@@ -306,6 +390,12 @@ fn pattern<'t>(
         }
         Target::Include(literal(resource).filter(|m| dotted(m))?.to_owned())
     } else if text("name") == Some("as_view") {
+        if names
+            .changed
+            .contains(&format!("{}.as_view", text("handler")?))
+        {
+            return None;
+        }
         Target::View(handler, SymbolKind::Class)
     } else {
         Target::View(handler, SymbolKind::Function)
@@ -336,6 +426,13 @@ fn site(file: &str, (start_line, end_line): Lines) -> Site<'_> {
 /// Supply only current files from one unit, keyed by slash-separated
 /// unit-relative paths. Without one evidenced root there is no mount.
 pub fn mounts(files: &BTreeMap<String, Module>) -> Vec<MountedView<'_>> {
+    mounts_with_budget(files, 8 << 20)
+}
+
+pub(crate) fn mounts_with_budget(
+    files: &BTreeMap<String, Module>,
+    bytes: usize,
+) -> Vec<MountedView<'_>> {
     let mut settings = files.iter().filter_map(|(file, facts)| {
         let (name, lines) = facts.root.as_ref()?;
         Some((name, site(file, *lines)))
@@ -351,6 +448,7 @@ pub fn mounts(files: &BTreeMap<String, Module>) -> Vec<MountedView<'_>> {
         via: vec![root],
         views: Vec::new(),
         remaining: 65_536,
+        bytes,
     };
     walk.visit(name, "/");
     walk.views
@@ -361,6 +459,7 @@ struct Walk<'a> {
     via: Vec<Site<'a>>,
     views: Vec<MountedView<'a>>,
     remaining: usize,
+    bytes: usize,
 }
 
 impl<'a> Walk<'a> {
@@ -378,6 +477,13 @@ impl<'a> Walk<'a> {
                 return;
             }
             self.remaining -= 1;
+            // Charge every expanded path before allocating it, including
+            // repeated copies of an unusually long shared prefix.
+            let size = prefix.len().saturating_add(p.fragment.len());
+            if size > self.bytes {
+                continue;
+            }
+            self.bytes -= size;
             let path = format!("{prefix}{}", p.fragment);
             let declaration = site(file, p.lines);
             match &p.target {
