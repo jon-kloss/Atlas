@@ -72,6 +72,42 @@ app.register_blueprint(bp, name="admin", url_prefix="/admin/")
 }
 
 #[test]
+fn each_mount_uses_the_prefix_evidenced_at_registration() {
+    let source = r#"from flask import Blueprint, Flask
+app = Flask(__name__)
+bp = Blueprint("blog", __name__, url_prefix="/old")
+@bp.route("/posts")
+def posts():
+    pass
+bp.url_prefix = computed
+app.register_blueprint(bp)
+app.register_blueprint(bp, name="public", url_prefix="/public")
+bp.url_prefix = "/new"
+app.register_blueprint(bp, name="latest")
+"#;
+    let entries = inspect(source);
+    let paths: Vec<_> = entries.iter().map(|route| route.path.as_str()).collect();
+    assert_eq!(paths, ["/public/posts", "/new/posts"]);
+}
+
+#[test]
+fn only_rules_dispatching_the_handler_create_http_entries() {
+    for option in [
+        "build_only=True",
+        "build_only=flag",
+        "redirect_to='/elsewhere'",
+        "redirect_to=other",
+        "websocket=True",
+        "alias=True",
+    ] {
+        let source = HOME.replace("'/'", &format!("'/', {option}"));
+        assert!(inspect(&source).is_empty(), "{source}");
+    }
+    let source = HOME.replace("'/'", "'/', build_only=False, redirect_to=None");
+    assert_eq!(inspect(&source), inspect(HOME));
+}
+
+#[test]
 fn rejects_unproven_receivers_and_dynamic_options() {
     let source = r#"from flask import Blueprint, Flask
 app = Flask(__name__)
@@ -88,6 +124,8 @@ app.register_blueprint(bp)
         ("bp = Blueprint", "bp = Router"),
         ("@bp", "bp = different\n@bp"),
         ("@bp", "bp.route = other\n@bp"),
+        ("@bp", "app.register_blueprint = decoy\n@bp"),
+        ("@bp", "if test:\n    bp.url_prefix = dynamic\n@bp"),
         ("@bp", "if test:\n    bp = different\n@bp"),
         ("'/posts'", "path"),
         ("'/posts'", "'/posts', methods=['POST', verb]"),

@@ -48,17 +48,42 @@ fn options<'t>(
             "list_splat" | "dictionary_splat" => return None,
             "keyword_argument" => {
                 let name = field(arg, "name", source)?;
+                let value = arg.child_by_field_name("value")?;
+                // Build-only and redirect rules never dispatch the HTTP handler.
+                // WebSocket rules and aliases are not direct HTTP registrations.
+                if key == "methods" {
+                    match name {
+                        "build_only" | "websocket" | "alias" if value.kind() != "false" => {
+                            return None;
+                        }
+                        "redirect_to" if value.kind() != "none" => return None,
+                        _ => {}
+                    }
+                }
                 if name == key {
                     if found.is_some() {
                         return None;
                     }
-                    found = Some(arg.child_by_field_name("value")?);
+                    found = Some(value);
                 }
             }
             _ => count += 1,
         }
     }
     (count == positional).then_some(found)
+}
+
+// None as a Python value falls back to the blueprint's current prefix.
+// An unknown value cannot fall back to an earlier literal.
+fn url_prefix<'s>(
+    value: Option<Node<'_>>,
+    source: &'s [u8],
+    fallback: Option<&'s str>,
+) -> Option<&'s str> {
+    match value {
+        Some(node) if node.kind() != "none" => literal(node, source),
+        _ => fallback,
+    }
 }
 
 fn methods(verb: &str, args: Node<'_>, source: &[u8]) -> Option<BTreeSet<String>> {
@@ -88,7 +113,7 @@ enum Binding<'s> {
     Factory(&'s str),
     App,
     Blueprint {
-        prefix: &'s str,
+        prefix: Option<&'s str>,
         mounts: Vec<(usize, &'s str)>,
     },
     Other,
@@ -97,6 +122,7 @@ enum Binding<'s> {
 #[derive(Default)]
 struct Module<'s> {
     names: HashMap<&'s str, (usize, Binding<'s>)>,
+    replaced: HashMap<(&'s str, &'s str), usize>,
 }
 
 impl<'s> Module<'s> {
@@ -141,7 +167,11 @@ impl<'s> Module<'s> {
                 let (_, Binding::Module) = self.names.get(object)? else {
                     return None;
                 };
-                field(function, "attribute", source)?
+                let attr = field(function, "attribute", source)?;
+                if self.replaced.contains_key(&(object, attr)) {
+                    return None;
+                }
+                attr
             }
             _ => return None,
         };
@@ -149,10 +179,7 @@ impl<'s> Module<'s> {
         match factory {
             "Flask" if args.named_child_count() > 0 => Some(Binding::App),
             "Blueprint" => {
-                let prefix = match options(args, source, 2, "url_prefix")? {
-                    Some(n) => literal(n, source)?,
-                    None => "",
-                };
+                let prefix = url_prefix(options(args, source, 2, "url_prefix")?, source, Some(""));
                 Some(Binding::Blueprint {
                     prefix,
                     mounts: Vec::new(),
@@ -166,6 +193,7 @@ impl<'s> Module<'s> {
         let function = call.child_by_field_name("function")?;
         let object = field(function, "object", source)?;
         if field(function, "attribute", source)? != "register_blueprint"
+            || self.replaced.contains_key(&(object, "register_blueprint"))
             || !matches!(self.names.get(object), Some((_, Binding::App)))
         {
             return None;
@@ -178,10 +206,7 @@ impl<'s> Module<'s> {
         let (_, Binding::Blueprint { prefix, mounts }) = self.names.get_mut(name)? else {
             return None;
         };
-        let effective = match options(args, source, 1, "url_prefix")? {
-            Some(n) => literal(n, source)?,
-            None => *prefix,
-        };
+        let effective = url_prefix(options(args, source, 1, "url_prefix")?, source, *prefix)?;
         mounts.push((call.start_byte(), effective));
         Some(())
     }
@@ -198,20 +223,17 @@ impl<'s> Module<'s> {
                     );
                 }
                 "attribute" => {
+                    let object = field(node, "object", source)?;
                     let attr = field(node, "attribute", source)?;
-                    if matches!(
-                        attr,
-                        "Flask"
-                            | "Blueprint"
-                            | "register_blueprint"
-                            | "route"
-                            | "get"
-                            | "post"
-                            | "put"
-                            | "patch"
-                            | "delete"
-                    ) {
-                        targets.push(node.child_by_field_name("object")?);
+                    if attr == "url_prefix"
+                        && let Some((_, Binding::Blueprint { prefix, .. })) =
+                            self.names.get_mut(object)
+                    {
+                        *prefix = None;
+                    } else {
+                        self.replaced
+                            .entry((object, attr))
+                            .or_insert(node.start_byte());
                     }
                 }
                 "subscript" => {}
@@ -249,6 +271,15 @@ impl<'s> Module<'s> {
                 "assignment" | "augmented_assignment" | "for_statement" => {
                     let left = node.child_by_field_name("left")?;
                     if direct
+                        && node.kind() == "assignment"
+                        && left.kind() == "attribute"
+                        && field(left, "attribute", source)? == "url_prefix"
+                        && let Some(value) = node.child_by_field_name("right")
+                        && let Some((_, Binding::Blueprint { prefix, .. })) =
+                            scope.names.get_mut(field(left, "object", source)?)
+                    {
+                        *prefix = url_prefix(Some(value), source, Some(""));
+                    } else if direct
                         && node.kind() == "assignment"
                         && left.kind() == "identifier"
                         && let Some(call) = node.child_by_field_name("right")
@@ -343,7 +374,12 @@ pub(super) fn collect(adapter: &Adapter, root: Node<'_>, source: &[u8], out: &mu
                 && let Some(handler) = text("handler")
                 && let Some(definition) = capture("resource")
                 && !definition.has_error()
-                && let Some(verbs) = text("method").and_then(|v| methods(v, args, source))
+                && let Some(verb) = text("method")
+                && scope
+                    .replaced
+                    .get(&(receiver, verb))
+                    .is_none_or(|at| *at > decorator.start_byte())
+                && let Some(verbs) = methods(verb, args, source)
             {
                 for path in scope.paths(receiver, decorator.start_byte(), path) {
                     for method in &verbs {
