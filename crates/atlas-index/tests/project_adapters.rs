@@ -105,10 +105,27 @@ fn project_rules_track_warm_and_live_changes_without_source_edits() {
     verify(&root, &session, true);
     session.shutdown();
 
+    // Simulate a current schema from before the fingerprint was stored.
+    let cache = opts.cache_root.as_deref().unwrap();
+    let dir = atlas_graph::location::repo_dir_for(cache, &root).unwrap();
+    {
+        let store = Store::open(&atlas_graph::location::index_path(&dir)).unwrap();
+        let before = dump_string(&store).unwrap();
+        assert_eq!(
+            store
+                .raw_connection()
+                .execute("DELETE FROM meta WHERE key = 'adapter_fingerprint'", [],)
+                .unwrap(),
+            1
+        );
+        assert_eq!(dump_string(&store).unwrap(), before);
+    }
     let disabled = "[adapters]\ndisabled = ['board']";
     fs::write(&config, disabled).unwrap();
     let mut session = open();
     verify(&root, &session, false);
+    rescan(&mut session);
+    assert_eq!(session.last_stats().files_parsed, 0);
     for (policy, active) in [("", true), (disabled, false), ("", true)] {
         fs::write(&config, policy).unwrap();
         rescan(&mut session);
@@ -129,5 +146,10 @@ fn project_rules_track_warm_and_live_changes_without_source_edits() {
     rescan(&mut session);
     verify(&root, &session, false);
     session.shutdown();
+    fs::write(rules.join("renamed.toml"), example("toml")).unwrap();
+    let session = open();
+    verify(&root, &session, true);
+    session.shutdown();
+    fs::remove_file(query).unwrap();
     verify(&root, &open(), false);
 }

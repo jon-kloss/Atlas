@@ -71,6 +71,7 @@ pub fn dump_graph(store: &Store, out: &mut dyn Write) -> Result<()> {
     for (k, v) in meta {
         // `text_index` says whether a derived table is filled (story #315).
         if k == meta_key::ROOT
+            || k == crate::adapters::FINGERPRINT
             || k == meta_key::ATLAS_VERSION
             || k == meta_key::TEXT_INDEX
             || k == meta_key::ORPHANS

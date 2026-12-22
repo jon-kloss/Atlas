@@ -7,6 +7,7 @@ use atlas_adapt::{Catalogue, Declaration, Origin, builtin_catalogue};
 
 pub(crate) const FINGERPRINT: &str = "adapter_fingerprint";
 
+#[derive(Default)]
 pub(crate) struct Adapters {
     pub catalogue: Catalogue,
     pub fingerprint: String,

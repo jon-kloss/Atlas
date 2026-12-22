@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use atlas_core::Lang;
 use atlas_parse::lang::language;
 use serde::Deserialize;
@@ -47,7 +45,7 @@ struct Edge {
     r#match: String,
 }
 
-pub(super) fn load(origin: Origin, root: &Path, file: &str) -> Result<Adapter, String> {
+pub(super) fn load(origin: Origin, root: &files::Directory, file: &str) -> Result<Adapter, String> {
     let text = files::manifest(root, file)?;
     parse(origin, file, &text, |path| files::query(root, path))
 }
@@ -129,6 +127,7 @@ fn compile(
         declaration,
         file,
         query,
+        source,
     })
 }
 
