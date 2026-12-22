@@ -157,6 +157,36 @@ fn folds_keep_evidence_and_only_calls_advance() {
 }
 
 #[test]
+fn two_short_helpers_leave_only_the_handler_and_its_evidence() {
+    // The #647 POST /orders shape. Neither validate nor persist has
+    // outgoing calls. Calling into another file does not by itself
+    // prevent the callee from folding into createOrder.
+    let mut validate = call(1, 2, 16);
+    validate.line = 8;
+    validate.confidence = Confidence::Resolved;
+    let mut persist = call(1, 3, 16);
+    persist.line = 9;
+    persist.confidence = Confidence::Resolved;
+    let symbols = [(1, FILE, 11), (2, OTHER, 3), (3, OTHER, 3)];
+    let store = fixture(3, &symbols, &[persist, validate]);
+    let flow = FlowQuery::new(1).derive(&store, NodeId(1)).unwrap();
+    assert_eq!(route(&flow), [1]);
+    assert_eq!(flow.stop, Stop::NoCandidate);
+    let handler = &flow.steps[0];
+    assert_eq!(handler.next, None);
+    assert!(handler.branches.is_empty());
+    assert_eq!(
+        handler.folded,
+        [(NodeId(2), Fold::ShortLocal), (NodeId(3), Fold::ShortLocal)]
+    );
+    let sites = &handler.calls.as_ref().unwrap().ordered;
+    assert_eq!(sites[0].line, Some(8));
+    assert_eq!(sites[1].line, Some(9));
+    assert_eq!(sites[0].candidates[0].confidence, Confidence::Resolved);
+    assert_eq!(sites[1].candidates[0].confidence, Confidence::Resolved);
+}
+
+#[test]
 fn body_lines_exclude_multiline_signatures() {
     let rows = [call(1, 2, 0), call(1, 3, 4)];
     let store = fixture(3, &[(2, FILE, 9), (3, FILE, 9)], &rows);
