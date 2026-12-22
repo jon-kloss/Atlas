@@ -1,0 +1,8 @@
+[adapter]
+name = "nextjs"
+language = "javascript"
+detect = { import = "next" }
+
+[[entry_point]]
+kind = "http_route"
+query = "nextjs.scm"

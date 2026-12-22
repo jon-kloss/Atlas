@@ -1,0 +1,5 @@
+{
+  "name": "next-routes-fixture",
+  "private": true,
+  "dependencies": { "next": "16.0.0" }
+}
