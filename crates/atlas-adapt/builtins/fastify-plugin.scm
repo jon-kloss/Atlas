@@ -1,22 +1,21 @@
-; A mount is context for an entry, never a separate HTTP declaration.
-; An options argument must actually provide a literal prefix. The binding
-; pass rejects duplicate, computed and spread keys even if this matches.
+; Capture the actual child route. The mount is never an HTTP entry.
+; Its options must be absent or carry an explicit literal prefix.
 (call_expression
-  function: (member_expression
-    !optional_chain
-    object: (identifier) @target
-    property: (property_identifier) @name)
+  function: (member_expression !optional_chain
+    object: (identifier) property: (property_identifier) @target)
   arguments: (arguments
-    . [(function_expression) (arrow_function)] @handler
-    . (object
-        (pair key: (property_identifier) @resource value: (string) @path)) .)
-  (#eq? @name "register")
-  (#eq? @resource "prefix"))
-
-(call_expression
-  function: (member_expression
-    !optional_chain
-    object: (identifier) @target
-    property: (property_identifier) @name)
-  arguments: (arguments . [(function_expression) (arrow_function)] @handler .)
-  (#eq? @name "register"))
+    . (_ body: (statement_block
+        (expression_statement [
+          (call_expression
+            function: (member_expression !optional_chain
+              object: (identifier) property: (property_identifier) @method)
+            arguments: (arguments . (string) @path . (object)? . (identifier) @handler .))
+          (await_expression (call_expression
+            function: (member_expression !optional_chain
+              object: (identifier) property: (property_identifier) @method)
+            arguments: (arguments . (string) @path . (object)? . (identifier) @handler .)))
+        ])))
+    . (object (pair key: (property_identifier) @name value: (string) @resource))? .)
+  (#eq? @target "register")
+  (#eq? @name "prefix")
+  (#any-of? @method "get" "head" "trace" "delete" "options" "patch" "put" "post" "query"))

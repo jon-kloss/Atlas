@@ -9,4 +9,8 @@ query = "fastify.scm"
 
 [[entry_point]]
 kind = "http_route"
+query = "fastify-plugin.scm"
+
+[[entry_point]]
+kind = "http_route"
 query = "fastify-route.scm"

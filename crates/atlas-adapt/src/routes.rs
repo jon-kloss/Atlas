@@ -33,8 +33,18 @@ pub fn builtins() -> &'static Catalogue {
     static PACKS: LazyLock<Catalogue> = LazyLock::new(|| Catalogue {
         adapters: vec![
             pack!("express.toml", "express.scm"),
-            pack!("fastify.toml", "fastify.scm", "fastify-route.scm"),
-            pack!("fastify-js.toml", "fastify.scm", "fastify-route.scm"),
+            pack!(
+                "fastify.toml",
+                "fastify.scm",
+                "fastify-plugin.scm",
+                "fastify-route.scm"
+            ),
+            pack!(
+                "fastify-js.toml",
+                "fastify.scm",
+                "fastify-plugin.scm",
+                "fastify-route.scm"
+            ),
         ],
         diagnostics: Vec::new(),
     });
@@ -226,7 +236,7 @@ pub fn routes(catalogue: &Catalogue, input: RouteSource<'_>) -> Vec<Route> {
         let fastify = (adapter.origin == Origin::BuiltIn
             && adapter.name == "fastify"
             && matches!(lang, Lang::TypeScript | Lang::JavaScript))
-        .then(|| fastify::Context::new(lang, root, source, &bindings));
+        .then(|| fastify::Context::new(root, source, &bindings));
         for rule in &adapter.rules {
             if rule.declaration != Declaration::HttpRoute {
                 continue;

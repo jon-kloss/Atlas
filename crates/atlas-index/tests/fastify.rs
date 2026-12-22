@@ -70,7 +70,7 @@ fn evidence(store: &Store) -> String {
     rows.join("\n")
 }
 
-fn save(root: &Path, index: &IndexSession, source: &str) {
+fn save(root: &Path, index: &mut IndexSession, source: &str) {
     fs::write(root.join("server.ts"), source).unwrap();
     index
         .apply_batch(ChangeBatch {
@@ -93,22 +93,22 @@ fn exact_fastify_entries_and_edges_after_prefix_edit_and_removal() {
     let cold = open(&root, &cache);
     assert_eq!(cold.with_store(evidence).unwrap(), expected);
     drop(cold);
-    let live = open(&root, &cache);
+    let mut live = open(&root, &cache);
     assert_eq!(live.with_store(evidence).unwrap(), expected);
 
     let edit = SERVER.replace("/shop", "/store");
-    save(&root, &live, &edit);
+    save(&root, &mut live, &edit);
     assert_eq!(
         live.with_store(evidence).unwrap(),
         expected.replace("/shop", "/store")
     );
 
     // Dynamic prefixes cannot fall back to the child's unprefixed path.
-    save(&root, &live, &edit.replace("'/store'", "fromEnv()"));
+    save(&root, &mut live, &edit.replace("'/store'", "fromEnv()"));
     let roots = expected.lines().take(3).collect::<Vec<_>>().join("\n");
     assert_eq!(live.with_store(evidence).unwrap(), roots);
 
-    save(&root, &live, SERVER.split("api.get(").next().unwrap());
+    save(&root, &mut live, SERVER.split("api.get(").next().unwrap());
     let remaining = live.with_store(evidence).unwrap();
     assert_eq!(remaining, expected.lines().next().unwrap());
     drop(live);

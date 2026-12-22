@@ -135,3 +135,30 @@ app.get('/one', serve)
         assert!(find(Lang::TypeScript, &format!("{source}{assignment}")).is_empty());
     }
 }
+
+#[test]
+fn mounted_roots_honor_slash_options_and_inherited_replacements() {
+    let source = r#"import make from 'fastify'
+const api = make()
+function serve() {}
+api.register(async child => {
+  child.get('/', { prefixTrailingSlash: 'no-slash' }, serve)
+  child.route({ method: 'PUT', url: '/', handler: serve, prefixTrailingSlash: 'slash' })
+}, { prefix: '/api' })
+"#;
+    for lang in [Lang::TypeScript, Lang::JavaScript] {
+        let entries = find(lang, source);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].path, "/api");
+        assert_eq!(entries[1].path, "/api/");
+        let uncertain = source
+            .replace("'no-slash'", "mode")
+            .replace("'slash'", "mode");
+        assert!(find(lang, &uncertain).is_empty());
+        let patched = source.replace(
+            "api.register",
+            "api.get = fake\napi.route = fake\napi.register",
+        );
+        assert!(find(lang, &patched).is_empty());
+    }
+}

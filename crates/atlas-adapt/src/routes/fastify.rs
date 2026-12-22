@@ -3,10 +3,8 @@
 //! Missing evidence at any level invalidates the entire path.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
 
-use atlas_core::Lang;
-use tree_sitter::{Node, Query, QueryCursor, StreamingIterator};
+use tree_sitter::Node;
 
 use super::{Bindings, Route, literal};
 
@@ -45,9 +43,10 @@ fn plugin_scope(body: Node<'_>, source: &[u8], receiver: &str, handler: &str) ->
         return None;
     }
     let callback = body.parent()?;
-    if callback
-        .child_by_field_name("name")
-        .is_some_and(|n| n.utf8_text(source) == Ok(handler))
+    if !matches!(callback.kind(), "arrow_function" | "function_expression")
+        || callback
+            .child_by_field_name("name")
+            .is_some_and(|n| n.utf8_text(source) == Ok(handler))
     {
         return None;
     }
@@ -79,55 +78,52 @@ fn plugin_scope(body: Node<'_>, source: &[u8], receiver: &str, handler: &str) ->
     (!seen.is_empty()).then_some(())
 }
 
-fn mount<'a>(lang: Lang, call: Node<'_>, source: &'a [u8]) -> Option<&'a str> {
-    // This query describes the enclosing scope, not a standalone entry.
-    static JS: OnceLock<Query> = OnceLock::new();
-    static TS: OnceLock<Query> = OnceLock::new();
-    let cache = match lang {
-        Lang::JavaScript => &JS,
-        Lang::TypeScript => &TS,
-        _ => return None,
-    };
-    let query = cache.get_or_init(|| {
-        Query::new(
-            &call.language(),
-            include_str!("../../builtins/fastify-plugin.scm"),
-        )
-        .expect("built-in Fastify plugin query")
-    });
-    let mut cursor = QueryCursor::new();
-    cursor.set_max_start_depth(Some(0));
-    let mut matches = cursor.matches(query, call, source);
-    let m = matches.next()?;
-    let prefix = m
-        .nodes_for_capture_index(query.capture_index_for_name("path")?)
-        .next();
-    match prefix {
-        None => Some(""),
-        Some(value) => {
-            if !plain_options(value.parent()?.parent()?, source) {
-                return None;
-            }
-            let path = literal(value.utf8_text(source).ok()?)?;
-            (path.is_empty() || path.starts_with('/')).then_some(path)
-        }
+fn option<'tree>(object: Node<'tree>, source: &[u8], name: &str) -> Option<Node<'tree>> {
+    object
+        .named_children(&mut object.walk())
+        .find(|field| {
+            field
+                .child_by_field_name("key")
+                .is_some_and(|n| n.utf8_text(source) == Ok(name))
+        })?
+        .child_by_field_name("value")
+}
+
+// Check every enclosing mount, including grandparents that aren't part
+// of the declaration match. Never infer an empty prefix from unknown options.
+fn mount<'a>(call: Node<'_>, source: &'a [u8]) -> Option<&'a str> {
+    let member = call.child_by_field_name("function")?;
+    if member.kind() != "member_expression"
+        || member.child_by_field_name("optional_chain").is_some()
+        || member.child_by_field_name("object")?.kind() != "identifier"
+        || member
+            .child_by_field_name("property")?
+            .utf8_text(source)
+            .ok()?
+            != "register"
+    {
+        return None;
     }
+    let args = call.child_by_field_name("arguments")?;
+    if args.named_child_count() == 1 {
+        return Some("");
+    }
+    let opts = args.named_child(1)?;
+    if args.named_child_count() != 2 || opts.kind() != "object" || !plain_options(opts, source) {
+        return None;
+    }
+    let path = literal(option(opts, source, "prefix")?.utf8_text(source).ok()?)?;
+    (path.is_empty() || path.starts_with('/')).then_some(path)
 }
 
 pub(super) struct Context<'a> {
-    lang: Lang,
     source: &'a [u8],
     bindings: &'a Bindings<'a>,
     instances: HashMap<&'a str, usize>,
 }
 
 impl<'a> Context<'a> {
-    pub(super) fn new(
-        lang: Lang,
-        program: Node<'_>,
-        source: &'a [u8],
-        bindings: &'a Bindings<'a>,
-    ) -> Self {
+    pub(super) fn new(program: Node<'_>, source: &'a [u8], bindings: &'a Bindings<'a>) -> Self {
         let mut instances = HashMap::new();
         for stmt in program.named_children(&mut program.walk()) {
             let decl = stmt.child_by_field_name("declaration").unwrap_or(stmt);
@@ -156,17 +152,27 @@ impl<'a> Context<'a> {
             }
         }
         Self {
-            lang,
             source,
             bindings,
             instances,
         }
     }
 
-    fn full_path(&self, mut call: Node<'_>, handler: &str, path: &str) -> Option<String> {
+    fn full_path(
+        &self,
+        mut call: Node<'_>,
+        handler: &str,
+        path: &str,
+        options: Option<Node<'_>>,
+    ) -> Option<String> {
         let source = self.source;
         let bindings = self.bindings;
-        let mut parts = vec![path];
+        let verb = call
+            .child_by_field_name("function")?
+            .child_by_field_name("property")?
+            .utf8_text(source)
+            .ok()?;
+        let mut prefixes = Vec::new();
         loop {
             let member = call.child_by_field_name("function")?;
             let receiver = member
@@ -179,6 +185,7 @@ impl<'a> Context<'a> {
                 .ok()?;
             if bindings.assigned.contains(receiver)
                 || bindings.replaced.contains(&(receiver, property))
+                || bindings.replaced.contains(&(receiver, verb))
             {
                 return None;
             }
@@ -203,13 +210,36 @@ impl<'a> Context<'a> {
                 return None;
             }
             call = args.parent()?;
-            let prefix = mount(self.lang, call, source)?;
+            let prefix = mount(call, source)?;
             if !prefix.is_empty() {
-                parts.push(prefix.strip_suffix('/').unwrap_or(prefix));
+                prefixes.push(prefix);
             }
         }
-        parts.reverse();
-        Some(parts.concat())
+        let mut url = String::new();
+        for prefix in prefixes.into_iter().rev() {
+            url.push_str(if url.ends_with('/') {
+                &prefix[1..]
+            } else {
+                prefix
+            });
+        }
+        if path == "/" && !url.is_empty() {
+            // One entry per declaration. Prefer the prefix itself when
+            // both forms exist. A dynamic option leaves the URL uncertain.
+            let slash = options.and_then(|opts| option(opts, source, "prefixTrailingSlash"));
+            match slash {
+                None => return Some(url),
+                Some(n) => match literal(n.utf8_text(source).ok()?)? {
+                    "no-slash" | "both" => return Some(url),
+                    "slash" => {}
+                    _ => return None,
+                },
+            }
+        } else if url.ends_with('/') {
+            url.pop();
+        }
+        url.push_str(path);
+        Some(url)
     }
 
     pub(super) fn bind<'tree>(
@@ -230,8 +260,23 @@ impl<'a> Context<'a> {
         let verb = capture("method")?;
         let text = verb.utf8_text(source).ok()?;
         // The member property is the verb in shorthand and "route" otherwise.
-        let property = capture("target").unwrap_or(verb);
+        let property = if verb.kind() == "string" {
+            capture("target")?
+        } else {
+            verb
+        };
         let call = property.parent()?.parent()?;
+        if verb.kind() != "string"
+            && let Some(register) = capture("target")
+        {
+            let mount_args = register
+                .parent()?
+                .parent()?
+                .child_by_field_name("arguments")?;
+            if mount_args.named_child_count() == 2 && capture("resource").is_none() {
+                return None;
+            }
+        }
         let args = call.child_by_field_name("arguments")?;
         let options = args
             .named_children(&mut args.walk())
@@ -246,19 +291,14 @@ impl<'a> Context<'a> {
             }
             literal(text)?
         } else {
-            if let Some(opts) = options
-                && opts.named_children(&mut opts.walk()).any(|n| {
-                    n.child_by_field_name("key")
-                        .is_some_and(|key| key.utf8_text(source) == Ok("handler"))
-                })
-            {
+            if options.is_some_and(|opts| option(opts, source, "handler").is_some()) {
                 return None;
             }
             text
         };
         Some(Route {
             method: method.to_ascii_uppercase(),
-            path: self.full_path(call, handler, path)?,
+            path: self.full_path(call, handler, path, options)?,
             handler: handler.to_owned(),
             handler_line,
             start_line: call.start_position().row as u32 + 1,
